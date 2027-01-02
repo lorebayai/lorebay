@@ -8,3 +8,4 @@ Its states, in [the wireframes](wireframes.md):
 - [The digest at its caps](wireframes.md#the-digest-at-its-caps)
 - [The digest when nothing waits](wireframes.md#the-digest-when-nothing-waits)
 - [A quiet digest](wireframes.md#a-quiet-digest)
+- [The weekly digest](wireframes.md#the-weekly-digest)

@@ -48,14 +48,13 @@ async fn digest_shows_health_when_goal_has_no_update() -> Result<()> {
     let mail = mails.first().context("Alice's goal digest")?;
     for part in [&mail.text, &mail.html] {
         let text = part.as_deref().context("digest body")?;
-        assert!(text.contains("No goal update yet"), "{text}");
-        assert!(
-            text.contains("The rules say this goal is Off track."),
-            "{text}"
-        );
+        assert!(text.contains("Off track."), "{text}");
+        assert!(text.contains("No goal update yet."), "{text}");
+        assert!(!text.contains("The rules say this goal is"), "{text}");
         assert!(text.contains("Finished plan"), "{text}");
-        assert!(!text.contains("The rules say this goal is New."), "{text}");
-        assert!(!text.contains("/goals/"), "{text}");
+        assert!(!text.contains("G-1"), "{text}");
+        assert!(!text.contains("G-2"), "{text}");
+        assert!(text.contains("/g/"), "{text}");
     }
     serving.abort();
     let _ = serving.await;

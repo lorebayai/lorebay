@@ -81,7 +81,7 @@ pub(crate) fn notification_jobs(
             database,
             library,
             bases.web.clone(),
-            (emails.quote.text, emails.digest_lines),
+            (emails.quote, emails.digest_lines),
         )) as Arc<dyn DigestSections>)
         .catalogs(catalogs)
         .released(Arc::new(move |surface| released.contains(surface))

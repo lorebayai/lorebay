@@ -83,6 +83,16 @@ pub(crate) fn delivered_result(type_key: &str, fields: &Value) -> bool {
     type_key == TASKS_FINISHED && fields.get(STATE).and_then(Value::as_str) == Some(moments::DONE)
 }
 
+/// Whether an update says a task failed.
+pub(crate) fn failed_task(type_key: &str, fields: &Value) -> bool {
+    type_key == TASKS_FINISHED && fields.get(STATE).and_then(Value::as_str) == Some(moments::FAILED)
+}
+
+/// The agent that finished the task, when present in its stored fields.
+pub(crate) fn result_agent(fields: &Fields) -> Option<Uuid> {
+    fields.uuid(AGENT_ID)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TaskNotice {
     Canceled,

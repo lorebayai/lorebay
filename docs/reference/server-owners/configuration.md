@@ -342,7 +342,8 @@ retention setting deletes older records at the next cleanup pass.
 | --- | --- | --- | --- |
 | `emails.advanced.digest_every` | `24h` | `1s` to `24h` | Interval between digest schedules (`24h` follows each reader's local calendar). |
 | `emails.advanced.digest_hour` | `8` | `0` to `23` | Default local digest hour assigned to new accounts. |
-| `emails.advanced.digest_lines` | `5` | `1` to `50` | Requests, updates and goals listed in a digest before summarizing the rest. |
+| `emails.advanced.digest_lines` | `5` | `1` to `50` | Updates, goals and clear-day result rows listed in a digest before summarizing the rest. |
+| `emails.advanced.daily_requests` | `3` | `1` to `50` | Waiting requests listed in the daily email before linking the rest. |
 | `emails.advanced.provider.timeout` | `10s` | `1s` to `60s` | Timeout for one mail provider API request. |
 | `emails.advanced.provider.reply` | `8KiB` | `1KiB` to `1MiB` | Maximum response bytes read from the mail provider. |
 | `emails.advanced.retry.first` | `30s` | `1s` to `3650d`, at most `longest` | Wait before the second delivery attempt (unset: smaller of `30s` and `longest`). |

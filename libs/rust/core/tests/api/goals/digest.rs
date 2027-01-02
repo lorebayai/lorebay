@@ -26,6 +26,68 @@ use crate::isolation::other_tenant;
 use crate::task_claims::StepClock;
 
 #[tokio::test]
+async fn digest_returns_checks_links_and_orders_off_track_first() {
+    databases(async |f| {
+        f.space().await;
+        let state = f.state_with(Gates {
+            surfaces: vec![lorebay_core::SHORT_LINKS_SURFACE],
+            ..Gates::default()
+        });
+        for n in 1..=6 {
+            state
+                .run_write(async |w| lorebay_core::set_goal(w, &f.person, SPACE, input()).await)
+                .await
+                .unwrap();
+            pursue(&state, &f.agent, &format!("G-{n}")).await.unwrap();
+        }
+        // Make G-1..G-5 busier than G-6, then mark G-6 off track with 0/1 checks.
+        change_busy_goals(f, &state).await;
+        let finding = super::findings::fail();
+        state
+            .run_write(async |w| {
+                lorebay_core::add_finding(w, &f.person, at("G-6"), "C-1", finding).await
+            })
+            .await
+            .unwrap();
+        let window = Utc::now() - TimeDelta::days(1)..Utc::now() + TimeDelta::seconds(1);
+        let jobs = index(f).await;
+        caught_up(f, &state, &window).await;
+        jobs.stop().await;
+        let spaces = read(f, &state, &f.person, window).await.unwrap();
+        let first = &spaces[0].goals[0];
+        assert_eq!(first.key, "G-6");
+        assert_eq!(first.health.as_deref(), Some("off_track"));
+        assert_eq!((first.checks_passed, first.checks_total), (0, 1));
+        assert!(
+            first
+                .short_link
+                .as_deref()
+                .is_some_and(|u| u.contains("/g/"))
+        );
+        assert!(!first.id.is_nil());
+    })
+    .await;
+}
+
+async fn change_busy_goals(f: &Fixture, state: &LibraryState) {
+    for n in 1..=5 {
+        for version in 1..=2 {
+            let changes = GoalChanges {
+                version,
+                title: Some(format!("Busy {n} v{version}")),
+                ..GoalChanges::default()
+            };
+            state
+                .run_write(async |w| {
+                    change_goal(w, &f.person, SPACE, &format!("G-{n}"), changes).await
+                })
+                .await
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
 async fn digest_hides_goals_from_other_orgs_and_removed_members() {
     databases(async |f| {
         f.space().await;

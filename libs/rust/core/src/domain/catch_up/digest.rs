@@ -21,13 +21,17 @@ use super::feed_query::{
 use super::mutes::ActiveMutes;
 use super::seen_reads::OPERATION;
 use crate::domain::agent_names::agent_names_for;
+use crate::domain::goals::check_counts;
 use crate::domain::key::{KeyKind, format_key};
+use crate::domain::short_links::{LinkKind, short_link};
 use crate::domain::space_access::check_caller_namespace;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{consumer_position, event, indexed_change, space_goal, space_task};
 use crate::events::after_position;
-use crate::repository::{GoalSpendReportRepository, GoalUpdateRepository};
-use crate::{Caller, LibraryState, Position};
+use crate::repository::{
+    GoalSpendReportRepository, GoalUpdateRepository, PersonRequestRepository, goal_rank,
+};
+use crate::{Caller, LibrarySettings, LibraryState, Position};
 
 const CONSUMER: &str = "catch_up";
 const PROPOSED: &str = "proposed";
@@ -42,17 +46,28 @@ pub struct GoalDigestSpace {
     pub name: String,
     pub goals: Vec<GoalDigestRow>,
     pub more: usize,
+    pub off_track: usize,
+    pub at_risk: usize,
+    pub on_track: usize,
+    pub total_goals: usize,
     pub done: i64,
     pub failed: i64,
+    pub done_tasks: Vec<(Uuid, i64)>,
+    pub failed_tasks: Vec<(Uuid, i64)>,
 }
 
 /// Current goal facts with counts of readable changes in the digest window.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalDigestRow {
+    pub id: Uuid,
     pub key: String,
     pub title: String,
+    pub state: String,
     pub health: Option<String>,
+    pub checks_passed: i64,
+    pub checks_total: i64,
+    pub short_link: Option<String>,
     pub update: Option<GoalDigestUpdate>,
     pub results: i64,
     pub answers: i64,
@@ -114,29 +129,105 @@ pub async fn read_goal_changes_in(
     let allowed = allowed_records(&access, rows.clone().map(|row| &row.record)).await?;
     let goal_ids = rows.filter_map(|row| row.goal_id).collect::<BTreeSet<_>>();
     let allowed_goals = allow_targets(&access, goal_ids.into_iter().map(RecordRead::Goal)).await?;
-    let changes = by_space
+    let mut changes = by_space
         .iter()
         .map(|(space, rows)| (space.identity.id, changes(rows, &allowed, &allowed_goals)))
         .collect::<HashMap<_, _>>();
-    let mut goals = goal_rows(&access, &changes, (limit, window.end), &muted_agents).await?;
+    exclude_waiting_results(access.tx, caller.person_id(), &mut changes).await?;
+    let (goals, health_totals) =
+        goal_rows(&access, &changes, (limit, window.end), &muted_agents).await?;
+    Ok(build_digest_spaces(
+        by_space,
+        &changes,
+        goals,
+        &health_totals,
+    ))
+}
+
+#[derive(Default)]
+struct GoalHealthTotals {
+    off_track: usize,
+    at_risk: usize,
+    on_track: usize,
+    total: usize,
+}
+
+async fn exclude_waiting_results(
+    tx: &DatabaseTransaction,
+    person_id: &str,
+    changes: &mut HashMap<Uuid, Changes>,
+) -> anyhow::Result<()> {
+    let ids: Vec<Uuid> = changes
+        .values()
+        .flat_map(|space| space.done_tasks.keys().copied())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let person = require_stored_id(person_id)?;
+    let waiting: HashSet<Uuid> = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .open_results_for_tasks(&ids)
+        .await?
+        .into_iter()
+        .filter(|request| request.waits_on == Some(person))
+        .filter_map(|request| request.from_task_id)
+        .collect();
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    for space in changes.values_mut() {
+        for id in &waiting {
+            if let Some(count) = space.done_tasks.get_mut(id) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    space.done_tasks.remove(id);
+                }
+            }
+        }
+        space.done = space.done_tasks.values().sum();
+    }
+    Ok(())
+}
+
+fn build_digest_spaces(
+    by_space: Vec<(FeedSpace, Vec<ChangeCount>)>,
+    changes: &HashMap<Uuid, Changes>,
+    mut goals: HashMap<Uuid, Vec<GoalDigestRow>>,
+    health_totals: &HashMap<Uuid, GoalHealthTotals>,
+) -> Vec<GoalDigestSpace> {
     let mut result = Vec::new();
     for (space, _) in by_space {
         let changes = &changes[&space.identity.id];
         let rows = goals.remove(&space.identity.id).unwrap_or_default();
         let more = changes.goals.len().saturating_sub(rows.len());
+        let totals = health_totals.get(&space.identity.id);
         if !rows.is_empty() || changes.done > 0 || changes.failed > 0 {
             result.push(GoalDigestSpace {
                 id: space.identity.id,
                 name: space.identity.name,
                 goals: rows,
                 more,
+                off_track: totals.map_or(0, |t| t.off_track),
+                at_risk: totals.map_or(0, |t| t.at_risk),
+                on_track: totals.map_or(0, |t| t.on_track),
+                total_goals: totals.map_or(0, |t| t.total),
                 done: changes.done,
                 failed: changes.failed,
+                done_tasks: changes.done_tasks.iter().map(|(&id, &n)| (id, n)).collect(),
+                failed_tasks: changes
+                    .failed_tasks
+                    .iter()
+                    .map(|(&id, &n)| (id, n))
+                    .collect(),
             });
         }
     }
     result.sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
-    Ok(result)
+    result
 }
 
 async fn require_fresh(
@@ -206,6 +297,8 @@ struct Changes {
     goals: BTreeMap<Uuid, Counts>,
     done: i64,
     failed: i64,
+    done_tasks: BTreeMap<Uuid, i64>,
+    failed_tasks: BTreeMap<Uuid, i64>,
 }
 
 fn changes(
@@ -222,8 +315,17 @@ fn changes(
             }
         } else {
             match row.subkind.as_str() {
-                RESULT_DELIVERED => changes.done += row.count,
-                TASK_FAILED => changes.failed += row.count,
+                RESULT_DELIVERED => {
+                    changes.done += row.count;
+                    *changes.done_tasks.entry(row.record.record_id).or_default() += row.count;
+                }
+                TASK_FAILED => {
+                    changes.failed += row.count;
+                    *changes
+                        .failed_tasks
+                        .entry(row.record.record_id)
+                        .or_default() += row.count;
+                }
                 _ => {}
             }
         }
@@ -287,20 +389,28 @@ async fn goal_rows(
     changes: &HashMap<Uuid, Changes>,
     (limit, end): (usize, DateTime<Utc>),
     muted_agents: &[Uuid],
-) -> anyhow::Result<HashMap<Uuid, Vec<GoalDigestRow>>> {
+) -> anyhow::Result<(
+    HashMap<Uuid, Vec<GoalDigestRow>>,
+    HashMap<Uuid, GoalHealthTotals>,
+)> {
     let ids = changes
         .values()
         .flat_map(|changes| changes.goals.keys().copied())
         .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok((HashMap::new(), HashMap::new()));
+    }
     let mut goals = space_goal::Entity::find()
         .filter(space_goal::Column::TenantId.eq(access.tenant))
         .filter(space_goal::Column::Id.is_in(ids))
         .all(access.tx)
         .await?;
+    let health_totals = count_goal_health(&goals);
     goals.sort_by_key(|goal| {
         let counts = &changes[&goal.space_id].goals[&goal.id];
         (
             goal.space_id,
+            goal_rank(&goal.state, goal.health.as_deref()),
             Reverse(counts.total),
             Reverse(counts.newest),
             goal.number,
@@ -313,16 +423,70 @@ async fn goal_rows(
         *count <= limit
     });
     let ids = goals.iter().map(|goal| goal.id).collect::<Vec<_>>();
-    let mut updates = latest_updates(access, &goals, &ids, end, muted_agents).await?;
+    let pairs = goals
+        .iter()
+        .map(|goal| (goal.id, goal.terms_version))
+        .collect::<Vec<_>>();
+    let updates = latest_updates(access, &goals, &ids, end, muted_agents).await?;
+    let checks = if pairs.is_empty() {
+        HashMap::new()
+    } else {
+        check_counts(access.tx, &pairs, end).await?
+    };
     let totals = GoalSpendReportRepository::builder()
         .connection(access.tx)
         .build()
         .totals(access.tenant, &ids)
         .await?;
+    let rows = build_goal_rows(
+        goals,
+        GoalLookup {
+            changes,
+            updates,
+            checks,
+            totals,
+            settings: access.state.settings(),
+        },
+    );
+    Ok((rows, health_totals))
+}
+
+fn count_goal_health(goals: &[space_goal::Model]) -> HashMap<Uuid, GoalHealthTotals> {
+    let mut totals = HashMap::<Uuid, GoalHealthTotals>::new();
+    for goal in goals {
+        let entry = totals.entry(goal.space_id).or_default();
+        entry.total += 1;
+        if matches!(goal.state.as_str(), "achieved" | "dropped") {
+            continue;
+        }
+        match goal.health.as_deref() {
+            Some("off_track") => entry.off_track += 1,
+            Some("at_risk") => entry.at_risk += 1,
+            Some("on_track") => entry.on_track += 1,
+            _ => {}
+        }
+    }
+    totals
+}
+
+struct GoalLookup<'a> {
+    changes: &'a HashMap<Uuid, Changes>,
+    updates: HashMap<Uuid, GoalDigestUpdate>,
+    checks: HashMap<Uuid, (usize, usize)>,
+    totals: Vec<(Uuid, String, f64)>,
+    settings: &'a LibrarySettings,
+}
+
+fn build_goal_rows(
+    goals: Vec<space_goal::Model>,
+    mut lookup: GoalLookup<'_>,
+) -> HashMap<Uuid, Vec<GoalDigestRow>> {
     let mut rows = HashMap::<Uuid, Vec<GoalDigestRow>>::new();
     for goal in goals {
-        let counts = &changes[&goal.space_id].goals[&goal.id];
+        let counts = &lookup.changes[&goal.space_id].goals[&goal.id];
+        let (passed, total) = lookup.checks.get(&goal.id).copied().unwrap_or((0, 0));
         rows.entry(goal.space_id).or_default().push(GoalDigestRow {
+            id: goal.id,
             key: format_key(KeyKind::Goal, goal.number),
             title: goal.title,
             health: if goal.state == PROPOSED {
@@ -330,18 +494,23 @@ async fn goal_rows(
             } else {
                 goal.health
             },
-            update: updates.remove(&goal.id),
+            state: goal.state,
+            checks_passed: i64::try_from(passed).unwrap_or(i64::MAX),
+            checks_total: i64::try_from(total).unwrap_or(i64::MAX),
+            short_link: short_link(lookup.settings, LinkKind::Goal, &goal.link_token),
+            update: lookup.updates.remove(&goal.id),
             results: counts.results,
             answers: counts.answers,
             knowledge: counts.knowledge,
-            spend: totals
+            spend: lookup
+                .totals
                 .iter()
                 .filter(|(id, _, _)| *id == goal.id)
                 .map(|(_, unit, amount)| (unit.clone(), *amount))
                 .collect(),
         });
     }
-    Ok(rows)
+    rows
 }
 
 async fn latest_updates(

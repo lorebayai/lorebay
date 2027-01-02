@@ -9,8 +9,8 @@ use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, Value, message};
 use lorebay_notifications::{
-    Action, DigestAsk, DigestContributions, DigestRequest, DigestSections, Link, RenderedText,
-    email_quote, personal_org, qualified_agent,
+    Action, DigestAsk, DigestContributions, DigestRequest, DigestSections, Link, QuoteLimits,
+    RenderedText, email_quote, large_words, personal_org, qualified_agent,
 };
 use url::Url;
 use uuid::Uuid;
@@ -25,7 +25,7 @@ pub(crate) struct ServerDigestSections {
     database: Database,
     library: LibraryState,
     web_base: Url,
-    quote_limit: usize,
+    quote: QuoteLimits,
     goal_limit: usize,
 }
 
@@ -34,13 +34,13 @@ impl ServerDigestSections {
         database: Database,
         library: LibraryState,
         web_base: Url,
-        (quote_limit, goal_limit): (usize, usize),
+        (quote, goal_limit): (QuoteLimits, usize),
     ) -> Self {
         Self {
             database,
             library,
             web_base,
-            quote_limit,
+            quote,
             goal_limit,
         }
     }
@@ -71,7 +71,7 @@ impl ServerDigestSections {
             .into_iter()
             .map(|item| {
                 let link = request_link(&item, self.web_base.as_str(), ask.tenant_id);
-                row(item, (ask.person_id, &namespace), (link, self.quote_limit))
+                row(item, (ask.person_id, &namespace), (link, self.quote))
             })
             .collect())
     }
@@ -133,7 +133,7 @@ fn request_link(item: &PersonRequestListItem, web_base: &str, namespace_id: Uuid
 fn row(
     item: PersonRequestListItem,
     (person, namespace): (Uuid, &Value),
-    (link, quote_limit): (Option<Url>, usize),
+    (link, quote): (Option<Url>, QuoteLimits),
 ) -> DigestRequest {
     let text = |words: &str| Value::Text(words.into());
     let asker = match &item.asker {
@@ -145,15 +145,7 @@ fn row(
     // A join's target is the agent asking, so its row names the space it asks to work in.
     let target = item.target.as_ref().filter(|_| item.agent_join.is_none());
     let title = match target {
-        Some(target) => match &target.key {
-            Some(key) if key != &target.title => Value::Message(message!(
-                messages,
-                "server-digest-row-keyed-title",
-                key = text(key),
-                title = text(&target.title),
-            )),
-            _ => text(&target.title),
-        },
+        Some(target) => text(&large_words(&target.title, quote.line)),
         None if item.source_task_deleted => {
             Value::Message(message!(messages, "server-digest-a-task"))
         }
@@ -162,17 +154,12 @@ fn row(
             .as_ref()
             .map_or_else(|| namespace.clone(), |space| text(&space.name)),
     };
-    let (line, preheader) = row_words(&item, asker, quote_limit);
+    let (line, preheader) = row_words(&item, asker.clone(), quote.text);
+    let question = request_question(&item, &asker, &title, quote.line);
+    let subject_question = question.clone();
+    let asker_line = message!(messages, "server-digest-asker", asker = asker);
     let person = person.to_string();
-    let waiting_since = item
-        .assignments
-        .iter()
-        .filter(|assignment| assignment.to.as_ref().is_some_and(|to| to.id == person))
-        .map(|assignment| assignment.at)
-        .max()
-        .and_then(ApiTime::from_millis)
-        .unwrap_or(item.asked_at)
-        .0;
+    let waiting_since = waiting_since(&item, &person).0;
     let action = link.map(|url| Action {
         sentence: None,
         link: Some(Link {
@@ -189,6 +176,79 @@ fn row(
         },
         blocking: item.blocking,
         waiting_since,
+        question: Some(question),
+        subject_question: Some(subject_question),
+        asker: Some(asker_line),
+    }
+}
+
+fn waiting_since(item: &PersonRequestListItem, person: &str) -> ApiTime {
+    item.assignments
+        .iter()
+        .filter(|assignment| assignment.to.as_ref().is_some_and(|to| to.id == person))
+        .map(|assignment| assignment.at)
+        .max()
+        .and_then(ApiTime::from_millis)
+        .unwrap_or(item.asked_at)
+}
+
+/// Short question line for the daily email; quotes only author-written request words.
+fn request_question(
+    item: &PersonRequestListItem,
+    asker: &Value,
+    title: &Value,
+    quote_limit: usize,
+) -> Message {
+    if item.agent_join.is_some() {
+        return message!(
+            messages,
+            "server-digest-question-join",
+            asker = asker.clone(),
+            space = title.clone()
+        );
+    }
+    let (quoted, raw) = match &item.words {
+        Some(RequestWords::Achievement(words)) => (false, Some(words.wordings())),
+        Some(RequestWords::BlockedGoal { needs }) => (true, Some(needs.clone())),
+        Some(RequestWords::Ownership { ask, .. }) => (true, Some(ask.clone())),
+        Some(RequestWords::Approval(words)) => (true, Some(words.action.clone())),
+        Some(RequestWords::Proposal(_)) => (true, rationale(item)),
+        Some(RequestWords::Question(words)) => (true, Some(words.question.clone())),
+        Some(RequestWords::Result(words)) => (true, Some(words.headline.clone())),
+        None => (false, None),
+    };
+    let clipped = raw
+        .map(|words| large_words(&words, quote_limit))
+        .filter(|words| !words.is_empty())
+        .map(Value::Text);
+    match (quoted, clipped) {
+        (true, Some(words)) => {
+            message!(messages, "server-digest-question-quoted", words = words)
+        }
+        (false, Some(words)) => message!(messages, "server-digest-question-words", words = words),
+        (_, None) => fallback_question(item.words.as_ref(), title),
+    }
+}
+
+fn fallback_question(kind: Option<&RequestWords>, title: &Value) -> Message {
+    let title = title.clone();
+    match kind {
+        Some(RequestWords::Achievement(_)) => {
+            message!(messages, "server-digest-question-confirm", title = title)
+        }
+        Some(RequestWords::Approval(_)) => {
+            message!(messages, "server-digest-question-approve", title = title)
+        }
+        Some(RequestWords::Proposal(_)) => {
+            message!(messages, "server-digest-question-propose", title = title)
+        }
+        Some(RequestWords::Result(_)) => {
+            message!(messages, "server-digest-question-deliver", title = title)
+        }
+        Some(RequestWords::Ownership { .. }) => {
+            message!(messages, "server-digest-question-ownership", title = title)
+        }
+        _ => message!(messages, "server-digest-question-words", words = title),
     }
 }
 
@@ -256,19 +316,15 @@ fn row_line(kind: Option<&RequestWords>, asker: Value, words: Option<Value>) -> 
         (Some(RequestWords::Proposal(_)), None) => {
             message!(messages, "server-digest-row-propose", asker = asker)
         }
-        (Some(RequestWords::Result(result)), Some(words)) => message!(
+        (Some(RequestWords::Result(_)), Some(words)) => message!(
             messages,
             "server-digest-row-deliver-quoted",
             asker = asker,
-            version = Value::Count(result.version),
             words = words,
         ),
-        (Some(RequestWords::Result(result)), None) => message!(
-            messages,
-            "server-digest-row-deliver",
-            asker = asker,
-            version = Value::Count(result.version),
-        ),
+        (Some(RequestWords::Result(_)), None) => {
+            message!(messages, "server-digest-row-deliver", asker = asker)
+        }
         (_, Some(words)) => message!(
             messages,
             "server-digest-row-ask-quoted",

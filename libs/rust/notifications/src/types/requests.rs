@@ -738,7 +738,10 @@ impl<'a> View<'a> {
             }
             _ => message!(messages, "notifications-card-asks", asker = asker),
         };
-        let org = context.name_or(Some(tenant), message!(messages, "notifications-your-org"));
+        let org = context.name_or(
+            Some(tenant),
+            message!(messages, "notifications-your-organization-first"),
+        );
         let line = if self.in_space {
             let space = self.place.clone();
             message!(
@@ -900,7 +903,7 @@ pub(crate) fn one_line(text: &str) -> String {
 }
 
 /// The words on one line, cut after `limit` characters at the end of a word.
-pub(crate) fn large_words(words: &str, limit: usize) -> String {
+pub fn large_words(words: &str, limit: usize) -> String {
     let words = one_line(words);
     let kept = grapheme_prefix(&words, limit);
     if kept.len() == words.len() {

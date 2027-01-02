@@ -29,15 +29,17 @@ pub(crate) use knowledge::{PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields
 pub use registry::*;
 pub(crate) use requests::{
     ANSWER_NOT_SENT_KEY, WAITING_KEY, format_email_quote, is_question, is_request_type,
-    is_waiting_question, large_words, one_line,
+    is_waiting_question, one_line,
 };
-pub use requests::{QuoteLimits, REQUESTS_ANSWERED_TYPE_KEY, email_quote};
+pub use requests::{QuoteLimits, REQUESTS_ANSWERED_TYPE_KEY, email_quote, large_words};
 pub use setup_links::*;
 pub(crate) use spaces::{
     SPACES_ADDED, SPACES_ARCHIVED, SPACES_FORMER_OWNER_RETURNED, SPACES_GOALS_RECEIVED,
     SPACES_REMOVED, SPACES_REQUESTS_RECEIVED, added_to, addition, is_owner_succession,
 };
-pub(crate) use tasks::{TASKS_FINISHED, delivered_result, task_activity};
+pub(crate) use tasks::{
+    TASKS_FINISHED, delivered_result, failed_task, result_agent, task_activity,
+};
 pub(crate) use tenancy::REMOVED_FROM_ORG;
 
 /// Releases the account's sign-in and security settings.

@@ -493,3 +493,59 @@ fn acknowledgment_event(relay: &mut RelayScenario, at: DateTime<Utc>) -> Result<
     relay.directory.current.insert((ACCOUNT, event.id), current);
     Ok(event)
 }
+
+#[tokio::test]
+async fn relay_formats_two_and_three_agents_and_missing_org_name() -> Result<()> {
+    for (agents, expected) in [
+        (
+            &["Juno", "Orion"][..],
+            "Juno and Orion recorded these for you",
+        ),
+        (
+            &["Juno", "Orion", "Vega"][..],
+            "Juno and 2 others recorded these for you",
+        ),
+    ] {
+        let email = send_relay_without_org(agents).await?;
+        assert!(email.text.contains(expected), "{}", email.text);
+        assert!(email.text.contains("Your organization"), "{}", email.text);
+    }
+    Ok(())
+}
+
+async fn send_relay_without_org(agents: &[&str]) -> Result<RenderedEmail> {
+    let mut out = None;
+    with_database(async |db| {
+        let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
+        let mut relay = RelayScenario::new(at, "UTC")?;
+        relay
+            .directory
+            .addresses
+            .insert(ACCOUNT, TEST_ADDRESS.into());
+        let mut events = Vec::new();
+        for (offset, agent) in agents.iter().enumerate() {
+            let mut event = relay.event(PROMPT, at + TimeDelta::minutes(offset as i64), ACCOUNT);
+            let mut current = relay_facts(agent, "Looks good.")?;
+            if let CurrentNotification::Ready(facts) = &mut current
+                && let Some(tenant) = event.tenant_id
+            {
+                // Remove org name so the card header uses the fallback.
+                facts.names.remove(&tenant);
+            }
+            event
+                .metadata
+                .insert("recorded_for".into(), json!(relay.person(ACCOUNT)));
+            event
+                .metadata
+                .insert("decision".into(), json!(Uuid::now_v7()));
+            relay.directory.current.insert((ACCOUNT, event.id), current);
+            events.push(event);
+        }
+        relay.apply(db, &events).await?;
+        relay.tick(db, at, ACCOUNT, 1).await?;
+        out = Some(relay.send(db, ACCOUNT).await?);
+        Ok(())
+    })
+    .await?;
+    out.context("missing relay email")
+}

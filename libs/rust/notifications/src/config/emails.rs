@@ -34,8 +34,10 @@ pub struct AdvancedEmailsConfig {
     pub digest_every: Option<DurationText>,
     /// The digest hour of a new account in its time zone: 0 to 23, 8 by default.
     pub digest_hour: Option<i64>,
-    /// The requests, and the updates, a digest lists before it counts the rest: 1 to 50, 5 by default.
+    /// The updates and goals a digest lists, and result rows on a clear day, before it counts the rest: 1 to 50, 5 by default.
     pub digest_lines: Option<i64>,
+    /// The waiting requests the daily email lists before it links the rest: 1 to 50, 3 by default.
+    pub daily_requests: Option<i64>,
     pub quote: EmailQuoteConfig,
     pub codes: UpdateCodesConfig,
 }
@@ -151,6 +153,8 @@ pub struct EmailSettings {
     pub digest_hour: u8,
     #[builder(default = 5)]
     pub digest_lines: usize,
+    #[builder(default = 3)]
+    pub daily_requests: usize,
     #[builder(default = QuoteLimits::default())]
     pub quote: QuoteLimits,
     #[builder(default = 8)]
@@ -247,6 +251,14 @@ impl AdvancedEmailsConfig {
                 self.digest_lines,
                 settings.digest_lines,
                 DIGEST_LINES_RANGE,
+            )
+            .value;
+        settings.daily_requests = group
+            .count(
+                "daily_requests",
+                self.daily_requests,
+                settings.daily_requests,
+                DAILY_REQUESTS_RANGE,
             )
             .value;
     }
@@ -379,6 +391,7 @@ const DIGEST_EVERY_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(86_400);
 const DIGEST_HOUR_RANGE: RangeInclusive<u8> = 0..=23;
 const DIGEST_LINES_RANGE: RangeInclusive<usize> = 1..=50;
+const DAILY_REQUESTS_RANGE: RangeInclusive<usize> = 1..=50;
 const QUOTE_TEXT_RANGE: RangeInclusive<usize> = 200..=2_000;
 const QUOTE_LINE_RANGE: RangeInclusive<usize> = 20..=200;
 const QUOTE_LARGE_RANGE: RangeInclusive<usize> = 20..=200;

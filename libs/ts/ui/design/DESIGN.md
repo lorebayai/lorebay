@@ -3971,12 +3971,41 @@ layout, so they read as the same product.
 - Email has no icons or file pictures. A 40px square in the agent's color,
   with its initial and its tool's mark, may stand beside who acts. The initial
   still reads with images off.
-- A digest request or goal row starts with the underlined title link.
-  The line below gives the author and quote in `body-lg` and
-  `on-surface`. Put the wait beside the title and any spend, time and counts
-  after the quote in muted `body-sm`. Use words for spend and time. Separate
-  rows with `md` spacing and sections with `lg` spacing and a rule, each
-  under a semibold `body-lg` heading.
+- The daily email starts with the organization's name (or “For you” in a
+  Personal namespace) and full weekday date (`Friday, December 4`), then a
+  large waiting count (`72px` numeral) and a 52px filled teal “Answer now”
+  button. Below sit up to three waiting rows with no top rule above the first
+  row, underlined title on the left and muted asker on the right (at most a
+  third of the width, both top-aligned), a rule between rows, a rule above
+  “more in your Inbox” when more wait, and one line of space-separated
+  unbroken linked counts (16px apart, no dots) for results, failed tasks, and
+  changed goals (omitting any zero). When nothing waits and news exists, it
+  leads with the first non-zero count, “See it” (for one) or “See them” (for
+  two or more), result rows (title left, maker right), and “Nothing is
+  waiting on you.” at the foot of the card.
+- The weekly email starts with the organization's name (or “For you”) and
+  “Your goals” with full-month range (`Your goals, November 30 to December 6`,
+  ending the day before the email is sent, or a single day when the window
+  starts and ends on the same day). The large line states what the listed
+  goals show (`1 goal off track`, `1 goal at risk`, `3 goals on track`, or
+  `3 goals changed` — never “all” or “no goals off track”), followed by a
+  52px filled teal “See what's wrong” (or “See your goals”) button. Goals
+  follow off-track first with no key or version numbers, no top rule above
+  the first goal, underlined title left (cut at a word boundary around 80
+  characters with `…`) and `<p> of <t> checks` top-aligned right (omitted
+  when zero), the 6px teal bar, and one status line starting with the state
+  (`Off track.` bold in danger red `#b82c41`, other states in muted ink
+  `#536468`) followed by quoted author words with name or
+  `No goal update yet.` / `No goal update since <long date>.` Overflow rows
+  (`<N> more goals in <Space>`) sit directly below the goals above
+  “Waiting on you”. Below sit “Waiting on you” (same two-cell rows, daily
+  cap, “more in your Inbox”), Inbox-only news counts (no dots, no
+  outside-goal double counting), and unheaded outside-goal rows per space.
+  With no changed goals, the weekly email falls back to the daily hero.
+- Digest emails end with a single schedule sentence (`Every morning at …`
+  before noon, `Every day at …` otherwise, or `Every Monday at …`, with the
+  time zone and `, if something is new.` omitted when quiet days are sent),
+  followed by “Email settings” and “Unsubscribe”.
 - An email can supply a hidden preheader for the mail client's inbox
   preview. The digest uses up to 80 characters for the first waiting
   request's asker and words, or its first included update or quiet line

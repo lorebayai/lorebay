@@ -1,10 +1,10 @@
 use std::iter;
 
 use askama::{Error, Template};
-use lorebay_messages::{Locale, Message, message};
+use lorebay_messages::{Locale, Message, Value as MessageValue, message};
 use url::{Host, Url};
 
-use crate::card::Card;
+use crate::card::{Button, Card, Checks, Heading};
 use crate::types::format_email_quote;
 use crate::{
     Category, EmailClass, EmailRule, InlineImage, Link, NotificationClass, Notifier, RenderedEmail,
@@ -17,27 +17,73 @@ pub(crate) const LOGO: InlineImage = InlineImage {
     png: include_bytes!("../templates/email/lorebay-logo.png"),
 };
 
+/// Fields needed to render the daily waiting subject with its excerpt clipped to `preheader_chars`.
+pub(crate) struct WaitingSubject {
+    pub(crate) personal: bool,
+    pub(crate) org: MessageValue,
+    pub(crate) waiting: MessageValue,
+    pub(crate) first: Message,
+}
+
 /// What a digest shows in place of a notice's subject and lines.
 pub(crate) struct DigestBody {
-    pub(crate) title: Message,
+    pub(crate) kicker: Message,
+    pub(crate) meta: Message,
+    pub(crate) heading: Heading,
+    pub(crate) button: Option<Button>,
+    pub(crate) primary: Vec<DigestRow>,
+    pub(crate) more_link: Option<Link>,
+    pub(crate) counts: Vec<Link>,
+    pub(crate) note: Option<Message>,
     pub(crate) sections: Vec<DigestSection>,
     /// When the digest comes and why, for the footer.
     pub(crate) schedule: Message,
-    /// `emails.advanced.quote.line`, applied after wording the preheader in the reader's language.
+    /// `emails.advanced.quote.line`, applied after wording the preheader or subject excerpt in the reader's language.
     pub(crate) preheader_chars: usize,
+    pub(crate) waiting_subject: Option<WaitingSubject>,
+}
+
+impl DigestBody {
+    /// Drops every link `keep` refuses, and buttons or count links that only open one.
+    pub(crate) fn retain_links(&mut self, keep: impl Fn(&Url) -> bool) {
+        self.button.take_if(|button| !keep(&button.url));
+        for row in &mut self.primary {
+            row.url.take_if(|url| !keep(url));
+        }
+        self.more_link.take_if(|link| !keep(&link.url));
+        self.counts.retain(|link| keep(&link.url));
+        for section in &mut self.sections {
+            for row in &mut section.rows {
+                row.url.take_if(|url| !keep(url));
+            }
+            section.links.retain(|link| keep(&link.url));
+            section.more_link.take_if(|link| !keep(&link.url));
+        }
+    }
 }
 
 pub(crate) struct DigestSection {
     pub(crate) heading: Option<Message>,
     pub(crate) rows: Vec<DigestRow>,
+    /// Unbroken count links rendered below any rows (used for weekly news below Waiting on you).
+    pub(crate) links: Vec<Link>,
+    /// Renders rows with hairline dividers and primary waiting typography.
+    pub(crate) ruled: bool,
+    pub(crate) more_link: Option<Link>,
 }
 
 pub(crate) struct DigestRow {
-    /// A state word ahead of the title.
-    pub(crate) chip: Option<Message>,
     pub(crate) title: Message,
-    /// Muted words beside the title.
-    pub(crate) aside: Option<Message>,
+    /// Muted line beneath the title (asker, maker, or one-line goal note).
+    pub(crate) subtitle: Option<Message>,
+    /// Leading state label on a goal row (e.g. `Off track.`, `On track.`).
+    pub(crate) status_lead: Option<Message>,
+    /// Whether `status_lead` renders bold in danger red (`Off track.`).
+    pub(crate) status_danger: bool,
+    /// Goal check count and bar, rendered between the title and the subtitle.
+    pub(crate) checks: Option<Checks>,
+    /// Renders the row with goal-heading typography even when it has no checks.
+    pub(crate) is_goal: bool,
     pub(crate) details: Vec<Message>,
     pub(crate) url: Option<Url>,
 }
@@ -45,9 +91,12 @@ pub(crate) struct DigestRow {
 impl DigestRow {
     pub(crate) fn plain(title: impl Into<Message>) -> Self {
         Self {
-            chip: None,
             title: title.into(),
-            aside: None,
+            subtitle: None,
+            status_lead: None,
+            status_danger: false,
+            checks: None,
+            is_goal: false,
             details: Vec::new(),
             url: None,
         }
@@ -124,7 +173,7 @@ pub(crate) fn footer(
             },
             _,
             _,
-        ) => vec![message!(messages, "notifications-why-digest")],
+        ) => Vec::new(),
         (
             NotificationClass::Activity {
                 category: Some(Category::WaitingOnYou),
@@ -168,23 +217,23 @@ pub(crate) fn render_email(
     context: &EmailContext<'_>,
     locale: &Locale,
 ) -> Result<RenderedEmail, Error> {
+    let clipped_subject = subject_message(envelope.subject, context.digest, locale)?;
+    let title = if context.card.is_some() || context.digest.is_some() {
+        &clipped_subject
+    } else {
+        context.title.unwrap_or(&rendered.subject)
+    };
     let data = Layout {
         locale: *locale,
         body_paragraphs: context.body_paragraphs,
         preheader: preheader(rendered, context, locale)?,
         rendered,
         card: context.card,
-        title: context.digest.map_or_else(
-            || match context.card {
-                Some(_) => envelope.subject,
-                None => context.title.unwrap_or(&rendered.subject),
-            },
-            |digest| &digest.title,
-        ),
+        digest: context.digest,
+        title,
         logo: LOGO.name,
         home: context.home.as_ref(),
         footer,
-        sections: context.digest.map_or(&[][..], |digest| &digest.sections),
         second_link: context.second_link,
         unsubscribe: context
             .unsubscribe_page
@@ -201,8 +250,7 @@ pub(crate) fn render_email(
         class: envelope.class,
         from: envelope.from.to_owned(),
         to: envelope.to,
-        subject: envelope
-            .subject
+        subject: clipped_subject
             .render_notice(locale)
             .ok_or(Error::ValueMissing)?,
         text,
@@ -239,6 +287,41 @@ pub(crate) fn is_local_target(url: &Url, base: &Url) -> bool {
                 .path()
                 .strip_prefix(prefix)
                 .is_some_and(|path| path.starts_with('/')))
+}
+
+/// Clips an unclipped daily waiting subject excerpt to `emails.advanced.quote.line`.
+fn subject_message(
+    fallback: &Message,
+    digest: Option<&DigestBody>,
+    locale: &Locale,
+) -> Result<Message, Error> {
+    let Some(digest) = digest else {
+        return Ok(fallback.clone());
+    };
+    let Some(waiting) = digest.waiting_subject.as_ref() else {
+        return Ok(fallback.clone());
+    };
+    let raw = waiting
+        .first
+        .render_notice(locale)
+        .ok_or(Error::ValueMissing)?;
+    let first = MessageValue::Text(format_email_quote(&raw, digest.preheader_chars));
+    Ok(if waiting.personal {
+        message!(
+            messages,
+            "notifications-digest-waiting-first-personal",
+            waiting = waiting.waiting.clone(),
+            first = first,
+        )
+    } else {
+        message!(
+            messages,
+            "notifications-digest-waiting-first",
+            org = waiting.org.clone(),
+            waiting = waiting.waiting.clone(),
+            first = first,
+        )
+    })
 }
 
 /// A digest's preview quotes its first news, so it is cut once worded.
@@ -319,11 +402,11 @@ struct Layout<'a> {
     preheader: Option<String>,
     rendered: &'a RenderedText,
     card: Option<&'a Card>,
+    digest: Option<&'a DigestBody>,
     title: &'a Message,
     logo: &'static str,
     home: Option<&'a Url>,
     footer: &'a [Message],
-    sections: &'a [DigestSection],
     second_link: Option<&'a Link>,
     unsubscribe: Option<UnsubscribeLink<'a>>,
     settings: Option<&'a Url>,

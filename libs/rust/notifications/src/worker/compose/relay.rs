@@ -58,7 +58,7 @@ impl RelayContent {
             names: facts.names.clone(),
             ..context.clone()
         };
-        let missing = message!(messages, "notifications-your-org");
+        let missing = message!(messages, "notifications-your-organization-first");
         self.org = Some(context.name_or(Some(tenant), missing));
         let missing = message!(messages, "notifications-someone-first");
         let agent = context.name_or(decision.agent_id, missing);

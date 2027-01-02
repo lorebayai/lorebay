@@ -4,8 +4,16 @@ server-confirm-link-reason = Lorebay always sends confirm links. You're receivin
 
 # A summary email's rows for the requests waiting on the reader.
 server-digest-row-title = { $title }
+server-digest-question-quoted = "{ $words }"
+server-digest-question-words = { $words }
+server-digest-question-join = Let { $asker } join { $space }?
+server-digest-question-confirm = Confirm { $title }
+server-digest-question-approve = Approve { $title }
+server-digest-question-propose = Review proposed change to { $title }
+server-digest-question-deliver = Review result on { $title }
+server-digest-question-ownership = Take ownership of { $title }?
+server-digest-asker = { $asker }
 server-digest-a-task = a task
-server-digest-row-keyed-title = { $key } { $title }
 server-digest-row-open = Open { $title }
 # A row's line: who asks what, with their words where they wrote any.
 server-digest-row-join = { $asker } asks to join
@@ -17,8 +25,8 @@ server-digest-row-confirm = { $asker } asks to confirm
 server-digest-row-confirm-quoted = { $asker } asks to confirm: "{ $words }"
 server-digest-row-propose = { $asker } proposes a change
 server-digest-row-propose-quoted = { $asker } proposes: "{ $words }"
-server-digest-row-deliver = { $asker } delivered result v{ $version }
-server-digest-row-deliver-quoted = { $asker } delivered result v{ $version }: "{ $words }"
+server-digest-row-deliver = { $asker } delivered a result
+server-digest-row-deliver-quoted = { $asker } delivered a result: "{ $words }"
 # The summary's preview line where its first row has words.
 server-digest-row-preview = { $asker }: "{ $words }"
 
@@ -46,13 +54,16 @@ server-account-close-body = The operator gave this reason: { $reason }. Your acc
 server-account-close-action = Open Lorebay
 
 # Changed goals and work outside goals in a summary email.
-server-digest-goals-more = +{ $count } more in { $space }
+server-digest-goals-more = { $count ->
+        [one] 1 more goal in { $space }
+       *[other] { $count } more goals in { $space }
+    }
 server-digest-goals-outside = { $space }: { $done ->
     [one] 1 task done
    *[other] { $done } tasks done
     }, { $failed } failed
-server-digest-goals-update = { $headline } — { $author }, { $health }.
-server-digest-goals-derived = The rules say this goal is { $health }.
+server-digest-goals-state = { $health }.
+server-digest-goals-update = "{ $headline }", { $author }.
 server-digest-goals-no-update-since = { $results ->
     [0] No goal update since { $date }.
     [one] No goal update since { $date }; 1 result in this digest.
@@ -63,23 +74,9 @@ server-digest-goals-no-update = { $results ->
     [one] No goal update yet; 1 result.
    *[other] No goal update yet; { $results } results.
     }
-server-digest-goals-counts = { $counts }.
-server-digest-goals-count = { $kind ->
-    [results] { $count ->
-        [one] 1 result
-       *[other] { $count } results
-        }
-    [answers] { $count ->
-        [one] 1 answer
-       *[other] { $count } answers
-        }
-   *[knowledge] { $count ->
-        [one] 1 Knowledge change
-       *[other] { $count } Knowledge changes
-        }
-    }
-server-digest-goals-spend = Reported spend is { $amount }.
 server-digest-goals-health = { $health ->
+    [achieved] Achieved
+    [dropped] Dropped
     [on_track] On track
     [at_risk] At risk
     [off_track] Off track

@@ -91,7 +91,138 @@ action.sentence %}
 >
   {{ words|marked(data.locale)|whole_keys|figures }}
 </h1>
-{% endmacro %}
+{% endmacro %} {% macro hero_heading(heading, count_margin, words_margin) %} {%
+if let Some(count) = heading.count() %}
+<h1
+  style='
+    margin: {{ count_margin }};
+    font:
+      700 32px/40px Georgia,
+      "Times New Roman",
+      serif;
+    letter-spacing: -0.4px;
+    overflow-wrap: anywhere;
+  '
+>
+  <span
+    style='
+      padding-{{ data.end() }}: 6px;
+      font:
+        700 72px/60px "Times New Roman",
+        Times,
+        serif;
+      letter-spacing: -2px;
+    '
+    >{{ count|number(data.locale) }}</span
+  >
+  {{ heading.words()|marked(data.locale) }}
+</h1>
+{% else %} {% call large_line(heading.words(), words_margin) %}{% endcall %} {%
+endif %} {% endmacro %} {% macro goal_checks(checks) %}
+<table
+  role="presentation"
+  cellpadding="0"
+  cellspacing="0"
+  border="0"
+  width="100%"
+  bgcolor="#e6e2db"
+  style="
+    width: 100%;
+    margin: 14px 0 0;
+    border-collapse: separate;
+    border-radius: 3px;
+    background-color: #e6e2db;
+    font-size: 1px;
+    line-height: 6px;
+  "
+>
+  <tr>
+    {% if checks.percent() > 0 %}
+    <td
+      width="{{ checks.percent() }}%"
+      height="6"
+      bgcolor="#1f6f78"
+      style="
+        width: {{ checks.percent() }}%;
+        height: 6px;
+        border-radius: 3px;
+        background-color: #1f6f78;
+      "
+    >
+      &nbsp;
+    </td>
+    {% endif %} {% if checks.percent() < 100 %}
+    <td height="6" style="height: 6px">&nbsp;</td>
+    {% endif %}
+  </tr>
+</table>
+{% endmacro %} {% macro goal_row_head(title, url, checks) %}
+<table
+  role="presentation"
+  cellpadding="0"
+  cellspacing="0"
+  border="0"
+  width="100%"
+  style="width: 100%"
+>
+  <tr>
+    <td
+      valign="top"
+      style='
+        padding: 2px 0 0;
+        {% if checks.is_some() %}padding-{{ data.end() }}: 12px;{% endif %}
+        font:
+          700 18px/24px "Helvetica Neue",
+          Helvetica,
+          Arial,
+          sans-serif;
+        text-wrap: balance;
+        overflow-wrap: anywhere;
+      '
+    >
+      {% if let Some(url) = url %}<a
+        href="{{ url }}"
+        style="
+          color: #10262c;
+          text-decoration: underline;
+          text-decoration-color: #898279;
+          text-underline-offset: 4px;
+        "
+        >{{ title|marked(data.locale)|whole_keys }}</a
+      >{% else %}{{ title|marked(data.locale)|whole_keys }}{% endif %}
+    </td>
+    {% if let Some(checks) = checks %}
+    <td
+      valign="top"
+      align="{{ data.end() }}"
+      style='
+        padding: 0;
+        white-space: nowrap;
+        text-align: {{ data.end() }};
+        font:
+          700 24px/22px "Times New Roman",
+          Times,
+          serif;
+      '
+    >
+      <span>{{ (&checks.figure())|marked(data.locale) }}</span>
+      <span
+        style="
+          color: #536468;
+          font:
+            400 16px/1.1 &quot;Helvetica Neue&quot;,
+            Helvetica,
+            Arial,
+            sans-serif;
+        "
+        >{{ (&checks.noun())|marked(data.locale) }}</span
+      >
+    </td>
+    {% endif %}
+  </tr>
+</table>
+{% if let Some(checks) = checks %} {% call goal_checks(checks) %}{% endcall %}
+{% endif %} {% endmacro %}
 <!doctype html>
 <html
   lang="{{ data.locale.as_str() }}"
@@ -119,6 +250,9 @@ action.sentence %}
         }
         .answer {
           max-width: 22em !important;
+        }
+        .who {
+          max-width: 155px !important;
         }
       }
     </style>
@@ -313,32 +447,8 @@ action.sentence %}
                     </td>
                   </tr>
                 </table>
-                {% if let Some(count) = card.heading.count() %}
-                <h1
-                  style="
-                    margin: 20px 0 0;
-                    font:
-                      700 32px/40px Georgia,
-                      &quot;Times New Roman&quot;,
-                      serif;
-                    letter-spacing: -0.4px;
-                  "
-                >
-                  <span
-                    style='
-                      padding-{{ data.end() }}: 6px;
-                      font:
-                        700 72px/60px "Times New Roman",
-                        Times,
-                        serif;
-                      letter-spacing: -2px;
-                    '
-                    >{{ count|number(data.locale) }}</span
-                  >
-                  {{ card.heading.words()|marked(data.locale) }}
-                </h1>
-                {% else %} {% call large_line(card.heading.words(), "24px 0 0")
-                %}{% endcall %} {% endif %} {% if !card.lines.is_empty() %}
+                {% call hero_heading(card.heading, "20px 0 0", "24px 0 0") %}{%
+                endcall %} {% if !card.lines.is_empty() %}
                 <p style="margin: 10px 0 0">
                   {% for line in card.lines %}{{
                   line|marked(data.locale)|whole_keys }}{% if !loop.last %}<br />{%
@@ -467,136 +577,8 @@ action.sentence %}
                     <td
                       style="padding: 22px 0 0; border-top: 1px solid #e6e2db"
                     >
-                      <table
-                        role="presentation"
-                        cellpadding="0"
-                        cellspacing="0"
-                        border="0"
-                        width="100%"
-                        style="width: 100%"
-                      >
-                        <tr>
-                          <td>
-                            {# Floats wrap where a column would squeeze the name
-                            to a letter. #}
-                            <table
-                              role="presentation"
-                              cellpadding="0"
-                              cellspacing="0"
-                              border="0"
-                              align="{{ data.start() }}"
-                            >
-                              <tr>
-                                <td
-                                  style="
-                                    padding: 5px 0 4px;
-                                    font:
-                                      700 18px/1.3 &quot;Helvetica Neue&quot;,
-                                      Helvetica,
-                                      Arial,
-                                      sans-serif;
-                                    text-wrap: balance;
-                                    overflow-wrap: anywhere;
-                                  "
-                                >
-                                  {% if let Some(url) = goal.url %}<a
-                                    href="{{ url }}"
-                                    style="
-                                      color: #10262c;
-                                      text-decoration: underline;
-                                      text-decoration-color: #898279;
-                                      text-underline-offset: 4px;
-                                    "
-                                    >{{ goal.name|marked(data.locale)|whole_keys
-                                    }}</a
-                                  >{% else %}{{
-                                  goal.name|marked(data.locale)|whole_keys }}{%
-                                  endif %}
-                                </td>
-                              </tr>
-                            </table>
-                            {% if let Some(checks) = goal.checks %}
-                            <table
-                              role="presentation"
-                              cellpadding="0"
-                              cellspacing="0"
-                              border="0"
-                              align="{{ data.end() }}"
-                            >
-                              <tr>
-                                <td
-                                  align="{{ data.end() }}"
-                                  style='
-                                    padding-{{ data.start() }}: 16px;
-                                    text-align: {{ data.end() }};
-                                    font:
-                                      700 24px/1.1 "Times New Roman",
-                                      Times,
-                                      serif;
-                                  '
-                                >
-                                  <span style="white-space: nowrap"
-                                    >{{ (&checks.figure())|marked(data.locale)
-                                    }}</span
-                                  >
-                                  <span
-                                    style="
-                                      color: #536468;
-                                      font:
-                                        400 16px/1.1 &quot;Helvetica Neue&quot;,
-                                        Helvetica,
-                                        Arial,
-                                        sans-serif;
-                                    "
-                                    >{{ (&checks.noun())|marked(data.locale)
-                                    }}</span
-                                  >
-                                </td>
-                              </tr>
-                            </table>
-                            {% endif %}
-                          </td>
-                        </tr>
-                      </table>
-                      {% if let Some(checks) = goal.checks %}
-                      <table
-                        role="presentation"
-                        cellpadding="0"
-                        cellspacing="0"
-                        border="0"
-                        width="100%"
-                        bgcolor="#e6e2db"
-                        style="
-                          width: 100%;
-                          margin: 8px 0 0;
-                          border-collapse: separate;
-                          border-radius: 3px;
-                          background-color: #e6e2db;
-                          font-size: 1px;
-                          line-height: 6px;
-                        "
-                      >
-                        <tr>
-                          {% if checks.percent() > 0 %}
-                          <td
-                            width="{{ checks.percent() }}%"
-                            height="6"
-                            bgcolor="#1f6f78"
-                            style="
-                              width: {{ checks.percent() }}%;
-                              height: 6px;
-                              border-radius: 3px;
-                              background-color: #1f6f78;
-                            "
-                          >
-                            &nbsp;
-                          </td>
-                          {% endif %} {% if checks.percent() < 100 %}
-                          <td height="6" style="height: 6px">&nbsp;</td>
-                          {% endif %}
-                        </tr>
-                      </table>
-                      {% endif %}
+                      {% call goal_row_head(goal.name, goal.url, goal.checks)
+                      %}{% endcall %}
                     </td>
                   </tr>
                 </table>
@@ -616,15 +598,176 @@ action.sentence %}
                   line|marked(data.locale)|whole_keys }}{% if !loop.last %}<br />{%
                   endif %}{% endfor %}
                 </p>
-                {% endif %} {% else %} {% call large_line(data.title, "0") %}{%
-                endcall %} {% for line in data.rendered.body_lines(data.locale)
-                %}
-                <p style="margin: 16px 0 0">
-                  {{-
-                  line|marked(data.locale)|break_lines(data.body_paragraphs)|whole_keys
-                  -}}
+                {% endif %} {% else if let Some(digest) = data.digest %}
+                <p
+                  style="
+                    margin: 0;
+                    color: #536468;
+                    font-size: 16px;
+                    line-height: 1.35;
+                    overflow-wrap: anywhere;
+                  "
+                >
+                  <b style="color: #10262c"
+                    >{{ digest.kicker|marked(data.locale)|whole_keys }}</b
+                  ><br />{{ digest.meta|marked(data.locale)|whole_keys }}
                 </p>
-                {% endfor %} {% for section in data.sections %} {% if let
+                {% call hero_heading(digest.heading, "20px 0 0", "24px 0 0")
+                %}{% endcall %} {% if let Some(button) = digest.button %} {%
+                call big_button(button) %}{% endcall %} {% endif %} {% if
+                !digest.primary.is_empty() %}
+                <table
+                  role="presentation"
+                  cellpadding="0"
+                  cellspacing="0"
+                  border="0"
+                  width="100%"
+                  style="width: 100%; margin: 40px 0 0"
+                >
+                  {% for row in digest.primary %}
+                  <tr>
+                    <td
+                      style="
+                        padding: {% if loop.first %}0{% else if row.is_goal %}24px{% else %}16px{% endif %} 0 {% if loop.last %}0{% else if row.is_goal %}24px{% else %}16px{% endif %};
+                        {% if !loop.first %}border-top: 1px solid #e6e2db;{% endif %}
+                        overflow-wrap: anywhere;
+                      "
+                    >
+                      {% if row.is_goal %} {% call goal_row_head(row.title,
+                      row.url, row.checks) %}{% endcall %} {% if
+                      row.status_lead.is_some() || row.subtitle.is_some() %}
+                      <p
+                        style="
+                          margin: 14px 0 0;
+                          color: #536468;
+                          font-size: 16px;
+                          line-height: 1.4;
+                          overflow-wrap: anywhere;
+                        "
+                      >
+                        {% if let Some(lead) = row.status_lead %}<span
+                          style="{% if row.status_danger %}font-weight: 700; color: #b82c41;{% else %}color: #536468;{% endif %}"
+                          >{{ lead|marked(data.locale)|whole_keys }}</span
+                        >{% if row.subtitle.is_some() %} {% endif %}{% endif
+                        %}{% if let Some(subtitle) = row.subtitle %}{{
+                        subtitle|marked(data.locale)|whole_keys }}{% endif %}
+                      </p>
+                      {% endif %} {% else %}
+                      <table
+                        role="presentation"
+                        cellpadding="0"
+                        cellspacing="0"
+                        border="0"
+                        width="100%"
+                        style="width: 100%"
+                      >
+                        <tr>
+                          <td
+                            valign="top"
+                            style="
+                              padding: 0;
+                              {% if row.subtitle.is_some() %}padding-{{ data.end() }}: 12px;{% endif %}
+                              font-size: 17px;
+                              font-weight: 600;
+                              line-height: 1.35;
+                              overflow-wrap: anywhere;
+                            "
+                          >
+                            {% if let Some(url) = row.url %}<a
+                              href="{{ url }}"
+                              style="
+                                color: #10262c;
+                                text-decoration: underline;
+                                text-decoration-color: #898279;
+                                text-underline-offset: 4px;
+                              "
+                              >{{ row.title|marked(data.locale)|whole_keys }}</a
+                            >{% else %}{{
+                            row.title|marked(data.locale)|whole_keys }}{% endif
+                            %}
+                          </td>
+                          {% if let Some(subtitle) = row.subtitle %}
+                          <td
+                            valign="top"
+                            align="{{ data.end() }}"
+                            style="
+                              padding: 0;
+                              color: #536468;
+                              font-size: 16px;
+                              line-height: 1.35;
+                              text-align: {{ data.end() }};
+                              overflow-wrap: anywhere;
+                            "
+                          >
+                            <div
+                              class="who"
+                              style="
+                                display: inline-block;
+                                width: max-content;
+                                max-width: 102px;
+                                text-align: {{ data.end() }};
+                                overflow-wrap: anywhere;
+                              "
+                            >
+                              {{ subtitle|marked(data.locale)|whole_keys }}
+                            </div>
+                          </td>
+                          {% endif %}
+                        </tr>
+                      </table>
+                      {% endif %}
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </table>
+                {% endif %} {% if let Some(link) = digest.more_link %}
+                <p
+                  style="
+                    margin: 16px 0 0;
+                    padding: 16px 0 0;
+                    border-top: 1px solid #e6e2db;
+                    font-size: 16px;
+                    line-height: 1.4;
+                  "
+                >
+                  <a
+                    href="{{ link.url }}"
+                    style="
+                      color: #10262c;
+                      text-decoration: underline;
+                      text-decoration-color: #898279;
+                      text-underline-offset: 4px;
+                    "
+                    >{{ link.label|marked(data.locale)|whole_keys }}</a
+                  >
+                </p>
+                {% endif %} {% if !digest.counts.is_empty() %}
+                <p
+                  style="
+                    margin: 22px 0 -6px;
+                    padding: 16px 0 0;
+                    border-top: 1px solid #e6e2db;
+                    color: #536468;
+                    font-size: 16px;
+                    line-height: 1.5;
+                  "
+                >
+                  {% for link in digest.counts %}<a
+                    href="{{ link.url }}"
+                    style="
+                      display: inline-block;
+                      white-space: nowrap;
+                      margin: 0 0 6px;
+                      {% if !loop.last %}margin-{{ data.end() }}: 16px;{% endif %}
+                      color: #10262c;
+                      text-decoration: underline;
+                      text-decoration-color: #898279;
+                      text-underline-offset: 3px;
+                    "
+                    >{{ link.label|marked(data.locale)|whole_keys }}</a
+                  >{% endfor %}
+                </p>
+                {% endif %} {% for section in digest.sections %} {% if let
                 Some(heading) = section.heading %}
                 <h2
                   style="
@@ -633,48 +776,299 @@ action.sentence %}
                     border-top: 1px solid #e6e2db;
                     font-size: 18px;
                     line-height: 1.4;
+                    overflow-wrap: anywhere;
                   "
                 >
                   {{ heading|marked(data.locale) }}
                 </h2>
-                {% endif %} {% for row in section.rows %}
-                <p style="margin: 16px 0 0">
-                  {% if let Some(chip) = row.chip %}
-                  <span
-                    style="
-                      display: inline-block;
-                      margin-{{ data.end() }}: 4px;
-                      padding: 2px 8px;
-                      background-color: #ffebeb;
-                      border-radius: 9999px;
-                      color: #b82c41;
-                      font-size: 13px;
-                      font-weight: 500;
-                      line-height: 1.45;
-                    "
-                    >{{ chip|marked(data.locale) }}</span
-                  >
-                  {% endif %} {% if let Some(url) = row.url %}
-                  <a
+                {% else if !section.rows.is_empty() %}
+                <table
+                  role="presentation"
+                  cellpadding="0"
+                  cellspacing="0"
+                  border="0"
+                  width="100%"
+                  style="
+                    width: 100%;
+                    margin: 22px 0 0;
+                    border-top: 1px solid #e6e2db;
+                  "
+                >
+                  <tr>
+                    <td
+                      style="padding: 2px 0 0; font-size: 1px; line-height: 1px"
+                    >
+                      &nbsp;
+                    </td>
+                  </tr>
+                </table>
+                {% endif %} {% if section.ruled && !section.rows.is_empty() %}
+                <table
+                  role="presentation"
+                  cellpadding="0"
+                  cellspacing="0"
+                  border="0"
+                  width="100%"
+                  style="width: 100%; margin: 14px 0 0"
+                >
+                  {% for row in section.rows %}
+                  <tr>
+                    <td
+                      style="
+                        padding: {% if loop.first %}0{% else %}16px{% endif %} 0 {% if loop.last %}0{% else %}16px{% endif %};
+                        {% if !loop.first %}border-top: 1px solid #e6e2db;{% endif %}
+                        overflow-wrap: anywhere;
+                      "
+                    >
+                      {% if row.is_goal %} {% call goal_row_head(row.title,
+                      row.url, row.checks) %}{% endcall %} {% if
+                      row.status_lead.is_some() || row.subtitle.is_some() %}
+                      <p
+                        style="
+                          margin: 14px 0 0;
+                          color: #536468;
+                          font-size: 16px;
+                          line-height: 1.4;
+                          overflow-wrap: anywhere;
+                        "
+                      >
+                        {% if let Some(lead) = row.status_lead %}<span
+                          style="{% if row.status_danger %}font-weight: 700; color: #b82c41;{% else %}color: #536468;{% endif %}"
+                          >{{ lead|marked(data.locale)|whole_keys }}</span
+                        >{% if row.subtitle.is_some() %} {% endif %}{% endif
+                        %}{% if let Some(subtitle) = row.subtitle %}{{
+                        subtitle|marked(data.locale)|whole_keys }}{% endif %}
+                      </p>
+                      {% endif %} {% else %}
+                      <table
+                        role="presentation"
+                        cellpadding="0"
+                        cellspacing="0"
+                        border="0"
+                        width="100%"
+                        style="width: 100%"
+                      >
+                        <tr>
+                          <td
+                            valign="top"
+                            style="
+                              padding: 0;
+                              {% if row.subtitle.is_some() %}padding-{{ data.end() }}: 12px;{% endif %}
+                              font-size: 17px;
+                              font-weight: 600;
+                              line-height: 1.35;
+                              overflow-wrap: anywhere;
+                            "
+                          >
+                            {% if let Some(url) = row.url %}<a
+                              href="{{ url }}"
+                              style="
+                                color: #10262c;
+                                text-decoration: underline;
+                                text-decoration-color: #898279;
+                                text-underline-offset: 4px;
+                              "
+                              >{{ row.title|marked(data.locale)|whole_keys }}</a
+                            >{% else %}{{
+                            row.title|marked(data.locale)|whole_keys }}{% endif
+                            %}
+                          </td>
+                          {% if let Some(subtitle) = row.subtitle %}
+                          <td
+                            valign="top"
+                            align="{{ data.end() }}"
+                            style="
+                              padding: 0;
+                              color: #536468;
+                              font-size: 16px;
+                              line-height: 1.35;
+                              text-align: {{ data.end() }};
+                              overflow-wrap: anywhere;
+                            "
+                          >
+                            <div
+                              class="who"
+                              style="
+                                display: inline-block;
+                                width: max-content;
+                                max-width: 102px;
+                                text-align: {{ data.end() }};
+                                overflow-wrap: anywhere;
+                              "
+                            >
+                              {{ subtitle|marked(data.locale)|whole_keys }}
+                            </div>
+                          </td>
+                          {% endif %}
+                        </tr>
+                      </table>
+                      {% for detail in row.details %}
+                      <p
+                        style="
+                          margin: 6px 0 0;
+                          color: #536468;
+                          font-size: 16px;
+                          line-height: 1.4;
+                          overflow-wrap: anywhere;
+                        "
+                      >
+                        {{- detail|marked(data.locale)|whole_keys -}}
+                      </p>
+                      {% endfor %} {% endif %}
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </table>
+                {% else %} {% for row in section.rows %} {% if row.is_goal %}
+                <table
+                  role="presentation"
+                  cellpadding="0"
+                  cellspacing="0"
+                  border="0"
+                  width="100%"
+                  style="width: 100%; margin: 14px 0 0"
+                >
+                  <tr>
+                    <td style="padding: 0; overflow-wrap: anywhere">
+                      {% call goal_row_head(row.title, row.url, row.checks) %}{%
+                      endcall %} {% if row.status_lead.is_some() ||
+                      row.subtitle.is_some() %}
+                      <p
+                        style="
+                          margin: 14px 0 0;
+                          color: #536468;
+                          font-size: 16px;
+                          line-height: 1.4;
+                          overflow-wrap: anywhere;
+                        "
+                      >
+                        {% if let Some(lead) = row.status_lead %}<span
+                          style="{% if row.status_danger %}font-weight: 700; color: #b82c41;{% else %}color: #536468;{% endif %}"
+                          >{{ lead|marked(data.locale)|whole_keys }}</span
+                        >{% if row.subtitle.is_some() %} {% endif %}{% endif
+                        %}{% if let Some(subtitle) = row.subtitle %}{{
+                        subtitle|marked(data.locale)|whole_keys }}{% endif %}
+                      </p>
+                      {% endif %}
+                    </td>
+                  </tr>
+                </table>
+                {% else %}
+                <p
+                  style="
+                    margin: 14px 0 0;
+                    font-size: 16px;
+                    line-height: 1.4;
+                    overflow-wrap: anywhere;
+                  "
+                >
+                  {% if let Some(url) = row.url %}<a
                     href="{{ url }}"
-                    style="color: #10262c; text-decoration: underline"
+                    style="
+                      color: #10262c;
+                      text-decoration: underline;
+                      text-decoration-color: #898279;
+                      text-underline-offset: 3px;
+                    "
                     >{{ row.title|marked(data.locale)|whole_keys }}</a
-                  >
-                  {% else %} {{ row.title|marked(data.locale)|whole_keys }} {%
-                  endif %} {% if let Some(aside) = row.aside %}
-                  <span
-                    style="color: #536468; font-size: 13px; white-space: nowrap"
-                    >· {{ aside|marked(data.locale) }}</span
-                  >
-                  {% endif %}
+                  >{% else %}{{ row.title|marked(data.locale)|whole_keys }}{%
+                  endif %}
                 </p>
-                {% for detail in row.details %}
-                <p style="margin: 8px 0 0">
+                {% if let Some(subtitle) = row.subtitle %}
+                <p
+                  style="
+                    margin: 4px 0 0;
+                    color: #536468;
+                    font-size: 16px;
+                    line-height: 1.4;
+                    overflow-wrap: anywhere;
+                  "
+                >
+                  {{ subtitle|marked(data.locale)|whole_keys }}
+                </p>
+                {% endif %} {% for detail in row.details %}
+                <p
+                  style="
+                    margin: 6px 0 0;
+                    color: #536468;
+                    font-size: 16px;
+                    line-height: 1.4;
+                    overflow-wrap: anywhere;
+                  "
+                >
                   {{- detail|marked(data.locale)|whole_keys -}}
                 </p>
-                {% endfor %} {% endfor %} {% endfor %} {% if let Some(action) =
-                data.rendered.action %} {% call show_action(action) %}{% endcall
-                %} {% endif %} {% if let Some(link) = data.second_link %}
+                {% endfor %} {% endif %} {% endfor %} {% endif %} {% if
+                !section.links.is_empty() %}
+                <p
+                  style="
+                    margin: 22px 0 -6px;
+                    padding: 16px 0 0;
+                    border-top: 1px solid #e6e2db;
+                    color: #536468;
+                    font-size: 16px;
+                    line-height: 1.5;
+                  "
+                >
+                  {% for link in section.links %}<a
+                    href="{{ link.url }}"
+                    style="
+                      display: inline-block;
+                      white-space: nowrap;
+                      margin: 0 0 6px;
+                      {% if !loop.last %}margin-{{ data.end() }}: 16px;{% endif %}
+                      color: #10262c;
+                      text-decoration: underline;
+                      text-decoration-color: #898279;
+                      text-underline-offset: 3px;
+                    "
+                    >{{ link.label|marked(data.locale)|whole_keys }}</a
+                  >{% endfor %}
+                </p>
+                {% endif %} {% if let Some(link) = section.more_link %}
+                <p
+                  style="
+                    margin: 16px 0 0;
+                    padding: 16px 0 0;
+                    border-top: 1px solid #e6e2db;
+                    font-size: 16px;
+                    line-height: 1.4;
+                  "
+                >
+                  <a
+                    href="{{ link.url }}"
+                    style="
+                      color: #10262c;
+                      text-decoration: underline;
+                      text-decoration-color: #898279;
+                      text-underline-offset: 4px;
+                    "
+                    >{{ link.label|marked(data.locale)|whole_keys }}</a
+                  >
+                </p>
+                {% endif %} {% endfor %} {% if let Some(note) = digest.note %}
+                <p
+                  style="
+                    margin: {% if !digest.primary.is_empty() || digest.more_link.is_some() || !digest.counts.is_empty() || !digest.sections.is_empty() %}18px{% else %}22px{% endif %} 0 0;
+                    color: #536468;
+                    font-size: 16px;
+                    line-height: 1.45;
+                    overflow-wrap: anywhere;
+                  "
+                >
+                  {{ note|marked(data.locale)|whole_keys }}
+                </p>
+                {% endif %} {% else %} {% call large_line(data.title, "0") %}{%
+                endcall %} {% for line in data.rendered.body_lines(data.locale)
+                %}
+                <p style="margin: 16px 0 0">
+                  {{-
+                  line|marked(data.locale)|break_lines(data.body_paragraphs)|whole_keys
+                  -}}
+                </p>
+                {% endfor %} {% if let Some(action) = data.rendered.action %} {%
+                call show_action(action) %}{% endcall %} {% endif %} {% if let
+                Some(link) = data.second_link %}
                 <p style="margin: 16px 0 0">
                   <a
                     href="{{ link.url }}"

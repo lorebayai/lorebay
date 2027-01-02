@@ -3,6 +3,18 @@
 # The IDs tests read in the fixture language.
 server-confirm-link-reason = [qaa] Lorebay always sends confirm links. You're receiving this email because someone asked to confirm joining an org with this address; ignore it if that wasn't you.
 
+server-digest-question-quoted = [qaa] "{ $words }"
+server-digest-question-words = [qaa] { $words }
+server-digest-question-join = [qaa] Let { $asker } join { $space }?
+server-digest-question-confirm = [qaa] Confirm { $title }
+server-digest-question-approve = [qaa] Approve { $title }
+server-digest-question-propose = [qaa] Review proposed change to { $title }
+server-digest-question-deliver = [qaa] Review result on { $title }
+server-digest-question-ownership = [qaa] Take ownership of { $title }?
+server-digest-asker = [qaa] { $asker }
+server-digest-goals-state = [qaa] { $health }.
+server-digest-goals-update = [qaa] "{ $headline }", { $author }.
+
 server-recovery-subject = [qaa] Reset your Lorebay password
 server-recovery-body = [qaa] Someone asked to reset the password of your Lorebay account. This link works once, until { $time }. If it wasn't you, ignore this email; your password stays the same.
 server-recovery-action = [qaa] Set a new password

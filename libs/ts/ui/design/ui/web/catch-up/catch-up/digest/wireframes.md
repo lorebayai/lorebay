@@ -3,203 +3,183 @@
 The Digest screen's text wireframes, one state per heading. [Catch-up screens](../overview.md) explains the marks they use.
 
 In HTML, Lorebay's linked lockup sits above the content, drawn below as
-`[Lorebay]`, and the preheader is hidden. Every row links what it is about,
-and so does each "+N more" line. Each request row gives its target key and title as
-the link, its wait in muted text, and the asker's verb and quoted words
-on the next line in body ink. Blocking is the only request chip. A goal
-row links its key and title, with health as its only chip, the author's
-words in body ink, and spend, time and counts in muted words. Each section
-has a heading under a rule: Waiting on you, New for you, then each space's
-name. The one action's label says where it goes, with no sentence beside it.
-A Personal digest is titled "What's new for you · Nov 19", its subject starts
-"For you:", and with nothing waiting or unread its action is Open Home.
+`[Lorebay]`, and the preheader is hidden. Every digest opens with the
+organization's name (or `For you` in a Personal namespace) and its full date
+or range (`Friday, December 4`, `Your goals, November 30 to December 6`), one
+large line (`72px` serif numeral with `32px` words, or `36px` serif heading),
+and one 52px filled teal button right below so it sits above the fold on a
+phone. Rows have no top rule above the first row, no `Blocking` chip, no wait
+aside, no keys or version numbers, and no bracketed count in section headings.
 
-The plain-text part gives the same title and rows, with each full short
-link after its row. The action and footer links give their labels and
-URLs, as [Email](../../../../../DESIGN.md#email) sets. The reason and
-links below use the email layout's category footer with Summary email as the
-category name.
+The plain-text part gives the same content in the same order, with each full
+URL after its row or button label, as [Email](../../../../../DESIGN.md#email)
+sets. Digest emails end with a single schedule line (`Every morning at ...`
+before noon, `Every day at ...` otherwise, or `Every Monday at ...`, dropping
+`, if something is new.` when quiet days are sent) above `Email settings` and
+`Unsubscribe`.
 
 ## The digest
 
-A full day. The action opens the Inbox on Waiting on you. The subject counts what waits
-on you, then the unread updates and changed goals together.
+A daily email when requests wait. Shows up to 3 waiting requests (configurable
+via `emails.advanced.daily_requests`), with underlined title on the left and
+muted asker on the right (top-aligned, at most a third of the width), a rule
+between rows, a rule above `<M> more in your Inbox` when more wait, a rule,
+and one line of unbroken linked counts separated by 16px space (no dots),
+omitting any part that is `0`.
 
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme: 3 waiting on you, 6 updates · Nov 19                                │
-│ Preheader: Harbor: "Order #4821 is $640, over the $500 cap. Refund in full?"       │
+│ Subject: Acme: 6 waiting on you: "Publish the release notes?"                        │
 │                                                                                    │
 │ [Lorebay]                                                                          │
-│ What's new in Acme · Nov 19                                                        │
+│ Acme                                                                               │
+│ Friday, December 4                                                                 │
 │                                                                                    │
-│ Waiting on you (3)                                                                 │
-│ [Blocking] T-41 Refunds batch 3 · 25 min                                           │
-│ Harbor asks: "Order #4821 is $640, over the $500 cap. Refund in full?"             │
-│ [Blocking] G-3 Vendor payments · 3 h                                               │
-│ Ledger asks to pay $1,240.00 to Acme: "The Acme invoice matches the purchase       │
-│   order."                                                                          │
-│ T-5 Refund policy cleanup · 1 d                                                    │
-│ Harbor delivered result v2: "The FAQ and both refund emails match the policy."     │
+│ 6 waiting on you                                                                   │
+│ [ Answer now ]                                                                     │
 │                                                                                    │
+│ "Publish the release notes?"                                                Harbor │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ New for you (2)                                                                    │
-│ Dana accepted Harbor’s result on T-30 Refund email                                 │
-│ G-4 Partner onboarding: C-1 failed Nov 19                                          │
-│                                                                                    │
+│ Approve October vendor payment                                              Ledger │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Annual plans                                                                       │
-│ [At risk] G-3 Vendor payments                                                      │
-│ Ledger, on track: "October paid but one"                                           │
-│ 78% of budget spent, 60% of time gone · 2 results · 1 answer                       │
-│ G-7 Clear the refund backlog                                                       │
-│ No goal update since Nov 12; 3 results since                                       │
-│ 1 Knowledge change outside any goal                                                │
-│                                                                                    │
+│ "Merge the two refund guides?"                                               Quill │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Ops                                                                                │
-│ [On track] G-13 Month-end close                                                    │
-│ Harbor: "Speakers confirmed; dispatcher demo ready" · 4 results                    │
-│                                                                                    │
-│ [ Answer what waits on you ]                                                       │
-│                                                                                    │
+│ 3 more in your Inbox                                                               │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 AM Berlin time when something is new.                           │
-│ You're receiving this email because Summary email is on for your Lorebay account.  │
-│ Unsubscribe from Summary email · Manage email notifications                        │
+│ 4 results to see   1 task failed   2 goals changed                                 │
+│                                                                                    │
+│ Every morning at 8:00 AM Berlin time, if something is new.                         │
+│ Email settings   Unsubscribe                                                       │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## The digest at its caps
 
-The three count links follow the fifth request, unread update and goal in their sections.
+When more than 3 requests wait, the first 3 are shown and the rest are linked
+to the Inbox. Non-zero news counts share one line below the rule.
 
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme: 7 waiting on you, 23 updates · Nov 19                               │
-│ Preheader: Harbor: "Order #4821 is $640, over the $500 cap. Refund in full?"       │
+│ Subject: Acme: 8 waiting on you: "Publish the release notes?"                        │
 │                                                                                    │
 │ [Lorebay]                                                                          │
-│ What's new in Acme · Nov 19                                                        │
+│ Acme                                                                               │
+│ Friday, December 4                                                                 │
 │                                                                                    │
-│ Waiting on you (7)                                                                 │
-│ [Blocking] T-41 Refunds batch 3 · 25 min                                           │
-│ Harbor asks: "Order #4821 is $640, over the $500 cap. Refund in full?"             │
-│ [Blocking] G-3 Vendor payments · 3 h                                               │
-│ Ledger asks to pay $1,240.00 to Acme: "The Acme invoice matches the purchase       │
-│   order."                                                                          │
-│ T-38 Acme invoice · 2 h                                                            │
-│ Ledger asks to approve: "Pay Acme for October?"                                    │
-│ Refund policy · 3 h                                                                │
-│ Quill proposes: "Merge the two refund guides into one"                             │
-│ T-5 Refund policy cleanup · 1 d                                                    │
-│ Harbor delivered result v2: "The FAQ and both refund emails match the policy."     │
-│ +2 more waiting on you                                                             │
+│ 8 waiting on you                                                                   │
+│ [ Answer now ]                                                                     │
 │                                                                                    │
+│ "Publish the release notes?"                                                Harbor │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ New for you (17)                                                                   │
-│ Dana accepted Harbor’s result on T-30 Refund email                                 │
-│ G-4 Partner onboarding: C-1 failed Nov 19                                          │
-│ Quill proposed 2 changes to Refund policy                                          │
-│ Lark delivered T-51 Launch week summary                                            │
-│ Harbor updated Refund policy                                                       │
-│ +12 more in your Inbox                                                             │
-│                                                                                    │
+│ Approve October vendor payment                                              Ledger │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Annual plans                                                                       │
-│ [On track] G-20 Update the annual forecast                                         │
-│ Ledger: "The November close is in" · 3 results                                     │
-│ [On track] G-21 Q4 procurement                                                     │
-│ Tide: "Renewal prices confirmed" · 2 results                                       │
-│ [Off track] G-22 Partner onboarding                                                │
-│ Quill: "Two contracts still need review" · 1 result · 2 answers                    │
-│ G-23 Year-end support coverage                                                     │
-│ No goal update since Nov 12; 1 result since                                        │
-│ [On track] G-24 Review annual supplier terms                                       │
-│ Ledger: "Freight terms are signed" · 1 Knowledge change                            │
-│ +3 more in Annual plans                                                            │
-│                                                                                    │
-│ [ Answer what waits on you ]                                                       │
-│                                                                                    │
+│ "Merge the two refund guides?"                                               Quill │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 AM Berlin time when something is new.                           │
-│ You're receiving this email because Summary email is on for your Lorebay account.  │
-│ Unsubscribe from Summary email · Manage email notifications                        │
+│ 5 more in your Inbox                                                               │
+│ ────────────────────────────────────────────────────────────────────────────────   │
+│ 4 results to see   1 task failed   2 goals changed                                 │
+│                                                                                    │
+│ Every morning at 8:00 AM Berlin time, if something is new.                         │
+│ Email settings   Unsubscribe                                                       │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## The digest when nothing waits
 
-The digest starts with unread updates and changed spaces. Its action is Open
-your Inbox, or Open Acme when no update is unread.
+When nothing waits and news exists, the large line leads with the first
+non-zero count (results, failed tasks, changed goals, or other updates), the
+button opens the Inbox All view (`See it` for one, `See them` for two or
+more), result rows list title left and maker right (cut at a word boundary
+around 80 characters with `…`), and `Nothing is waiting on you.` sits at the
+foot of the card.
 
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme: 6 updates · Nov 19                                                  │
-│ Preheader: Dana accepted Harbor’s result on T-30 Refund email                      │
+│ Subject: Acme: 4 new results, nothing waiting on you · Saturday, December 5        │
 │                                                                                    │
 │ [Lorebay]                                                                          │
-│ What's new in Acme · Nov 19                                                        │
+│ Acme                                                                               │
+│ Saturday, December 5                                                               │
 │                                                                                    │
+│ 4 new results                                                                      │
+│ [ See them ]                                                                       │
+│                                                                                    │
+│ Release notes draft                                                         Harbor │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ New for you (2)                                                                    │
-│ Dana accepted Harbor’s result on T-30 Refund email                                 │
-│ G-4 Partner onboarding: C-1 failed Nov 19                                          │
+│ Refund policy cleanup                                                        Quill │
 │                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ Annual plans                                                                       │
-│ [At risk] G-3 Vendor payments                                                      │
-│ Ledger, on track: "October paid but one"                                           │
-│ 78% of budget spent, 60% of time gone · 2 results · 1 answer                       │
-│ G-7 Clear the refund backlog                                                       │
-│ No goal update since Nov 12; 3 results since                                       │
-│ 1 Knowledge change outside any goal                                                │
+│ Nothing is waiting on you.                                                         │
 │                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ Ops                                                                                │
-│ [On track] G-13 Month-end close                                                    │
-│ Harbor: "Speakers confirmed; dispatcher demo ready" · 4 results                    │
-│                                                                                    │
-│ [ Open your Inbox ]                                                                │
-│                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 AM Berlin time when something is new.                           │
-│ You're receiving this email because Summary email is on for your Lorebay account.  │
-│ Unsubscribe from Summary email · Manage email notifications                        │
+│ Every morning at 8:00 AM Berlin time, if something is new.                         │
+│ Email settings   Unsubscribe                                                       │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## A quiet digest
 
-This digest goes out when Skip quiet days is off. A quiet weekly digest says "Nothing new since last Monday".
+Sent when Skip quiet days is off. A quiet weekly digest says "Nothing new
+since last Monday".
 
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme: nothing new · Nov 19                                                │
-│ Preheader: Nothing new since yesterday                                             │
+│ Subject: Acme: nothing new · Friday, December 4                                    │
 │                                                                                    │
 │ [Lorebay]                                                                          │
-│ What's new in Acme · Nov 19                                                        │
+│ Acme                                                                               │
+│ Friday, December 4                                                                 │
 │                                                                                    │
 │ Nothing new since yesterday                                                        │
 │                                                                                    │
 │ [ Open Acme ]                                                                      │
 │                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 AM Berlin time.                                                 │
-│ You're receiving this email because Summary email is on for your Lorebay account.  │
-│ Unsubscribe from Summary email · Manage email notifications                        │
+│ Every morning at 8:00 AM Berlin time.                                              │
+│ Email settings   Unsubscribe                                                       │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-For example, the first request in the full day's plain-text part reads:
+## The weekly digest
+
+One email per organization starting with changed goals off-track first, with
+no goal keys. The date line reads `Your goals, November 30 to December 6`
+(ending the day before the email is sent, or one day when the window starts
+and ends on the same day). The large line states what the listed goals show
+(`1 goal off track`, `1 goal at risk`, `3 goals on track`, or `3 goals changed`
+— never `all` or `no goals off track`), and the button reads `See what's wrong`
+or `See your goals`. Off-track goals open with bold red `Off track.`; other
+states use muted ink. Overflow rows (`<N> more goals in <Space>`) sit directly
+below the goals above `Waiting on you`. Below sit `Waiting on you`, Inbox-only
+news counts (no dots), and unheaded outside-goal rows per space. With zero
+changed goals, the weekly email falls back to the daily hero.
 
 ```text
-[Blocking] T-41 Refunds batch 3 · 25 min
-Harbor asks: "Order #4821 is $640, over the $500 cap. Refund in full?"
-https://lorebay.example.com/r/7hq2xk4p
+┌─ Email ────────────────────────────────────────────────────────────────────────────┐
+│ From: Lorebay                                                                      │
+│ Subject: Acme: 1 goal is off track, 2 are on track                                 │
+│                                                                                    │
+│ [Lorebay]                                                                          │
+│ Acme                                                                               │
+│ Your goals, November 30 to December 6                                              │
+│                                                                                    │
+│ 1 goal off track                                                                   │
+│ [ See what's wrong ]                                                               │
+│                                                                                    │
+│ Vendor payments                                                      1 of 4 checks │
+│ ████████░░░░░░░░░░░░░░░░░░░░░░░░                                                   │
+│ Off track. No goal update yet.                                                     │
+│ ────────────────────────────────────────────────────────────────────────────────   │
+│ Month-end close                                                      3 of 3 checks │
+│ ████████████████████████████████                                                   │
+│ On track. "Close complete", Harbor.                                                │
+│                                                                                    │
+│ ────────────────────────────────────────────────────────────────────────────────   │
+│ Waiting on you                                                                     │
+│ Approve October vendor payment                                              Ledger │
+│                                                                                    │
+│ Every Monday at 8:00 AM Berlin time, if something is new.                          │
+│ Email settings   Unsubscribe                                                       │
+└────────────────────────────────────────────────────────────────────────────────────┘
 ```
