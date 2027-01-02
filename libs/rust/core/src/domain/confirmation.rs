@@ -4,8 +4,8 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::ArchivePreview;
 use super::stored::require_stored_id;
+use super::{ArchivePreview, FileVersionDeletePreview};
 use crate::members::MemberFacts;
 
 /// Identifies the operation that produced a confirmation token.
@@ -13,6 +13,7 @@ use crate::members::MemberFacts;
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ConfirmationOperation {
     ArchiveSpace,
+    DeleteFile,
     LeaveSpace,
     MakeAgentViewer,
     MakePersonViewer,
@@ -27,6 +28,10 @@ pub(crate) enum ConfirmationTarget {
         space: Uuid,
         sponsor: Uuid,
         agent: Uuid,
+    },
+    FileVersion {
+        file: Uuid,
+        version: i64,
     },
     Space(Uuid),
     SpaceMember {
@@ -84,11 +89,64 @@ impl ArchiveFacts {
     }
 }
 
+/// Affected checks, results, and pins shown before deleting a file version.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeleteFileFacts {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) checks: BTreeSet<Uuid>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) results: BTreeSet<(String, i64)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) pins: BTreeSet<Uuid>,
+}
+
+impl DeleteFileFacts {
+    pub(crate) fn capture(preview: &FileVersionDeletePreview) -> anyhow::Result<Self> {
+        let checks = parse_uuid_field(&preview.checks, "id")?;
+        let pins = parse_uuid_field(&preview.pins, "id")?;
+        let mut results = BTreeSet::new();
+        for item in &preview.results {
+            let task_id = item["task_id"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("Preview result missing task_id"))?;
+            let version = item["version"]
+                .as_i64()
+                .ok_or_else(|| anyhow::anyhow!("Preview result missing version"))?;
+            results.insert((task_id.to_owned(), version));
+        }
+        Ok(Self {
+            checks,
+            results,
+            pins,
+        })
+    }
+
+    fn covers(&self, current: &Self) -> bool {
+        current.checks.is_subset(&self.checks)
+            && current.results.is_subset(&self.results)
+            && current.pins.is_subset(&self.pins)
+    }
+}
+
+fn parse_uuid_field(items: &[serde_json::Value], key: &str) -> anyhow::Result<BTreeSet<Uuid>> {
+    items
+        .iter()
+        .map(|item| {
+            let raw = item[key]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("Preview item missing {key}"))?;
+            Uuid::parse_str(raw).map_err(anyhow::Error::from)
+        })
+        .collect()
+}
+
 /// Operation-specific preview facts carried by a confirmation value.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ConfirmationFacts {
     Archive(ArchiveFacts),
+    DeleteFile(DeleteFileFacts),
     Member(MemberFacts),
 }
 
@@ -96,6 +154,7 @@ impl ConfirmationFacts {
     fn covers(&self, current: &Self) -> bool {
         match (self, current) {
             (Self::Archive(shown), Self::Archive(actual)) => shown.covers(actual),
+            (Self::DeleteFile(shown), Self::DeleteFile(actual)) => shown.covers(actual),
             (Self::Member(shown), Self::Member(actual)) => shown.covers(actual),
             _ => false,
         }
