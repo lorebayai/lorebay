@@ -201,6 +201,12 @@ pub(crate) fn render_email(
     context: &EmailContext<'_>,
     locale: &Locale,
 ) -> Result<RenderedEmail, Error> {
+    let clipped_subject = subject_message(envelope.subject, context.digest, locale)?;
+    let title = if context.card.is_some() || context.digest.is_some() {
+        &clipped_subject
+    } else {
+        context.title.unwrap_or(&rendered.subject)
+    };
     let data = Layout {
         locale: *locale,
         body_paragraphs: context.body_paragraphs,
@@ -208,11 +214,7 @@ pub(crate) fn render_email(
         rendered,
         card: context.card,
         digest: context.digest,
-        title: if context.card.is_some() || context.digest.is_some() {
-            envelope.subject
-        } else {
-            context.title.unwrap_or(&rendered.subject)
-        },
+        title,
         logo: LOGO.name,
         home: context.home.as_ref(),
         footer,
@@ -232,7 +234,9 @@ pub(crate) fn render_email(
         class: envelope.class,
         from: envelope.from.to_owned(),
         to: envelope.to,
-        subject: subject(envelope.subject, context.digest, locale)?,
+        subject: clipped_subject
+            .render_notice(locale)
+            .ok_or(Error::ValueMissing)?,
         text,
         html,
         unsubscribe: envelope.unsubscribe,
@@ -269,22 +273,24 @@ pub(crate) fn is_local_target(url: &Url, base: &Url) -> bool {
                 .is_some_and(|path| path.starts_with('/')))
 }
 
-/// Clips a daily waiting subject's excerpt to `emails.advanced.quote.line` once worded.
-fn subject(
+/// Clips an unclipped daily waiting subject excerpt to `emails.advanced.quote.line`.
+fn subject_message(
     fallback: &Message,
     digest: Option<&DigestBody>,
     locale: &Locale,
-) -> Result<String, Error> {
-    let Some(waiting) = digest.and_then(|digest| digest.waiting_subject.as_ref()) else {
-        return fallback.render_notice(locale).ok_or(Error::ValueMissing);
+) -> Result<Message, Error> {
+    let Some(digest) = digest else {
+        return Ok(fallback.clone());
     };
-    let limit = digest.map_or(80, |digest| digest.preheader_chars);
+    let Some(waiting) = digest.waiting_subject.as_ref() else {
+        return Ok(fallback.clone());
+    };
     let raw = waiting
         .first
         .render_notice(locale)
         .ok_or(Error::ValueMissing)?;
-    let first = MessageValue::Text(format_email_quote(&raw, limit));
-    let built = if waiting.personal {
+    let first = MessageValue::Text(format_email_quote(&raw, digest.preheader_chars));
+    Ok(if waiting.personal {
         message!(
             messages,
             "notifications-digest-waiting-first-personal",
@@ -299,8 +305,7 @@ fn subject(
             waiting = waiting.waiting.clone(),
             first = first,
         )
-    };
-    built.render_notice(locale).ok_or(Error::ValueMissing)
+    })
 }
 
 /// A digest's preview quotes its first news, so it is cut once worded.

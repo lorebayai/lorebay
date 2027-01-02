@@ -269,9 +269,6 @@ impl DeliveryWorker {
         for (update, facts) in readable {
             let task = update.row.record_id.and_then(|id| page.named.get(&id));
             if listed_as_waiting(&update, task) {
-                if let Some(id) = update.row.record_id {
-                    gathering.updates.waiting_results.insert(id);
-                }
                 continue;
             }
             let kept = page.kept.get(&update.row.event_id);
@@ -512,10 +509,10 @@ impl Gathering<'_> {
             }
         } else if row.kind.as_deref() == Some(UpdateKind::Goal.key()) {
             self.updates.goal_events += 1;
-            if let Some(id) = row.record_id {
-                self.updates.goal_ids.insert(id);
-                self.updates.changed_goals = self.updates.goal_ids.len() as u64;
-            } else {
+            if row
+                .record_id
+                .is_none_or(|id| self.updates.goal_ids.insert(id))
+            {
                 self.updates.changed_goals += 1;
             }
         }
@@ -756,11 +753,7 @@ impl Digest {
         let button = self.quiet_button(context);
         let body = DigestBody {
             kicker: self.kicker(),
-            meta: if self.cadence == Cadence::Weekly {
-                self.weekly_meta()
-            } else {
-                self.daily_meta()
-            },
+            meta: self.daily_meta(),
             heading: Heading::Words(quiet.clone()),
             button,
             primary: Vec::new(),
@@ -803,7 +796,7 @@ impl Digest {
         let waiting_count = count_value(waiting);
         let first = requests.first();
         let (subject, waiting_subject) =
-            self.waiting_subjects(waiting, waiting_count.clone(), first.map(request_title));
+            self.waiting_subjects(waiting, waiting_count.clone(), first);
         let preheader = first.map_or_else(|| self.cadence.quiet_line(), request_preheader);
         let button = inbox.map(|url| {
             Button::builder()
@@ -843,14 +836,21 @@ impl Digest {
         &self,
         waiting: u64,
         waiting_count: MessageValue,
-        first_title: Option<Message>,
+        first: Option<&DigestRequest>,
     ) -> (Message, Option<WaitingSubject>) {
-        let subject = self.subject_waiting(waiting, first_title.clone());
-        let waiting_subject = first_title.map(|first| WaitingSubject {
+        let Some(first) = first else {
+            return (self.subject_waiting(waiting, None), None);
+        };
+        if let Some(excerpt) = first.subject_question.clone() {
+            return (self.subject_waiting(waiting, Some(excerpt)), None);
+        }
+        let title = request_title(first);
+        let subject = self.subject_waiting(waiting, Some(title.clone()));
+        let waiting_subject = Some(WaitingSubject {
             personal: self.personal,
             org: self.namespace.clone(),
             waiting: waiting_count,
-            first,
+            first: title,
         });
         (subject, waiting_subject)
     }
@@ -917,25 +917,7 @@ impl Digest {
                 entry.order,
             )
         });
-        let off_track = ranked
-            .iter()
-            .filter(|entry| {
-                !is_finished(entry.goal.state.as_deref())
-                    && entry.goal.health.as_deref() == Some("off_track")
-            })
-            .count() as u64;
-        let on_track = ranked
-            .iter()
-            .filter(|entry| {
-                !is_finished(entry.goal.state.as_deref())
-                    && entry.goal.health.as_deref() == Some("on_track")
-            })
-            .count() as u64;
-        let all_on_track = off_track == 0
-            && ranked.iter().all(|entry| {
-                !is_finished(entry.goal.state.as_deref())
-                    && entry.goal.health.as_deref() == Some("on_track")
-            });
+        let (off_track, on_track, all_on_track) = weekly_health_totals(contributions, &ranked);
         let (subject, heading) = self.weekly_heading(off_track, on_track, all_on_track);
         let button = self.weekly_button(context, &ranked, off_track);
         let primary = ranked.iter().map(|entry| goal_row(entry.goal)).collect();
@@ -1305,6 +1287,35 @@ impl Digest {
         }?;
         Some(Button::builder().label(link.label).url(link.url).build())
     }
+}
+
+fn weekly_health_totals(
+    contributions: &DigestContributions,
+    ranked: &[RankedGoal<'_>],
+) -> (u64, u64, bool) {
+    let total_goals: usize = contributions.goals.iter().map(|s| s.total_goals).sum();
+    if total_goals > 0 {
+        let off: usize = contributions.goals.iter().map(|s| s.off_track_count).sum();
+        let on: usize = contributions.goals.iter().map(|s| s.on_track_count).sum();
+        return (off as u64, on as u64, off == 0 && on == total_goals);
+    }
+    let off = ranked
+        .iter()
+        .filter(|e| {
+            !is_finished(e.goal.state.as_deref()) && e.goal.health.as_deref() == Some("off_track")
+        })
+        .count() as u64;
+    let on = ranked
+        .iter()
+        .filter(|e| {
+            !is_finished(e.goal.state.as_deref()) && e.goal.health.as_deref() == Some("on_track")
+        })
+        .count() as u64;
+    let all_on = off == 0
+        && ranked.iter().all(|e| {
+            !is_finished(e.goal.state.as_deref()) && e.goal.health.as_deref() == Some("on_track")
+        });
+    (off, on, all_on)
 }
 
 fn ranked_goals(contributions: &DigestContributions) -> Vec<RankedGoal<'_>> {

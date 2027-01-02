@@ -77,6 +77,9 @@ pub struct DigestRequest {
     /// Short question line for the daily email row; falls back to `text.subject`.
     #[builder(default = None)]
     pub question: Option<Message>,
+    /// Subject-safe excerpt clipped to `emails.advanced.quote.line` before quoting; falls back to `question`.
+    #[builder(default = None)]
+    pub subject_question: Option<Message>,
     /// Who asks, for the muted line beneath the question.
     #[builder(default = None)]
     pub asker: Option<Message>,
@@ -123,6 +126,12 @@ pub struct DigestSpace {
     #[builder(default = 0)]
     pub more_count: usize,
     #[builder(default = 0)]
+    pub off_track_count: usize,
+    #[builder(default = 0)]
+    pub on_track_count: usize,
+    #[builder(default = 0)]
+    pub total_goals: usize,
+    #[builder(default = 0)]
     pub done: i64,
     #[builder(default = 0)]
     pub failed: i64,
@@ -166,9 +175,6 @@ pub struct DigestUpdates {
     /// Task IDs whose failed events were counted in `failed_tasks`.
     #[builder(default = BTreeSet::new())]
     pub counted_failed: BTreeSet<Uuid>,
-    /// Task IDs skipped from `results` because their Result request waits on the reader.
-    #[builder(default = BTreeSet::new())]
-    pub waiting_results: BTreeSet<Uuid>,
     #[builder(default = Vec::new())]
     pub result_rows: Vec<DigestResult>,
 }

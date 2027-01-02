@@ -152,6 +152,9 @@ impl DigestSections for OutsideSections {
                         .collect(),
                     goals_url: "https://lorebay.example.com/team/goals".parse().ok(),
                     more_count: if self.with_goals { 2 } else { 0 },
+                    off_track_count: 0,
+                    on_track_count: 0,
+                    total_goals: 0,
                     done: 4,
                     failed: 1,
                     more: self
@@ -687,6 +690,7 @@ fn waiting_request(title: &str, asker: &str, url: &str) -> Result<DigestRequest>
         blocking: true,
         waiting_since: FLOOR.parse()?,
         question: Some(verbatim(title)),
+        subject_question: None,
         asker: Some(verbatim(asker)),
     })
 }
@@ -713,6 +717,9 @@ async fn digest_daily_shows_top_three_more_link_and_omits_zero_counts() -> Resul
         goals: Vec::new(),
         goals_url: None,
         more_count: 0,
+        off_track_count: 0,
+        on_track_count: 0,
+        total_goals: 0,
         done: 4,
         failed: 0,
         more: None,
@@ -772,6 +779,9 @@ async fn send_weekly_goals(goals: Vec<DigestGoal>) -> Result<RenderedEmail> {
                 goals,
                 goals_url: Some("https://lorebay.example.com/team/goals".parse()?),
                 more_count: 0,
+                off_track_count: 0,
+                on_track_count: 0,
+                total_goals: 0,
                 done: 0,
                 failed: 0,
                 more: None,
@@ -840,7 +850,16 @@ async fn digest_weekly_without_goals_uses_waiting_or_news_hero() -> Result<()> {
     )
     .await?;
     assert!(email.text.contains("1 waiting on you"), "{}", email.text);
-    assert!(!email.text.contains("All goals on track"), "{}", email.text);
+    assert!(
+        !email.text.contains("All changed goals on track"),
+        "{}",
+        email.text
+    );
+    assert!(
+        !email.text.contains("No changed goals off track"),
+        "{}",
+        email.text
+    );
     Ok(())
 }
 
@@ -867,6 +886,9 @@ async fn digest_strips_non_local_goal_and_request_links() -> Result<()> {
                 }],
                 goals_url: Some("https://evil.example/goals".parse()?),
                 more_count: 0,
+                off_track_count: 0,
+                on_track_count: 0,
+                total_goals: 0,
                 done: 0,
                 failed: 0,
                 more: None,
