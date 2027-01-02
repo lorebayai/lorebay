@@ -2,7 +2,7 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 0;
-  inline-size: min(42rem, calc(100vw - var(--space-2xl)));
+  inline-size: min(var(--space-dialog-max), calc(100vw - var(--space-2xl)));
   max-block-size: calc(100dvh - var(--space-3xl));
   padding: 0;
   overflow: hidden;
@@ -16,10 +16,13 @@
 }
 .header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  column-gap: var(--space-xs);
   padding-block-end: var(--space-sm);
+}
+.header:has(.headerTools) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-xs);
 }
 .headerText {
   display: grid;

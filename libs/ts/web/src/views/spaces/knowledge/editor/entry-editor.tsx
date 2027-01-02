@@ -45,13 +45,7 @@ import {
 } from "@lorebay/ui/select";
 import { Face, Modal } from "@lorebay/ui/space-list";
 import { EntryAttachments } from "@lorebay/ui/reading";
-import {
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import {
   InlineUploadRow,
@@ -550,42 +544,9 @@ export function EntryEditor({
   const fullFolderLabel = selectedOption?.label ?? draft.folder;
   const attachmentInput = useRef<HTMLInputElement>(null);
   const optionsTrigger = useRef<HTMLButtonElement>(null);
-  const placementId = useId();
   const size = phone ? "touch" : "lg";
   const showLimit = canMarkRule && (draft.rule || initial.rule);
   const path = draft.folder + " › " + draft.name;
-  const folderEntries = creating
-    ? entries
-        .filter(({ id, proposed, canonicalPath }) => {
-          if (proposed) return false;
-          if (draft.folderPath !== undefined && canonicalPath !== undefined) {
-            return sameFolderPaths(canonicalPath, draft.folderPath, true);
-          }
-          return folderOf(id) === draft.folder;
-        })
-        .map(({ name }) => name)
-        .sort(format.compare)
-    : [];
-  const before = folderEntries.findLast(
-    (name) => format.compare(name, draft.name) <= 0,
-  );
-  const after = folderEntries.find(
-    (name) => format.compare(name, draft.name) > 0,
-  );
-  const placement = t.rich("web.library.editor.placement", {
-    kind:
-      before && after
-        ? "between"
-        : before
-          ? "after"
-          : after
-            ? "before"
-            : "first",
-    before: before ?? "",
-    after: after ?? "",
-    first: (chunks) => <bdi>{chunks}</bdi>,
-    second: (chunks) => <bdi>{chunks}</bdi>,
-  });
   const words = foldLetters(`${draft.name} ${draft.summary}`)
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word.length >= 4);
@@ -705,14 +666,6 @@ export function EntryEditor({
             creating && folderInBody
               ? css.folderChoiceTrigger
               : css.editorChoiceTrigger
-          }
-          aria-describedby={
-            creating &&
-            draft.name.trim() &&
-            draft.folder.trim() &&
-            !namingFolder
-              ? placementId
-              : undefined
           }
         >
           <SelectValue placeholder={t("web.library.editor.folderPlaceholder")}>
@@ -1379,17 +1332,6 @@ export function EntryEditor({
           />
         </div>
       )}
-      {/* Notes that come and go as a person types sit below every field. */}
-      <div className={css.notes}>
-        {creating &&
-          draft.name.trim() &&
-          draft.folder.trim() &&
-          !namingFolder && (
-            <p className={css.placement} id={placementId}>
-              {placement}
-            </p>
-          )}
-      </div>
       {unfollowable.length > 0 && (
         <p className={css.inlineNotice} role="status">
           {t("web.library.editor.unfollowableLinks", {

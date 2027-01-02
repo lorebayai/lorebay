@@ -21,6 +21,7 @@ import css from "./decision-shell.module.css";
 export interface DecisionShellProps {
   title: ReactNode;
   context?: ReactNode;
+  contextFirst?: boolean;
   headerActions?: ReactNode;
   phone: boolean;
   /** A 460px question, and on a phone a sheet sized to its content. */
@@ -40,6 +41,7 @@ export interface DecisionShellProps {
 export function DecisionShell({
   title,
   context,
+  contextFirst,
   headerActions,
   phone,
   answer,
@@ -106,8 +108,9 @@ export function DecisionShell({
       >
         <header className={css.header}>
           <div className={css.headerText}>
+            {contextFirst && byline}
             <DialogTitle className={css.title}>{title}</DialogTitle>
-            {byline}
+            {!contextFirst && byline}
           </div>
           {(headerActions || !(answer && phone)) && (
             <div className={css.headerTools}>

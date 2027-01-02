@@ -3,15 +3,19 @@
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
-import { DiffView } from "@lorebay/ui/diff-view";
+import { CheckPip, type CheckPipState } from "@lorebay/ui/check-pips";
+import { PlainTextDiff } from "@lorebay/ui/diff-view";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Input } from "@lorebay/ui/input";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { StatusLabel } from "@lorebay/ui/status-label";
 import { Textarea } from "@lorebay/ui/textarea";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useFormats } from "@lorebay/ui/format";
-import { Ellipsis } from "lucide-react";
+import { ChevronDown, Ellipsis } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -35,8 +39,29 @@ import {
   useDecisionCapture,
   type DecisionCapture,
 } from "../../requests/step-up/step-up-view";
-import { GoalProposal } from "../../requests/waiting-on-you/review-evidence";
 import css from "../decision-shell/decision-shell.module.css";
+import cardCss from "./change-card-view.module.css";
+
+const goalHealth = {
+  on_track: "on",
+  at_risk: "risk",
+  off_track: "off",
+  blocked_goal: "blocked",
+  update_missing: "missing",
+  proposed: "proposed",
+} as const;
+
+const checkStates: Record<
+  NonNullable<
+    Extract<DecisionReview, { kind: "goal" }>["change"]["preview"]
+  >["checks"][number]["state"],
+  CheckPipState
+> = {
+  passed: "passed",
+  failed: "failed",
+  claimed_pass: "says",
+  not_checked: "unchecked",
+};
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
@@ -434,10 +459,22 @@ function ScopedChangeCard({
         </MenuContent>
       </Menu>
     ) : undefined;
+  const shownDue = editing ? due : change.due;
+  const shownWording = editing ? wording : change.wording;
+  const effectLines =
+    decisionReview && decisionReview.change.effects.length > 0
+      ? decisionReview.change.effects
+      : effect
+        ? [effect]
+        : [];
+  const previewData = decisionReview?.change.preview;
   return (
     <DecisionShell
-      title={t("web.goals.changeCard.title")}
+      title={t("web.goals.changeCard.questionTitle", {
+        goal: isolate(goal),
+      })}
       context={context}
+      contextFirst
       headerActions={headerActions}
       phone={phone}
       answer={phone}
@@ -491,14 +528,43 @@ function ScopedChangeCard({
           {stale}
         </Notice>
       ) : (
-        <>
+        <div className={cardCss.change}>
           {revised && (
             <Notice tone="warning" role="status">
               {revised}
             </Notice>
           )}
-          {decisionReview && (
-            <GoalProposal review={decisionReview} showPreview={preview} />
+          {change.currentDue !== shownDue && (
+            <p className={cardCss.dates}>
+              <span className={[cardCss.date, cardCss.dateBefore].join(" ")}>
+                {format.monthDay(change.currentDue)}
+              </span>
+              <span className={cardCss.dateArrow} aria-hidden="true">
+                →
+              </span>
+              <VisuallyHidden>
+                {t("web.goals.changeCard.dateBecomes")}
+              </VisuallyHidden>
+              <span className={cardCss.date}>{format.monthDay(shownDue)}</span>
+            </p>
+          )}
+          {change.currentWording !== shownWording && (
+            <div className={cardCss.wording}>
+              <p className={cardCss.wordingLine}>
+                <PlainTextDiff
+                  before={change.currentWording}
+                  after={shownWording}
+                  side="before"
+                />
+              </p>
+              <p className={cardCss.wordingLine}>
+                <PlainTextDiff
+                  before={change.currentWording}
+                  after={shownWording}
+                  side="after"
+                />
+              </p>
+            </div>
           )}
           {editing ? (
             <dl className={css.terms}>
@@ -519,7 +585,7 @@ function ScopedChangeCard({
                 </dd>
               </div>
               <div>
-                <dt>{change.checkId}</dt>
+                <dt>{t("web.goals.changeCard.checkWording")}</dt>
                 <dd>
                   <Textarea
                     aria-label={t("web.goals.changeCard.newWording")}
@@ -534,46 +600,25 @@ function ScopedChangeCard({
                 </dd>
               </div>
             </dl>
-          ) : !review ? (
-            <>
-              <p>
-                {t.rich("web.goals.changeCard.rationale", {
-                  proposer,
-                  rationale,
-                  v: (chunks) => <bdi>{chunks}</bdi>,
-                  q: (chunks) => <q>{chunks}</q>,
-                })}
+          ) : (
+            rationale && (
+              <p className={cardCss.rationale}>
+                <q dir="auto">{rationale}</q>
               </p>
-              <p>
-                {t("web.goals.changeCard.deadlineChange", {
-                  current: format.monthDay(change.currentDue),
-                  next: format.monthDay(change.due),
-                })}
-              </p>
-              <DiffView
-                title={change.checkTitle ?? change.currentWording}
-                path={goal}
-                changes={[
-                  {
-                    byline: proposer,
-                    body: {
-                      before: change.currentWording,
-                      after: change.wording,
-                    },
-                  },
-                ]}
-                surface="embedded"
-                context="full"
-                header="legend"
-              />
-              <p>{effect}</p>
-            </>
-          ) : null}
+            )
+          )}
+          {effectLines.length > 0 && (
+            <div className={cardCss.effects}>
+              {effectLines.map((line, index) => (
+                <p key={index}>{line}</p>
+              ))}
+            </div>
+          )}
           {review && (
             <div>
               <Button
                 ref={previewButton}
-                className={css.previewToggle}
+                className={cardCss.previewToggle}
                 size={buttonSize}
                 variant="ghost"
                 aria-expanded={preview}
@@ -590,10 +635,51 @@ function ScopedChangeCard({
                   void showPreview();
                 }}
               >
-                {preview
-                  ? t("web.goals.changeCard.hidePreview")
-                  : t("web.goals.changeCard.previewAsApproved")}
+                <span className={cardCss.previewToggleContent}>
+                  {preview
+                    ? t("web.goals.changeCard.hidePreview")
+                    : t("web.goals.changeCard.seeGoal")}
+                  <Icon
+                    icon={ChevronDown}
+                    size="sm"
+                    className={cardCss.chevron}
+                    data-open={preview || undefined}
+                  />
+                </span>
               </Button>
+              {preview && previewData && (
+                <div className={cardCss.preview}>
+                  <p className={cardCss.previewSummary}>
+                    {previewData.health && (
+                      <StatusLabel
+                        object="goal"
+                        state={goalHealth[previewData.health]}
+                      />
+                    )}
+                    <span className={cardCss.previewReason}>
+                      {previewData.reason}
+                    </span>
+                  </p>
+                  <ul className={cardCss.pips} role="list">
+                    {previewData.checks.map((check) => (
+                      <li key={check.id ?? check.key}>
+                        <CheckPip
+                          state={checkStates[check.state]}
+                          aria-hidden="true"
+                        />{" "}
+                        {check.key === change.checkId && change.checkTitle
+                          ? change.checkTitle
+                          : check.key}{" "}
+                        <span className={cardCss.muted}>
+                          {t("web.goals.changeCard.checkState", {
+                            state: check.state,
+                          })}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
           <OutcomeLine
@@ -610,14 +696,12 @@ function ScopedChangeCard({
               void showPreview();
             }}
           />
-          {readOnly ? (
+          {readOnly && (
             <CapabilityLine cause="read-only">
               {t("web.goals.changeCard.readOnly")}
             </CapabilityLine>
-          ) : (
-            <p>{t("web.goals.changeCard.nothingChanges")}</p>
           )}
-        </>
+        </div>
       )}
     </DecisionShell>
   );

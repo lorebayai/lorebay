@@ -44,7 +44,7 @@
     "whyDecline": "Why decline?",
     "declineSubmit": "Decline change",
     "declineHint": "Your reply goes back to {proposer}.",
-    "title": "Change to this goal",
+    "questionTitle": "Change “{goal}”?",
     "close": "Close",
     "approveEdits": "Approve with your edits",
     "approveVersion": "Approve",
@@ -54,14 +54,14 @@
     "declineAction": "Decline",
     "deadline": "Deadline",
     "newDeadline": "New deadline",
+    "checkWording": "Check wording",
     "newWording": "New wording",
-    "rationale": "<v>{proposer}</v>’s rationale · <q>{rationale}</q>",
-    "deadlineChange": "Deadline · {current} → {next}",
+    "dateBecomes": "becomes",
+    "checkState": "{state, select, passed {Passed} failed {Failed} claimed_pass {Claimed pass} other {Not checked}}",
     "hidePreview": "Hide preview",
-    "previewAsApproved": "Preview as approved",
+    "seeGoal": "See the goal",
     "previewFailed": "Couldn’t load the preview.",
-    "readOnly": "This request is read-only.",
-    "nothingChanges": "Nothing changes until you decide."
+    "readOnly": "This request is read-only."
   },
   "checksTab": {
     "checkedBy": "{state, select, failed {Failed.} passed {Passed.} other {Unchecked.}} {dated, select, yes {<v>{author}</v> checked this, {date}.} other {<v>{author}</v> checked this.}}",

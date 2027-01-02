@@ -28,7 +28,7 @@ Stories in Storybook
 
 ## Editor, as a lead
 
-The editor shows placement and Rules limit as the lead edits. The lead can
+The editor shows Rules limit as the lead edits. The lead can
 review and publish their changes. Unsaved changes stay when the entry moves.
 
 An unresolved conflict opens the shared question sheet naming the other writer

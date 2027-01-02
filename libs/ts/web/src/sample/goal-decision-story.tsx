@@ -628,7 +628,7 @@ export function GoalDecisionStory({
   };
   const rationale =
     "The corrected plan sheet is ready, but the final launch assets need another review.";
-  const effect = `${check.id}’s wording changes, so ${proposer.name}’s claimed pass clears.`;
+  const effect = `1 check starts over. ${proposer.name}’s claimed pass clears.`;
   function binding(due: string, wording: string) {
     const review: Extract<DecisionReview, { kind: "goal" }> = {
       kind: "goal",
@@ -712,10 +712,10 @@ export function GoalDecisionStory({
           : undefined
       }
       mayDecide={sample.canConfirm}
-      goal={context}
+      goal={sample.title}
       context={
         <>
-          <AgentMark {...agentProps} /> for{" "}
+          <AgentMark {...agentProps} badge="corner" /> for{" "}
           {sample.source?.sponsor ?? sample.owner} · Nov 25
         </>
       }

@@ -48,6 +48,7 @@ export function WriterLine({
         <AgentMark
           name={writer.name}
           harness={writer.vendor?.code ?? writer.vendor?.name}
+          badge="corner"
         />
       ) : (
         <ActorMark actor={{ kind: "person", name: writer.name }} />

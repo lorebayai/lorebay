@@ -355,6 +355,7 @@
   flex: 1;
   margin: 0;
   font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
   min-inline-size: 0;
   overflow-x: auto;
   overflow-wrap: normal;
@@ -403,10 +404,6 @@
   flex-wrap: wrap;
   gap: var(--space-2xs);
   justify-content: end;
-}
-
-.overlay[data-record][data-phone] .recordTitle {
-  font: var(--type-headline-sm);
 }
 
 .overlay[data-record][data-phone] .recordDescription {

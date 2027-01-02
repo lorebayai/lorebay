@@ -46,19 +46,8 @@
 }
 
 /* One long word must wrap, never widen the form past the screen. */
-.editorIdentity,
-.notes {
+.editorIdentity {
   grid-template-columns: minmax(0, 1fr);
-}
-
-.notes {
-  display: grid;
-  gap: var(--space-xs);
-  overflow-wrap: anywhere;
-}
-
-.notes:empty {
-  display: none;
 }
 
 .editorIdentity small[data-hidden] {
@@ -66,8 +55,7 @@
 }
 
 .editorIdentity small,
-.ruleCaption,
-.placement {
+.ruleCaption {
   color: var(--color-on-surface-muted);
 }
 
@@ -122,7 +110,8 @@
   font: var(--type-label-md);
 }
 
-.folderChoiceTrigger > span:not([aria-hidden]) {
+.folderChoiceTrigger.folderChoiceTrigger[data-variant="row"]
+  > span:not([aria-hidden]) {
   color: var(--color-on-surface);
   font: inherit;
   text-align: start;
@@ -195,8 +184,7 @@
   font: var(--type-body-lg);
 }
 
-.ruleCaption,
-.placement {
+.ruleCaption {
   margin: 0;
   font: var(--type-body-sm);
 }

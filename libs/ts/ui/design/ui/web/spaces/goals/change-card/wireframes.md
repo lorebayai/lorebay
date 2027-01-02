@@ -4,10 +4,12 @@ The Change card screen's text wireframes, one state per heading. [Goals screens]
 
 ## A change waiting for the owner
 
-Review opens the change card from Waiting on you. The word-level
-redline marks removed and added text. The effect line shows which
-findings clear, and Preview as approved shows the resulting goal status
-and check pips. A reworded check takes approval on the web. An open card
+Review opens the change card from Waiting on you. The single attribution line
+sits above the serif question (`Change “<goal>”?`), followed by large serif
+dates, a two-line word-level redline for the changed check wording, the bare
+quoted rationale, a hairline-framed effect line, and `See the goal ⌄` to
+preview the resulting status and check pips. No internal keys or version
+numbers appear. A reworded check takes approval on the web. An open card
 flags a revision. The footer shows two equal actions (`Decline` first,
 `Approve` last) with no redundant `Cancel` in read mode, and `Edit, then
 approve` sits inside the header `⋯` menu. On a phone, the card opens as a bottom
