@@ -13,6 +13,7 @@ RUN pnpm install --frozen-lockfile --filter @lorebay/e2e...
 RUN pnpm --filter @lorebay/e2e exec playwright install --with-deps chromium
 COPY libs/ts/ui libs/ts/ui
 COPY libs/ts/web libs/ts/web
+COPY libs/rust/core/tests/fixtures libs/rust/core/tests/fixtures
 COPY tests/e2e tests/e2e
 COPY skill skill
 COPY tests/deploy/client.py /driver.py
