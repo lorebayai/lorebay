@@ -190,7 +190,7 @@ async function completeNoJsSignUp(
   await usedLink.expectConfirm();
   if (hosted) await usedLink.nameAccount(name, password);
   await usedLink.confirm();
-  await usedLink.expectEnded("sign-up");
+  await usedLink.expectEnded(hosted ? "sign-up" : "sign-in");
 }
 
 async function resolveKnownEmail(
