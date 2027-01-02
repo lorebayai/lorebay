@@ -246,11 +246,10 @@ fn attach_delivery_schemas(document: &mut OpenApi, routes: &[HostRoute]) {
         {
             continue;
         }
-        let scope = match (!skip_delivery, !skip_notice) {
-            (true, true) => AugmentationScope::DeliveryAndNotice,
-            (true, false) => AugmentationScope::DeliveryOnly,
-            (false, true) => AugmentationScope::NoticeOnly,
-            (false, false) => continue,
+        let scope = if !skip_delivery {
+            AugmentationScope::DeliveryAndNotice
+        } else {
+            AugmentationScope::NoticeOnly
         };
         let fields = delivery_augmentation_schema(scope);
         for (method, operation) in [
@@ -333,16 +332,12 @@ fn is_object_schema(schema: &RefOr<Schema>, object_schemas: &BTreeSet<String>) -
 #[derive(Clone, Copy)]
 enum AugmentationScope {
     DeliveryAndNotice,
-    DeliveryOnly,
     NoticeOnly,
 }
 
 fn delivery_augmentation_schema(scope: AugmentationScope) -> RefOr<Schema> {
     let mut builder = ObjectBuilder::new();
-    if matches!(
-        scope,
-        AugmentationScope::DeliveryAndNotice | AugmentationScope::DeliveryOnly
-    ) {
+    if matches!(scope, AugmentationScope::DeliveryAndNotice) {
         builder = builder
             .property("session_start", Ref::from_schema_name("NamedStartResponse"))
             .property(
@@ -350,13 +345,9 @@ fn delivery_augmentation_schema(scope: AugmentationScope) -> RefOr<Schema> {
                 Ref::from_schema_name("SpaceContextResponse"),
             );
     }
-    if matches!(
-        scope,
-        AugmentationScope::DeliveryAndNotice | AugmentationScope::NoticeOnly
-    ) {
-        builder = builder.property("notice", ObjectBuilder::new().schema_type(Type::String));
-    }
-    builder.into()
+    builder
+        .property("notice", ObjectBuilder::new().schema_type(Type::String))
+        .into()
 }
 
 fn narrow_one_of(schema: &mut RefOr<Schema>, index: usize) {
