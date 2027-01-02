@@ -193,7 +193,7 @@ function LoadingOverview({
   const t = useTranslations();
   return (
     <div
-      className={css.loading}
+      className={`${css.page} ${css.loading}`}
       data-phone={phone || undefined}
       role="status"
       aria-busy="true"

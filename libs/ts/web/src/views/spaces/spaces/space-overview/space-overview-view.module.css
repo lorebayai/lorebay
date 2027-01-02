@@ -269,12 +269,6 @@
   inline-size: 100%;
 }
 
-.loading {
-  display: grid;
-  gap: var(--space-md);
-  min-inline-size: 0;
-}
-
 .loading[data-phone] {
   gap: var(--space-sm);
 }
