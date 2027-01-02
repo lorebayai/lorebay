@@ -329,18 +329,29 @@ async function publishTwoVersions(agent: Agent, spaceId: string, name: string) {
   return { ...file, key, linkId: link.id };
 }
 
+// A preview turning ready replaces the toolbar, which closes its open menu.
+async function chooseFileAction(page: Page, name: "Details" | "Versions") {
+  const item = page.getByRole("menuitem", { name });
+  await expect(async () => {
+    if (!(await item.isVisible())) {
+      await page
+        .getByRole("button", { name: "More file actions" })
+        .click({ timeout: 2_000 });
+    }
+    await item.click({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
+}
+
 // A preparing preview has no Versions button, and its inline list has no Compare.
 async function openVersions(page: Page) {
-  await page.getByRole("button", { name: "More file actions" }).click();
-  await page.getByRole("menuitem", { name: "Versions" }).click();
+  await chooseFileAction(page, "Versions");
   return page
     .getByRole("dialog", { name: "Versions" })
     .getByRole("region", { name: "Versions" });
 }
 
 async function checkRestoreInDetails(page: Page) {
-  await page.getByRole("button", { name: "More file actions" }).click();
-  await page.getByRole("menuitem", { name: "Details" }).click();
+  await chooseFileAction(page, "Details");
   // A preparing preview shows Details on the page; a ready one shows them in a panel.
   const hide = page.getByRole("button", { name: "Hide details" });
   const panel = page.getByRole("dialog", { name: "Details" });
