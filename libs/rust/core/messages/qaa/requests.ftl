@@ -104,3 +104,5 @@ request-decision-noun = [qaa] { $operation ->
 # What a decision that carries no words of its own came to, quoted inside another sentence.
 request-relayed-acknowledgment = [qaa] Acknowledged
 request-form-words-removed = [qaa] Question removed · { $asker } needs to ask again
+core-request-allow-agent-join = [qaa] Allow { $agent } to join
+core-validation-failed-host-message-unregistered = [qaa] Message code isn't in any registered catalog, or its values don't match.
