@@ -258,29 +258,29 @@ async function runPasswordResetWalk(
   await inRecovery.open();
   await inRecovery.request(`nobody-${randomUUID()}@example.com`, true);
   await inRecovery.expectReceipt();
-  await inRecovery.open();
-  await inRecovery.request(knownEmail, true);
-  await inRecovery.expectReceipt();
-  const first = mailbox
-    ? await mailbox.waitForConfirmLink(knownEmail, "recovery")
-    : undefined;
-
-  await outRecovery.open();
-  await outRecovery.request(knownEmail, true);
-  await outRecovery.expectReceipt();
-  const receiptAt = Date.now();
-
-  if (!mailbox || !first) {
+  if (!mailbox) {
+    await inRecovery.open();
+    await inRecovery.request(knownEmail, true);
+    await inRecovery.expectReceipt();
+    await outRecovery.open();
+    await outRecovery.request(knownEmail, true);
+    await outRecovery.expectReceipt();
     markAbsent("target.mailbox");
     return;
   }
+
+  await inRecovery.open();
+  await inRecovery.request(knownEmail, true);
+  await inRecovery.expectReceipt();
+  const receiptAt = Date.now();
+  const first = await mailbox.waitForConfirmLink(knownEmail, "recovery");
   await expect
     .poll(() => Date.now(), {
       timeout: Math.max(resendCooldownMs + 10_000, 30_000),
     })
     .toBeGreaterThanOrEqual(receiptAt + resendCooldownMs);
   await mailbox.ignoreExisting(knownEmail);
-  await outRecovery.resend(true);
+  await inRecovery.resend(true);
   const second = await mailbox.waitForConfirmLink(knownEmail, "recovery");
   expect(second.messageId).not.toBe(first.messageId);
 
@@ -305,6 +305,16 @@ async function runPasswordResetWalk(
   await verifySignIn.expectWrongCredentials();
   await verifySignIn.signIn(login, newPassword);
   await expectSignInRequired(retainedPage, web);
+
+  const signedOutRecovery = new ForgotPasswordPage(
+    await (
+      await openContext(undefined, { javaScriptEnabled: false })
+    ).newPage(),
+    web,
+  );
+  await signedOutRecovery.open();
+  await signedOutRecovery.request(knownEmail, true);
+  await signedOutRecovery.expectReceipt();
 }
 
 test("web/account/accounts: Sign up only where this server lets people in", async ({
