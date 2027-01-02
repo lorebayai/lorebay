@@ -136,8 +136,9 @@ export const ReadOnlyAction: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await expect(await page.findByText("Copy link")).toBeVisible();
     await expect(
-      page.queryByText(/^(?:Use this version again|Delete)/u),
+      page.queryByText(/^Use this version again/u),
     ).not.toBeInTheDocument();
+    await expect(page.getByText(/^Delete version 2…$/u)).toBeVisible();
   },
 };
 
