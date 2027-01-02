@@ -2,12 +2,14 @@ use std::time::SystemTime;
 
 use lorebay_http::{
     Claim, IdempotencyError, KeyFate, KeyedWrite, RecordedOutcome, RecordedRun, RunClaim, RunKey,
-    claim_write, claim_write_run, close_key, find_outcome, find_write_run, record_refusal,
+    claim_write, claim_write_run, close_key, find_outcome, find_write_run, mark_write_replayed,
+    record_refusal, record_write_operation, record_write_target_if_unset,
 };
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::caller_policy::target_uuid_for_operation;
 use crate::members::authorize_add_member_repeat;
 use crate::{
     CallTarget, Caller, LibraryState, SpaceError, SpaceMemberError, SpaceRole, Write,
@@ -130,6 +132,7 @@ pub async fn find_repeat<E>(
 where
     E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
 {
+    record_write_call(call);
     let Some(keyed) = call.keyed else {
         return Ok(None);
     };
@@ -143,6 +146,7 @@ where
     if let Some(found) = &outcome {
         authorize_repeat(state, call.caller, call.operation, call.target).await?;
         journal_repeat(state, found).await.map_err(E::from)?;
+        mark_write_replayed();
     }
     Ok(outcome.map(|run| run.outcome))
 }
@@ -163,6 +167,7 @@ pub async fn write_once<T, E>(
 where
     E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
 {
+    record_write_call(&call);
     let keyed = call.keyed;
     // Keep the transaction future off the stack of routes that await this helper.
     let result = Box::pin(
@@ -185,6 +190,7 @@ pub async fn write_once_or_release<T, E>(
 where
     E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
 {
+    record_write_call(&call);
     let keyed = call.keyed;
     // Keep the transaction future off the stack of routes that await this helper.
     let result = Box::pin(state.run_retrying_write(async move |context| {
@@ -209,6 +215,7 @@ pub async fn write_once_or_release_or_refuse<T, E>(
 where
     E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
 {
+    record_write_call(&call);
     let keyed = call.keyed;
     // Keep the transaction future off the stack of routes that await this helper.
     let result = Box::pin(state.run_retrying_write(async move |context| {
@@ -230,6 +237,7 @@ pub async fn write_once_or_refuse<T, E>(
 where
     E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
 {
+    record_write_call(&call);
     let keyed = call.keyed;
     // Keep the transaction future off the stack of routes that await this helper.
     let result = Box::pin(state.run_retrying_write(async move |context| {
@@ -259,6 +267,7 @@ where
         Err(Exit::Repeated(outcome)) => {
             authorize_repeat(state, call.caller, call.operation, call.target).await?;
             journal_repeat(state, &outcome).await.map_err(E::from)?;
+            mark_write_replayed();
             Ok(Written::Repeated(outcome.outcome))
         }
     }
@@ -343,6 +352,7 @@ pub async fn write_add_member_once<T, E>(
 where
     E: From<IdempotencyError> + From<SpaceMemberError> + From<anyhow::Error>,
 {
+    record_write_call(&call);
     let target = match (call.target, pinned) {
         (CallTarget::Space(reference), Some(pinned)) => Some((reference, pinned)),
         _ if call.keyed.is_none() => None,
@@ -449,9 +459,15 @@ where
         Err(Exit::Repeated(outcome)) => {
             authorize().await?;
             journal_repeat(state, &outcome).await.map_err(E::from)?;
+            mark_write_replayed();
             Ok(Written::Repeated(outcome.outcome))
         }
     }
+}
+
+fn record_write_call(call: &WriteCall<'_>) {
+    record_write_operation(call.operation.as_str());
+    record_write_target_if_unset(target_uuid_for_operation(call.operation, call.target));
 }
 
 async fn journal_repeat(state: &LibraryState, run: &RecordedRun) -> anyhow::Result<()> {

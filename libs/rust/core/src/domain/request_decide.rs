@@ -1943,6 +1943,7 @@ pub(super) async fn lock_request_with(
         .read(space, ItemRef::parse(KeyKind::Request, request))
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    lorebay_http::record_write_target(Some(discovered.id));
     lock_request_goals_and_task(write, &discovered).await?;
     if let Some(goal) = discovered.goal_id {
         super::goals::hold_after_close(write, &[goal]).await?;
@@ -1975,6 +1976,7 @@ pub(super) async fn lock_request_in_tenant(
         .read_in_tenant(tenant, request)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    lorebay_http::record_write_target(Some(discovered.id));
     let locked_spaces = lock_attached_join_spaces(write, &discovered).await?;
     lock_request_goals_and_task(write, &discovered).await?;
     let row = repo

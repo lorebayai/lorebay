@@ -610,6 +610,7 @@ pub(in crate::domain) async fn lock_and_authorize_goal(
         .lock_in_space(authorized.space.id, target.goal_id)
         .await?
         .ok_or(GoalError::NotFound)?;
+    lorebay_http::record_write_target(Some(row.id));
     require_agent(caller, operation, &row)?;
     super::periods::hold_after_close(write, &[row.id]).await?;
     if !WRITE_ROLES.contains(&authorized.role) {

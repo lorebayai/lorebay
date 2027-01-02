@@ -860,7 +860,7 @@ const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
     clippy::too_many_lines,
     reason = "exhaustive write-operation registry keeps every operation explicit"
 )]
-const fn operation_name(operation: WriteOperation) -> &'static str {
+pub(crate) const fn operation_name(operation: WriteOperation) -> &'static str {
     match operation {
         WriteOperation::AnswerRequest => "AnswerRequest",
         WriteOperation::ApproveRequest => "ApproveRequest",

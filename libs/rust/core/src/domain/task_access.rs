@@ -312,6 +312,9 @@ async fn check_task_party_with_goal(
         None => None,
     };
     let task = task.ok_or(TaskAccessError::NotFound)?;
+    if matches!(access, OperationAccess::Write(_)) {
+        lorebay_http::record_write_target(Some(task.random_id));
+    }
     let role = match path_role {
         Some(role) => role,
         None => role_in_space(handle, caller, &task.space_id.to_string())

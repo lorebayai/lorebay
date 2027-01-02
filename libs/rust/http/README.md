@@ -30,7 +30,9 @@ prefix. Use disjoint key prefixes for independent limits. Keys that work with
 both stores contain 1–256 Unicode code points and exclude NUL. `retention_rules`
 provides the expiry rules for idempotency records and database rate-limit
 windows. Postgres stores idempotency receipt times and rate-limit timestamps at
-microsecond precision.
+microsecond precision. `WriteOutcomeObserver` receives non-sensitive outcomes
+for completed authenticated agent writes via a task-local trace off the
+response path.
 
 ## Usage
 
