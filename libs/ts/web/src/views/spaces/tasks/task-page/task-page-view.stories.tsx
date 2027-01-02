@@ -29,6 +29,7 @@ import {
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { TaskStory } from "../../../../sample/task-story";
 import { readToEnd } from "../../../../sample/story-read-first";
+import { useCommentsStory } from "../../../../sample/comments";
 
 const meta = {
   title: "Spaces/Tasks/Task page/Task record",
@@ -4223,6 +4224,8 @@ function WordsResultStory({
   verdictConflict,
   canRequestReview = false,
   reviewers = [],
+  activityCount = 4,
+  commentScenario = "empty",
   onRecord,
 }: {
   phone?: boolean;
@@ -4236,6 +4239,8 @@ function WordsResultStory({
   verdictConflict?: TaskPageViewProps["verdictConflict"];
   canRequestReview?: boolean;
   reviewers?: readonly string[];
+  activityCount?: number;
+  commentScenario?: "empty" | "populated";
   onRecord?: (
     id: string,
     result: "passed" | "failed",
@@ -4252,6 +4257,17 @@ function WordsResultStory({
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
   const [items, setItems] = useState(checks);
   const base = baseTaskProps(sample, tab, setTab);
+  const resultComments = useCommentsStory("result", commentScenario, 1, 1, {
+    id: base.scene.id,
+    label: title,
+    named: title,
+  });
+  const historyChapters =
+    base.content.history && base.content.history.length > 0
+      ? base.content.history
+      : taskSample("review", phone, false, false, []).content.history;
+  const released = new Set(base.navigation.released);
+  released.add("comments");
   const verdictAsk = {
     id: "R-1",
     taskId: base.scene.id,
@@ -4274,6 +4290,11 @@ function WordsResultStory({
     >
       <TaskPageView
         {...base}
+        navigation={{ ...base.navigation, released }}
+        resultComments={{
+          ...resultComments.record,
+          recordId: base.scene.id,
+        }}
         layout="page"
         device={phone ? "phone" : "desktop"}
         viewerId={sampleViewer.id}
@@ -4282,7 +4303,13 @@ function WordsResultStory({
         failedDocuments={[]}
         content={{
           delivered: {},
-          history: base.content.history,
+          history: historyChapters,
+        }}
+        historyPage={{
+          total: activityCount,
+          hasMore: false,
+          loading: false,
+          onMore: noop,
         }}
         initialCheck={initialCheck}
         decisionError={decisionError}
@@ -4389,6 +4416,7 @@ export const ResultReviewWordsMany: Story = {
       headline="1,284 refunds match the bank. Three were paid twice and are marked in the export."
       checks={manyChecksSample}
       noReviewerReason=""
+      activityCount={31}
       canRequestReview
       reviewers={[
         sampleReviewerA.name,
@@ -4418,6 +4446,7 @@ export const ResultReviewWordsManyOpen: Story = {
       headline="1,284 refunds match the bank. Three were paid twice and are marked in the export."
       checks={manyChecksSample}
       noReviewerReason=""
+      activityCount={31}
       canRequestReview
       reviewers={[
         sampleReviewerA.name,
@@ -4815,6 +4844,39 @@ export const ResultReviewWordsLongNames: Story = {
       ]}
     />
   ),
+};
+
+export const ResultReviewWordsComments: Story = {
+  name: "Words result · comments panel open",
+  render: () => <WordsResultStory commentScenario="populated" />,
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await view.findByRole("button", { name: /^Comments/u }),
+    );
+    await expect(
+      await page.findByRole("heading", { name: "Comments" }),
+    ).toBeVisible();
+  },
+};
+
+export const ResultReviewWordsCommentsPhone: Story = {
+  name: "Phone · words result, comments sheet open",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <WordsResultStory phone commentScenario="populated" />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^More for /u }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: /^Comments/u }),
+    );
+    await expect(
+      await page.findByRole("heading", { name: "Comments" }),
+    ).toBeVisible();
+  },
 };
 
 export const ResultReviewWordsLongNamesPhone: Story = {
