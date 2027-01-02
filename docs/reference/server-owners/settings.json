@@ -1159,7 +1159,7 @@
       "group": "tasks-and-requests",
       "env": "LOREBAY__TASKS__ADVANCED__GOALS_DONE_SHOWN_FOR",
       "label": "How long finished goals are listed",
-      "meaning": "How long achieved or dropped goals remain listed.",
+      "meaning": "How long reached or dropped goals remain listed.",
       "default": "`30d`",
       "range": "`1d` to `365d`",
       "example": "90d"
