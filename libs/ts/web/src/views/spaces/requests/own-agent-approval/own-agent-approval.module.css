@@ -67,6 +67,28 @@
   min-inline-size: 0;
 }
 
+.phoneDetailsRow {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.detailsPhoneButton {
+  min-block-size: var(--space-target-touch);
+  padding-inline-start: 0;
+  font: var(--type-body-lg);
+  color: var(--color-on-surface-muted);
+}
+
+.detailsSheet {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+}
+
+.detailsSheet p {
+  margin-block: 0;
+}
+
 /* A phone, held either way, keeps its decisions in reach below facts that scroll. */
 .foot[data-phone] {
   position: sticky;

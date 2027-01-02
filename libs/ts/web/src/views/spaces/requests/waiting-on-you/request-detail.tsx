@@ -3,7 +3,12 @@
 import { personFirstName } from "@lorebay/ui/person-initials";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
-import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
+import {
+  isTextRead,
+  readFirstKey,
+  TextEnd,
+  useTextRead,
+} from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { Icon } from "@lorebay/ui/icon";
@@ -14,7 +19,11 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { FactList } from "@lorebay/ui/fact-list";
 import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
-import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
+import {
+  PhoneSheet,
+  PhoneSheetAction,
+  PhoneSheetContent,
+} from "@lorebay/ui/phone-sheet";
 import {
   ProvenanceLine,
   type ProvenanceSegment,
@@ -258,6 +267,7 @@ export function RequestDetail({
   const [desktopDetailsOpen, setDesktopDetailsOpen] = useState(false);
   const [headScrolledOut, setHeadScrolledOut] = useState(false);
   const desktopDetailsRef = useRef<HTMLDivElement>(null);
+  const detailsReturnFocusRef = useRef<HTMLElement | null>(null);
   const paneBodyRef = useRef<HTMLDivElement>(null);
   const cardHeadRef = useRef<HTMLDivElement>(null);
   const t = useTranslations();
@@ -457,6 +467,44 @@ export function RequestDetail({
   const approvalFile = request.approval?.file;
   const limit = request.approval?.gateWording;
   const usesApprovalBlock = plainApproval && !isEraseFacts;
+  const inlineApprovalValues = remainingApprovalValues.filter(({ value }) =>
+    isCurrencyAmount(value),
+  );
+  const foldedApprovalValues = remainingApprovalValues.filter(
+    ({ value }) => !isCurrencyAmount(value),
+  );
+  const foldApprovalValues =
+    phone &&
+    isCard &&
+    usesApprovalBlock &&
+    !request.serverActed &&
+    !request.serverWorded &&
+    !request.agentJoin &&
+    foldedApprovalValues.length > 2;
+  const foldedReadKey = readFirstKey(readKey, "folded");
+  const needsReadEnd =
+    !changes &&
+    waiting &&
+    canAct &&
+    !stepUp &&
+    request.kind !== "Question" &&
+    !request.reviewError &&
+    (request.kind !== "Review" || Boolean(request.review)) &&
+    hasDecisionActions({
+      t,
+      request,
+      navigation,
+      isDecisionAllowed,
+      presentation: proposal ? "proposal" : undefined,
+      base,
+    });
+  const mainBodyRead =
+    useTextRead(foldApprovalValues && needsReadEnd ? readKey : undefined) ===
+    true;
+  const foldedDetailsRead =
+    useTextRead(
+      foldApprovalValues && needsReadEnd ? foldedReadKey : undefined,
+    ) === true;
   const isTrueAnswer = outcome?.verb === "Answered";
   const advance = onNextWaiting;
   const nextLabel =
@@ -1085,6 +1133,20 @@ export function RequestDetail({
           <DecisionActions
             request={request}
             textKey={readKey}
+            needsRest={
+              foldApprovalValues &&
+              needsReadEnd &&
+              mainBodyRead &&
+              !foldedDetailsRead
+            }
+            onShowRest={
+              foldApprovalValues && mainBodyRead
+                ? (opener) => {
+                    detailsReturnFocusRef.current = opener;
+                    setPhoneDetailsOpen(true);
+                  }
+                : undefined
+            }
             restLabel={restLabel}
             phone={phone}
             initialForm={initialDecisionForm}
@@ -1229,7 +1291,8 @@ export function RequestDetail({
           size="sm"
           className={css.detailsPhoneButton}
           trailingIcon={ChevronDown}
-          onClick={() => {
+          onClick={(event) => {
+            detailsReturnFocusRef.current = event.currentTarget;
             setPhoneDetailsOpen(true);
           }}
         >
@@ -1431,11 +1494,39 @@ export function RequestDetail({
               open={phoneDetailsOpen}
               onOpenChange={setPhoneDetailsOpen}
             >
-              <PhoneSheetContent
-                title={t("web.requests.requestDetail.seeDetails")}
-              >
-                {secondaryDetails}
-              </PhoneSheetContent>
+              {foldApprovalValues ? (
+                <PhoneSheetContent
+                  variant="question"
+                  title={t("web.requests.requestDetail.seeDetails")}
+                  finalFocus={() => detailsReturnFocusRef.current}
+                  detail={
+                    <div
+                      className={css.phoneDetailsSheet}
+                      data-drawer-no-drag=""
+                    >
+                      <div className={css.foldedDetails}>
+                        <ApprovalBlock
+                          values={foldedApprovalValues}
+                          className={css.amountFacts}
+                        />
+                        {needsReadEnd && <TextEnd textKey={foldedReadKey} />}
+                      </div>
+                      {secondaryDetails}
+                    </div>
+                  }
+                >
+                  <PhoneSheetAction variant="secondary">
+                    {t("web.requests.reasonForm.back")}
+                  </PhoneSheetAction>
+                </PhoneSheetContent>
+              ) : (
+                <PhoneSheetContent
+                  title={t("web.requests.requestDetail.seeDetails")}
+                  finalFocus={() => detailsReturnFocusRef.current}
+                >
+                  {secondaryDetails}
+                </PhoneSheetContent>
+              )}
             </PhoneSheet>
           )}
         </div>
@@ -1716,14 +1807,22 @@ export function RequestDetail({
             </div>
           )}
           {usesApprovalBlock ? (
-            <ApprovalBlock
-              values={remainingApprovalValues}
-              className={leadAmount ? css.amountFacts : undefined}
-              amount={leadAmount ? undefined : request.amount}
-              payee={request.payee}
-              period={request.approvalPeriod}
-              preview={request.approval?.preview}
-            />
+            foldApprovalValues ? (
+              <ApprovalBlock
+                values={inlineApprovalValues}
+                className={leadAmount ? css.amountFacts : undefined}
+                preview={request.approval?.preview}
+              />
+            ) : (
+              <ApprovalBlock
+                values={remainingApprovalValues}
+                className={leadAmount ? css.amountFacts : undefined}
+                amount={leadAmount ? undefined : request.amount}
+                payee={request.payee}
+                period={request.approvalPeriod}
+                preview={request.approval?.preview}
+              />
+            )
           ) : (
             request.approval && (
               <>
@@ -1841,21 +1940,7 @@ export function RequestDetail({
           {waiting && request.alreadyHolds && (
             <Notice>{isolateValues(request.alreadyHolds)}</Notice>
           )}
-          {!changes &&
-            waiting &&
-            canAct &&
-            !stepUp &&
-            request.kind !== "Question" &&
-            !request.reviewError &&
-            (request.kind !== "Review" || Boolean(request.review)) &&
-            hasDecisionActions({
-              t,
-              request,
-              navigation,
-              isDecisionAllowed,
-              presentation: proposal ? "proposal" : undefined,
-              base,
-            }) && <TextEnd textKey={readKey} />}
+          {needsReadEnd && <TextEnd textKey={readKey} />}
         </>
       )}
     </RequestPane>
