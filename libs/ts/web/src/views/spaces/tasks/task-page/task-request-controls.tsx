@@ -282,7 +282,7 @@ export function TaskQuestionControls({
             )}
             asker={{
               name: ask.who,
-              bareName: ask.bareName ?? actor?.initials,
+              bareName: ask.bareName ?? ask.name ?? ask.who,
               tint: view.embedded ? actor?.tint : undefined,
             }}
             variant="stacked"
