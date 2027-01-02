@@ -80,7 +80,7 @@
 
 .reason {
   grid-column: 1 / -1;
-  margin: 0;
+  margin: var(--space-3xs) 0 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   line-height: 1.4;
@@ -90,8 +90,8 @@
 @container access-record (width <= 540px) {
   .row {
     grid-template-columns: minmax(0, 1fr) auto auto;
-    column-gap: var(--space-xs);
-    padding: var(--space-sm) var(--space-md);
+    column-gap: var(--space-2xs);
+    padding: var(--space-sm) var(--space-sm);
   }
 
   .meta,

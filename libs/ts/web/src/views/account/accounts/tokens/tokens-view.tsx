@@ -358,7 +358,10 @@ function TokensBody({
           className={styles.referenceDisclosure}
         >
           <div className={styles.footerRow}>
-            <DisclosureTrigger className={styles.referenceLink}>
+            <DisclosureTrigger
+              variant="inline"
+              className={styles.referenceLink}
+            >
               {t("web.account.tokens.reference.link")}
             </DisclosureTrigger>
             <p className={styles.agents}>

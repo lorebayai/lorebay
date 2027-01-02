@@ -84,7 +84,11 @@
   gap: var(--space-xs) var(--space-md);
 }
 
-.referenceLink {
+.referenceLink.referenceLink {
+  display: inline-flex;
+  flex: 0 0 auto;
+  inline-size: auto;
+  min-block-size: auto;
   appearance: none;
   border: 0;
   padding: 0;
@@ -96,6 +100,11 @@
   text-underline-offset: 0.2em;
   cursor: pointer;
   touch-action: manipulation;
+  transition: color var(--duration-fast) var(--easing-out);
+}
+
+.referenceLink.referenceLink > svg {
+  display: none;
 }
 
 .referenceLink:focus-visible {
@@ -181,7 +190,9 @@
   display: block;
 }
 
-@media (width <= 640px) {
+@media (width <= 640px),
+  (width < 1024px) and (height <= 500px),
+  (width <= 1024px) and (height <= 480px) {
   .desktopDescription {
     display: none;
   }
@@ -193,8 +204,10 @@
   min-inline-size: 0;
 }
 
-.scopeTrigger {
+.scopeTrigger.scopeTrigger {
   display: inline-flex;
+  inline-size: auto;
+  min-block-size: auto;
   align-items: center;
   gap: var(--space-2xs);
   justify-self: start;
@@ -206,6 +219,17 @@
   font: var(--type-body-md);
   cursor: pointer;
   touch-action: manipulation;
+  transition: color var(--duration-fast) var(--easing-out);
+}
+
+.scopeTrigger.scopeTrigger > span {
+  flex: 0 1 auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .scopeTrigger.scopeTrigger:hover {
+    color: var(--color-on-surface);
+  }
 }
 
 .scopeTrigger:focus-visible {
@@ -259,12 +283,19 @@
 
 @media (prefers-reduced-motion: reduce) {
   .choiceBox [data-variant="rows"] label,
+  .referenceLink.referenceLink,
+  .scopeTrigger.scopeTrigger,
   .scopeTrigger svg {
     transition: none;
   }
 }
 
 :global(:root[data-motion="reduce"])
-  :is(.choiceBox [data-variant="rows"] label, .scopeTrigger svg) {
+  :is(
+    .choiceBox [data-variant="rows"] label,
+    .referenceLink.referenceLink,
+    .scopeTrigger.scopeTrigger,
+    .scopeTrigger svg
+  ) {
   transition: none;
 }

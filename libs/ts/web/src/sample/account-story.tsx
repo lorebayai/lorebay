@@ -94,6 +94,7 @@ import {
   useSettingsStoryNavigation,
 } from "./settings";
 import styles from "./account-story.module.css";
+import tokenStyles from "../views/account/accounts/tokens/tokens-view.module.css";
 
 function useAccountStory(state: string) {
   const [ready, setReady] = useState(false);
@@ -1368,7 +1369,14 @@ export function TokensStory({ state }: Args) {
       state={sideState}
       screen="tokens"
       title="Tokens"
-      description={whollyEmpty ? undefined : "Keys for your own scripts"}
+      width="list"
+      description={
+        whollyEmpty ? undefined : (
+          <span className={tokenStyles.desktopDescription}>
+            Keys for your own scripts
+          </span>
+        )
+      }
       headerAction={({ compact }) =>
         compact || sideState === "offline" || whollyEmpty ? undefined : (
           <Button size="page-action" variant="primary" onClick={openCreate}>

@@ -123,6 +123,7 @@ export function ActionDialog({
   full,
   scrollFade,
   hideClose,
+  hideDefaultDone,
   onClose,
   finalFocus,
   appearance,
@@ -140,6 +141,7 @@ export function ActionDialog({
   full?: boolean;
   scrollFade?: boolean;
   hideClose?: boolean;
+  hideDefaultDone?: boolean;
   onClose: () => void;
   finalFocus?: () => HTMLElement | null;
   appearance?: "form";
@@ -197,7 +199,8 @@ export function ActionDialog({
           <DialogFooter>{actions}</DialogFooter>
         ) : (
           phone &&
-          !full && (
+          !full &&
+          !hideDefaultDone && (
             <DialogFooter>
               <DialogDone />
             </DialogFooter>

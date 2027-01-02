@@ -628,6 +628,7 @@ export function SettingsTokensClient({
   return (
     <PersonalSection
       title={title}
+      width="list"
       description={
         whollyEmpty ? undefined : (
           <span className={styles.desktopDescription}>

@@ -10,7 +10,6 @@ import {
 } from "@lorebay/ui/disclosure";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
-import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
@@ -19,7 +18,6 @@ import {
   SegmentedControlItem,
 } from "@lorebay/ui/segmented-control";
 import { PasswordStep } from "@lorebay/ui/step-up-gate";
-import { ChevronDown } from "lucide-react";
 import { useId, useState } from "react";
 import { ActionDialog, Choice } from "../../../../shell/dialog-parts";
 import {
@@ -126,6 +124,7 @@ export function TokenForm({
       title={t("web.account.tokens.newToken")}
       phone={phone}
       hideClose
+      hideDefaultDone
       onClose={onClose}
       actions={
         <>
@@ -168,8 +167,8 @@ export function TokenForm({
         <Field invalid={showNameError}>
           <FieldLabel>{t("web.account.tokens.facts.name")}</FieldLabel>
           <Input
-            dir="ltr"
-            required
+            dir="auto"
+            aria-required="true"
             maxLength={TOKEN_NAME_MAX_LENGTH}
             placeholder={t("web.account.tokens.form.namePlaceholder")}
             autoComplete="off"
@@ -247,9 +246,8 @@ export function TokenForm({
           className={styles.scopeDisclosure}
           defaultOpen={!allowed || undefined}
         >
-          <DisclosureTrigger className={styles.scopeTrigger}>
-            <span>{scopeSummary}</span>
-            <Icon icon={ChevronDown} />
+          <DisclosureTrigger variant="detail" className={styles.scopeTrigger}>
+            {scopeSummary}
           </DisclosureTrigger>
           <DisclosurePanel>
             <div className={styles.scopeFields}>
@@ -362,6 +360,7 @@ export function TokenProofDialog({
       description={<p className={styles.proofSummary}>{summary}</p>}
       phone={phone}
       hideClose
+      hideDefaultDone
       onClose={onClose}
     >
       <PasswordStep
@@ -437,6 +436,7 @@ export function TokenDetailDialog({
       title={<bdi>{token.name}</bdi>}
       phone={phone}
       hideClose
+      hideDefaultDone
       onClose={onClose}
       actions={
         canRevoke ? (
