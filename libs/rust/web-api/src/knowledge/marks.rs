@@ -204,13 +204,7 @@ pub(crate) async fn review_date<S: WebApiState>(
         &original_target,
     )
     .await?;
-    let write_target = match resolved_entry {
-        Some(entry_id) => {
-            lorebay_http::record_write_target(Some(entry_id));
-            KnowledgeTarget::from_reference(entry_id.to_string())?
-        }
-        None => original_target,
-    };
+    let write_target = record_review_date_target(resolved_entry, original_target)?;
     let ids = review_date_key_ids(key.is_some(), &space, resolved_entry)?;
     let keyed = keyed_write(
         &caller,
@@ -250,6 +244,17 @@ pub(crate) async fn review_date<S: WebApiState>(
         namespace_id: caller.tenant_id.clone(),
         entry: entry.try_into()?,
     }))
+}
+
+fn record_review_date_target(
+    resolved_entry: Option<Uuid>,
+    original_target: KnowledgeTarget,
+) -> Result<KnowledgeTarget, ApiProblem> {
+    let Some(entry_id) = resolved_entry else {
+        return Ok(original_target);
+    };
+    lorebay_http::record_write_target(Some(entry_id));
+    Ok(KnowledgeTarget::from_reference(entry_id.to_string())?)
 }
 
 fn review_date_key_ids(
@@ -320,32 +325,7 @@ pub(crate) async fn up_to_date<S: WebApiState>(
     if !body.entries.is_empty() {
         lorebay_http::mark_write_bulk();
     }
-    let (raw_refs, mut items) = build_mark_targets(&path.entry, &body)?;
-    let space = read_space(state.library(), &caller, &path.space).await?.id;
-    let targets: Vec<KnowledgeTarget> = items.iter().map(|item| item.target.clone()).collect();
-    let resolved_ids = resolve_mark_target_ids(state.library(), &caller, &space, &targets).await?;
-    if items.len() == 1 {
-        lorebay_http::record_write_target(resolved_ids.first().copied().flatten());
-    }
-    for (item, resolved) in items.iter_mut().zip(resolved_ids.iter().copied()) {
-        item.resolved_id = Some(resolved);
-    }
-    let (ids, digest_items) =
-        mark_key_binding(&space, &raw_refs, &resolved_ids, &items, key.is_some())?;
-    let digest = BoundMarkBatch {
-        quote: body.quote.as_deref(),
-        items: digest_items,
-    };
-    let keyed = keyed_write(
-        &caller,
-        key,
-        (
-            "POST",
-            "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/up-to-date",
-            ids,
-        ),
-        Some(&digest),
-    )?;
+    let (space, items, keyed) = prepare_mark_batch(&state, &caller, (&path, &body, key)).await?;
     let quote = body.quote;
     let call = WriteCall {
         caller: &caller,
@@ -379,6 +359,47 @@ pub(crate) async fn up_to_date<S: WebApiState>(
         caller.tenant_id.clone(),
         result,
     )?))
+}
+
+async fn prepare_mark_batch<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    (path, body, key): (&EntryPath, &UpToDateRequest, Option<IdempotencyKey>),
+) -> Result<
+    (
+        String,
+        Vec<KnowledgeMarkTarget>,
+        Option<lorebay_http::KeyedWrite>,
+    ),
+    ApiProblem,
+> {
+    let (raw_refs, mut items) = build_mark_targets(&path.entry, body)?;
+    let space = read_space(state.library(), caller, &path.space).await?.id;
+    let targets: Vec<KnowledgeTarget> = items.iter().map(|item| item.target.clone()).collect();
+    let resolved_ids = resolve_mark_target_ids(state.library(), caller, &space, &targets).await?;
+    if items.len() == 1 {
+        lorebay_http::record_write_target(resolved_ids.first().copied().flatten());
+    }
+    for (item, resolved) in items.iter_mut().zip(resolved_ids.iter().copied()) {
+        item.resolved_id = Some(resolved);
+    }
+    let (ids, digest_items) =
+        mark_key_binding(&space, &raw_refs, &resolved_ids, &items, key.is_some())?;
+    let digest = BoundMarkBatch {
+        quote: body.quote.as_deref(),
+        items: digest_items,
+    };
+    let keyed = keyed_write(
+        caller,
+        key,
+        (
+            "POST",
+            "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/up-to-date",
+            ids,
+        ),
+        Some(&digest),
+    )?;
+    Ok((space, items, keyed))
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]

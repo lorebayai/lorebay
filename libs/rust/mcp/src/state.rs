@@ -57,8 +57,7 @@ pub fn state(parts: &Parts) -> Result<McpState> {
         &library,
         streams,
         tools.clone(),
-        released,
-        write_outcome_observer,
+        (released, write_outcome_observer),
         (REQUEST_CARD_DISPLAY_NAME, body_limit),
     )?;
     Ok(McpState {

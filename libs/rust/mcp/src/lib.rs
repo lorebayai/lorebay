@@ -1134,8 +1134,7 @@ fn transport(
     state: &LibraryState,
     streams: FileStreams,
     tools: Arc<ToolRegistry>,
-    released: Released,
-    write_outcome_observer: Option<Arc<dyn WriteOutcomeObserver>>,
+    (released, write_outcome_observer): (Released, Option<Arc<dyn WriteOutcomeObserver>>),
     (display_name, body_limit): (&str, usize),
 ) -> Result<StreamableHttpService<McpServer, NeverSessionManager>> {
     let url = Url::parse(&state.settings().public_url)?;

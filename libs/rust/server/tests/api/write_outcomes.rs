@@ -9,6 +9,8 @@ use lorebay_server::{AgentWriteOutcome, AgentWriteOutcomeKind, WriteOutcomeObser
 use lorebay_types::Surface;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::auth_boundary::mounted_request;
@@ -49,7 +51,7 @@ impl WriteOutcomeObserver for ChannelObserver {
 
 struct World {
     fixture: Fixture,
-    serving: tokio::task::JoinHandle<Result<()>>,
+    serving: JoinHandle<Result<()>>,
     public: SocketAddr,
     internal: SocketAddr,
     alice: String,
@@ -147,7 +149,7 @@ impl World {
 async fn next_outcome(
     receiver: &mut mpsc::UnboundedReceiver<AgentWriteOutcome>,
 ) -> Result<AgentWriteOutcome> {
-    tokio::time::timeout(RECEIVE_TIMEOUT, receiver.recv())
+    timeout(RECEIVE_TIMEOUT, receiver.recv())
         .await
         .context("timed out waiting for write outcome")?
         .context("write outcome channel closed")
@@ -525,9 +527,7 @@ async fn failing_and_delayed_observer_does_not_affect_response() {
 
     let joined = join_space_agent(world.public, &token, &space_id, ("SlowAgent", &code, 200)).await;
     assert_eq!(joined["outcome"], "done");
-    tokio::time::timeout(RECEIVE_TIMEOUT, entered.notified())
-        .await
-        .unwrap();
+    timeout(RECEIVE_TIMEOUT, entered.notified()).await.unwrap();
     release.notify_one();
     let delivered = next_outcome(&mut receiver).await.unwrap();
     assert_eq!(delivered.operation, "JoinSpace");
