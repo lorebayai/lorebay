@@ -776,7 +776,12 @@ export const TaskDrawerLongApprovalReadPhone: Story = {
   args: TaskDrawerLongApprovalPhone.args,
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement }) {
-    const page = within(canvasElement.ownerDocument.body);
+    const doc = canvasElement.ownerDocument;
+    const page = within(doc.body);
+    await waitFor(async () => {
+      const marker = doc.querySelector("[data-text-end]");
+      await expect(marker).toHaveAttribute("data-read-state", "read");
+    });
     const showRest = await page.findByRole("button", { name: "Show the rest" });
     await userEvent.click(showRest);
     const sheet = within(
@@ -808,6 +813,37 @@ export const TaskDrawerLongApprovalLargeTextPhone: Story = {
       <InteractiveFocusedRequest {...args} />
     </EnlargedText>
   ),
+};
+
+export const TaskDrawerNonAmountApprovalPhone: Story = {
+  name: "Phone · request drawer non-amount Approval folds metadata",
+  args: {
+    ...TaskDrawerLongApprovalPhone.args,
+    request: {
+      ...focusedLongApproval,
+      id: "R-15-no-amount",
+      targetRequestId: "R-15-no-amount",
+      approval: {
+        values: (focusedLongApproval.approval?.values ?? []).filter(
+          (entry) => entry.name !== "Amount",
+        ),
+        preview: ["Dispatch 400 Starter launch kits before Friday noon."],
+      },
+    },
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await waitFor(async () => {
+      await expect(
+        page.getByRole("button", { name: "Show the rest" }),
+      ).toBeVisible();
+    });
+    await expect(
+      page.getByText("Dispatch 400 Starter launch kits before Friday noon."),
+    ).toBeVisible();
+    await expect(page.queryByText("TP-2026-1048")).not.toBeInTheDocument();
+  },
 };
 
 export const LongApprovalPage: Story = {

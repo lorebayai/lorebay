@@ -326,7 +326,6 @@
 .phoneDetailsSheet {
   display: grid;
   gap: var(--space-xs);
-  padding-inline: var(--space-xs);
 }
 
 .foldedDetails {
@@ -334,10 +333,6 @@
   gap: var(--space-sm);
   padding-block-end: var(--space-xs);
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
-}
-
-.detailsSheetBack {
-  margin-block-start: var(--space-md);
 }
 
 .detailsPhoneButton {
