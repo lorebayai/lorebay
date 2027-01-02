@@ -13,8 +13,9 @@ work**.
    # Native
    systemctl stop lorebay-web lorebay
 
-   # Docker Compose (from the current extracted bundle directory)
-   docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml stop
+   # Docker Compose
+   docker compose --env-file /srv/lorebay/server/lorebay.env \
+     -f /srv/lorebay/server/release/deploy/docker/compose.yml stop
    ```
 
 2. Back up and preserve the old database, data directory, storage root, master
@@ -40,8 +41,9 @@ work**.
    - **Docker Compose:** extract the new release bundle so you get its
      `deploy/docker/compose.yml` and matching `deploy/common/` nginx files, and
      confirm both `lorebayd` and `web` image tags match the target release.
-     Point `DATA_DIRECTORY` in `/srv/lorebay.env` at a **new empty local
-     directory** (and use an unused `storage.root` / S3 prefix or bucket),
+     Point `DATA_DIRECTORY` in `/srv/lorebay/server/lorebay.env` at a **new
+     empty local directory** (and use an unused `storage.root` / S3 prefix or
+     bucket),
      then open a **clean shell** (or refresh exported variables, because shell
      exports override `--env-file`). Follow the fresh-install ownership checks
      and startup commands in

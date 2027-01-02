@@ -52,8 +52,9 @@ nginx TLS defaults, see [Web address and HTTPS](https.md).
    # Native
    runuser -u lorebay -- /opt/lorebay/lorebayd rotate-signing-key --config /etc/lorebay/lorebayd.json
 
-   # Docker Compose (from the extracted bundle directory)
-   docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml exec lorebayd \
+   # Docker Compose
+   docker compose --env-file /srv/lorebay/server/lorebay.env \
+     -f /srv/lorebay/server/release/deploy/docker/compose.yml exec lorebayd \
      /usr/local/bin/lorebayd rotate-signing-key --config /etc/lorebay/lorebayd.json
    ```
 

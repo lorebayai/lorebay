@@ -32,8 +32,10 @@ writes.
 ## What is supported
 
 - **SQLite backup:** stop all Lorebay processes (`systemctl stop lorebay-web
-  lorebay` on native, or `docker compose --env-file /srv/lorebay.env -f
-  deploy/docker/compose.yml stop` on Compose), copy every configured item above
+  lorebay` on native, or `docker compose --env-file
+  /srv/lorebay/server/lorebay.env -f
+  /srv/lorebay/server/release/deploy/docker/compose.yml stop` on Compose), copy
+  every configured item above
   keeping restrictive permissions (`0700` directories, `0600` files), and
   restart only if you are not upgrading.
 - **Pending erasures:** replay reads only external erasure journal entries
@@ -56,8 +58,8 @@ writes.
 
 1. Close the server to requests and stop every Lorebay process that uses the
    installation. On native installs, run `systemctl stop lorebay-web lorebay`.
-   On Compose, run
-   `docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml stop`.
+   On Compose, run `docker compose --env-file /srv/lorebay/server/lorebay.env
+   -f /srv/lorebay/server/release/deploy/docker/compose.yml stop`.
 2. Where the blob store keeps an erasure journal, verify that it holds every
    erasure made since the backup; if it does not, start again from a complete
    journal. Without a journal, anything erased since the backup returns.
@@ -82,7 +84,9 @@ writes.
    **Docker Compose installation**
 
    ```bash
-   docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml run --rm --no-deps lorebayd \
+   docker compose --env-file /srv/lorebay/server/lorebay.env \
+     -f /srv/lorebay/server/release/deploy/docker/compose.yml \
+     run --rm --no-deps lorebayd \
      restore hold --config /etc/lorebay/lorebayd.json
    ```
 
