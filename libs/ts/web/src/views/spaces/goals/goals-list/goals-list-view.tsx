@@ -48,10 +48,7 @@ import {
 import { OfflineNotice, PageListState } from "../../../../shell/state-view";
 import { useWebSettings } from "../../../../shell/web-settings";
 import { goalDate } from "../goal-page/goal-model";
-import {
-  GoalSetupView,
-  type GoalSetupDraft,
-} from "../new-goal/goal-setup-view";
+import { GoalSetupView } from "../new-goal/goal-setup-view";
 import {
   goalDaysLate,
   goalHealthOrder,
@@ -124,7 +121,7 @@ export interface GoalsListViewProps extends SceneNavigation {
   onAddress: (address: GoalListAddress) => void;
   onDialog: (dialog?: GoalListDialog) => void;
   onOpenGoal: (goal: GoalListGoal) => void;
-  onCreate: (draft: GoalSetupDraft) => void;
+  onCreate: ComponentProps<typeof GoalSetupView>["onAction"];
   onRetry: () => void;
   onBack?: () => void;
 }

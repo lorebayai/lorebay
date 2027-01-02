@@ -1,7 +1,7 @@
 import { host } from "@host";
 import { getLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
-import { getGoalPage } from "../../api/goals";
+import { getGoalHistory, getGoalPage } from "../../api/goals";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
@@ -9,6 +9,7 @@ import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { redirectWithPageQuery } from "../../server/page-routes";
+import { walkMembers } from "../../server/people-data";
 import { getViewer } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
@@ -20,6 +21,7 @@ import { readGoalStepUpToken } from "./goal-step-up-token";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
 import { guardedRead } from "./read-guard";
+import { authorizedRole } from "./space-members-data";
 import { noteMovedSpace, readSpacePage, SpacePageFailure } from "./space-page";
 
 export const generateMetadata = pageTitleMetadata("goal");
@@ -34,6 +36,22 @@ async function readGoalRoute({ namespace, space, key }: GoalParams) {
     getLocale(),
   ]);
   if (goal.space.id !== page.space.id) notFound();
+  const rawHistory = await call(getGoalHistory, {
+    namespace: page.namespace.id,
+    space: page.space.id,
+    goal: goal.id,
+  }).catch(() => undefined);
+  const history = rawHistory?.id === goal.id ? rawHistory : undefined;
+  const canEdit =
+    !page.closed &&
+    page.space.role !== "viewer" &&
+    goal.owner.id === page.namespace.person_id &&
+    goal.state === "active";
+  const members = canEdit
+    ? (await walkMembers(page.namespace.id, page.space.id, false))
+        .filter((m) => authorizedRole(m) !== "viewer")
+        .map((m) => ({ id: m.person.id, name: m.person.name }))
+    : [];
   const otherWaiting = otherWaitingRequestFor(goal, page.namespace.person_id);
   const inboxNoticeHref =
     otherWaiting && isReleased("inbox", page.navigation.released)
@@ -43,6 +61,8 @@ async function readGoalRoute({ namespace, space, key }: GoalParams) {
     kind: "open" as const,
     ...page,
     goal,
+    history,
+    members,
     stepUpToken: await readGoalStepUpToken(
       goal,
       page.namespace.person_id,
@@ -51,6 +71,7 @@ async function readGoalRoute({ namespace, space, key }: GoalParams) {
     inboxNoticeHref,
     accountId: viewer?.userId,
     clock: { locale, now: Date.now(), timeZone },
+    today: new Date().toISOString().slice(0, 10),
   };
 }
 
@@ -71,10 +92,13 @@ async function GoalPage({ params }: { params: Promise<GoalParams> }) {
     closed,
     navigation,
     goal,
+    history,
+    members,
     stepUpToken,
     inboxNoticeHref,
     accountId,
     clock,
+    today,
   } = result.value;
   const resolved = await params;
   if (resolved.space !== space.slug || resolved.key !== goal.key) {
@@ -107,6 +131,9 @@ async function GoalPage({ params }: { params: Promise<GoalParams> }) {
         space={{ role: space.role, closed }}
         spaceName={space.name}
         goal={goal}
+        history={history}
+        members={members}
+        today={today}
         stepUpToken={stepUpToken}
         inboxNoticeHref={inboxNoticeHref}
         clock={clock}

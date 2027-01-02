@@ -86,6 +86,7 @@ pub(crate) const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("space_settings"), true),
     (Surface("goal_page"), true),
     (Surface("goal_check_forms"), true),
+    (Surface("copy_done_condition"), true),
     (Surface("comments"), true),
     (PINS_SURFACE, true),
     (SEARCH_BY_KEY_SURFACE, true),

@@ -266,7 +266,15 @@ export async function walkGoalsPage<
 const fieldKey: Readonly<
   Record<
     string,
-    Exclude<keyof GoalSetupServerErrors, "targets" | "check" | "checksGroup">
+    Exclude<
+      keyof GoalSetupServerErrors,
+      | "targets"
+      | "check"
+      | "checkErrors"
+      | "proofErrors"
+      | "deciderErrors"
+      | "checksGroup"
+    >
   >
 > = {
   title: "name",
@@ -285,6 +293,14 @@ const fieldKey: Readonly<
   offer_to: "offer",
 };
 
+function appendIndexed(
+  map: Partial<Record<number, string>>,
+  idx: number,
+  detail: string,
+) {
+  map[idx] = map[idx] ? `${map[idx]} ${detail}` : detail;
+}
+
 export function mapGoalSetupRefusal(result: {
   code: string;
   detail?: string;
@@ -296,11 +312,26 @@ export function mapGoalSetupRefusal(result: {
   const serverErrors: GoalSetupServerErrors = {};
   const unmapped: string[] = [];
   const checkMessages: string[] = [];
+  const checkErrors: Partial<Record<number, string>> = {};
+  const proofErrors: Partial<Record<number, string>> = {};
+  const deciderErrors: Partial<Record<number, string>> = {};
+  const targets: Partial<Record<number, string>> = {};
   for (const error of result.fieldErrors ?? []) {
     const key = Object.hasOwn(fieldKey, error.field)
       ? fieldKey[error.field]
       : undefined;
-    if (error.field === "checks" || error.field.startsWith("checks."))
+    const indexedCheck = /^checks\.(\d+)(?:\.(.+))?$/u.exec(error.field);
+    if (indexedCheck) {
+      const idx = Number(indexedCheck[1]);
+      const sub = indexedCheck[2] ?? "";
+      if (sub === "evidence_needed")
+        appendIndexed(proofErrors, idx, error.detail);
+      else if (sub === "decider")
+        appendIndexed(deciderErrors, idx, error.detail);
+      else if (sub === "target" || sub.startsWith("target."))
+        appendIndexed(targets, idx, error.detail);
+      else appendIndexed(checkErrors, idx, error.detail);
+    } else if (error.field === "checks" || error.field.startsWith("checks."))
       checkMessages.push(error.detail);
     else if (key) serverErrors[key] = error.detail;
     else unmapped.push(error.detail);
@@ -313,6 +344,11 @@ export function mapGoalSetupRefusal(result: {
     checkMessages.push(result.detail);
   else if (result.code === "goal.offer_not_allowed" && result.detail)
     serverErrors.offer = result.detail;
+  if (Object.keys(checkErrors).length) serverErrors.checkErrors = checkErrors;
+  if (Object.keys(proofErrors).length) serverErrors.proofErrors = proofErrors;
+  if (Object.keys(deciderErrors).length)
+    serverErrors.deciderErrors = deciderErrors;
+  if (Object.keys(targets).length) serverErrors.targets = targets;
   if (checkMessages.length) serverErrors.checksGroup = checkMessages.join(" ");
   const hasFieldError = Object.values(serverErrors).some(Boolean);
   return {
@@ -322,5 +358,37 @@ export function mapGoalSetupRefusal(result: {
       : !hasFieldError
         ? result.detail
         : undefined,
+  };
+}
+
+export function remapCheckServerErrors(
+  errors: GoalSetupServerErrors,
+  draftIndices: readonly number[],
+  formKeys: readonly number[],
+): GoalSetupServerErrors {
+  const remapByDraft = (map?: Partial<Record<number, string>>) => {
+    if (!map) return undefined;
+    const out: Partial<Record<number, string>> = {};
+    for (const [k, v] of Object.entries(map)) {
+      const target = draftIndices[Number(k)];
+      if (target !== undefined && v) out[target] = v;
+    }
+    return Object.keys(out).length ? out : undefined;
+  };
+  const remapByKey = (map?: Partial<Record<number, string>>) => {
+    if (!map) return undefined;
+    const out: Partial<Record<number, string>> = {};
+    for (const [k, v] of Object.entries(map)) {
+      const target = formKeys[Number(k)];
+      if (target !== undefined && v) out[target] = v;
+    }
+    return Object.keys(out).length ? out : undefined;
+  };
+  return {
+    ...errors,
+    checkErrors: remapByDraft(errors.checkErrors),
+    proofErrors: remapByKey(errors.proofErrors),
+    deciderErrors: remapByKey(errors.deciderErrors),
+    targets: remapByKey(errors.targets),
   };
 }

@@ -36,6 +36,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "cli_sign_in",
     "comments",
     "connector",
+    "copy_done_condition",
     "feed",
     "figures",
     "file_search",

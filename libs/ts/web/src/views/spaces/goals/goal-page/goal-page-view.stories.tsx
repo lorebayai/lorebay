@@ -569,6 +569,50 @@ export const DropDialogPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const DropPreviewFull: Story = {
+  name: "Drop a goal with open requests",
+  args: { state: "drop-preview-full" },
+};
+
+export const DropPreviewFullPhone: Story = {
+  name: "Drop a goal with open requests on a phone",
+  args: { state: "drop-preview-full", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DropPreviewEmpty: Story = {
+  name: "Drop a goal with no active work",
+  args: { state: "drop-preview-empty" },
+};
+
+export const DropPreviewEmptyPhone: Story = {
+  name: "Drop a goal with no active work on a phone",
+  args: { state: "drop-preview-empty", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DropPreviewError: Story = {
+  name: "Drop a goal preview failed",
+  args: { state: "drop-preview-error" },
+};
+
+export const DropPreviewErrorPhone: Story = {
+  name: "Drop a goal preview failed on a phone",
+  args: { state: "drop-preview-error", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DropVersionChanged: Story = {
+  name: "Drop a goal changed since opened",
+  args: { state: "drop-version-changed" },
+};
+
+export const DropVersionChangedPhone: Story = {
+  name: "Drop a goal changed since opened on a phone",
+  args: { state: "drop-version-changed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const OfferDialog: Story = {
   name: "Offer a goal to a new owner",
   args: { state: "offer-dialog" },
@@ -599,6 +643,39 @@ export const EditDialog: Story = {
 export const EditGoalPhone: Story = {
   name: "Edit goal on a phone",
   args: { state: "edit-dialog", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const EditReview: Story = {
+  name: "Review goal changes",
+  args: { state: "edit-review" },
+};
+
+export const EditReviewPhone: Story = {
+  name: "Review goal changes on a phone",
+  args: { state: "edit-review", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const EditSettings: Story = {
+  name: "Edit goal with more settings and check error",
+  args: { state: "edit-settings" },
+};
+
+export const EditSettingsPhone: Story = {
+  name: "Edit goal with more settings and check error on a phone",
+  args: { state: "edit-settings", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const EditStale: Story = {
+  name: "Edit goal stale version notice",
+  args: { state: "edit-stale" },
+};
+
+export const EditStalePhone: Story = {
+  name: "Edit goal stale version notice on a phone",
+  args: { state: "edit-stale", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
