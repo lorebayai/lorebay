@@ -7,6 +7,7 @@ export const EVIDENCE_COLLAPSED_LINES = 3;
 export const EVIDENCE_DESKTOP_COLS = 4;
 export const EVIDENCE_PHONE_COLS = 2;
 export const LONG_HEADLINE_CHARS = 65;
+export const LONG_CHECK_TITLE_CHARS = 55;
 
 const STATE_ORDER: Record<CheckState, number> = {
   failed: 0,
@@ -144,7 +145,7 @@ export function splitCheckOutcomes(
   const outcomes = item.outcomes ? [...item.outcomes].reverse() : [];
   const independent = outcomes.filter((entry) => entry.independent);
   const nonIndependent = outcomes.filter((entry) => !entry.independent);
-  const claims: CheckClaimEntry[] = nonIndependent.map((entry, idx) => ({
+  const claims: CheckClaimEntry[] = nonIndependent.map((entry) => ({
     id: entry.id,
     byName: entry.by.name,
     harness: entry.by.harness,
@@ -152,13 +153,19 @@ export function splitCheckOutcomes(
     at: entry.at || undefined,
     note: entry.note,
     evidence: entry.evidence,
-    useItemFile: idx === nonIndependent.length - 1,
   }));
   const hasClaim =
     item.claimedOutcome !== undefined && item.claimedOutcome !== "not_run";
-  const itemEvidenceCovered =
-    !item.evidence || claims.some((entry) => entry.evidence === item.evidence);
-  if (hasClaim && (claims.length === 0 || !itemEvidenceCovered)) {
+  const claimPass = item.claimedOutcome !== "fail";
+  const claimAlreadyShown =
+    !item.evidenceFileKey &&
+    !item.evidenceTombstone &&
+    claims.some(
+      (entry) =>
+        entry.pass === claimPass &&
+        (entry.evidence ?? "") === (item.evidence ?? ""),
+    );
+  if (hasClaim && (claims.length === 0 || !claimAlreadyShown)) {
     claims.push({
       id: `${item.id}-claim`,
       byName: item.claimedBy ?? fallbackAgent,

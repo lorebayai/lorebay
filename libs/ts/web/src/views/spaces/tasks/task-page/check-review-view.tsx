@@ -21,6 +21,7 @@ import {
   EVIDENCE_DESKTOP_COLS,
   EVIDENCE_PHONE_COLS,
   isPersonViewer,
+  LONG_CHECK_TITLE_CHARS,
   nextOpenCheckId,
   parseEvidenceList,
   splitCheckOutcomes,
@@ -207,10 +208,14 @@ export function CheckReviewView({
   const scope = useContext(TaskNavigation);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(true);
   const pendingRef = useRef(false);
   const submitViaKeyboard = useRef(false);
   const inputId = useId();
   const hintId = useId();
+  const [fadeFooter, setFadeFooter] = useState(false);
 
   const index = Math.max(
     0,
@@ -237,8 +242,45 @@ export function CheckReviewView({
     : undefined;
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     titleRef.current?.focus({ preventScroll: true });
   }, [checkId]);
+
+  useEffect(() => {
+    if (!view.phone) return;
+    const update = () => {
+      const content = contentRef.current;
+      const footer = footerRef.current;
+      if (!content || !footer) {
+        setFadeFooter(false);
+        return;
+      }
+      setFadeFooter(
+        content.getBoundingClientRect().bottom >
+          footer.getBoundingClientRect().top + 1,
+      );
+    };
+    update();
+    document.addEventListener("scroll", update, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("resize", update, { passive: true });
+    const observer = new ResizeObserver(update);
+    if (contentRef.current) observer.observe(contentRef.current);
+    if (footerRef.current) observer.observe(footerRef.current);
+    return () => {
+      document.removeEventListener("scroll", update, { capture: true });
+      window.removeEventListener("resize", update);
+      observer.disconnect();
+    };
+  }, [view.phone, checkId, activeOutcome]);
 
   useEffect(() => {
     if (!activeOutcome) return;
@@ -281,17 +323,19 @@ export function CheckReviewView({
         submission,
       ) as unknown)) as CheckSubmissionOutcome | undefined;
       if (answer && !answer.ok) {
+        if (!mountedRef.current) return;
         setError({
           message: answer.error ?? t("web.tasks.taskReview.saveCheckRetry"),
           latest: answer.latest,
         });
         return;
       }
-      setActiveOutcome(undefined);
       view.discardCheckDraft(draftKey, {
         outcome: result,
         words: submittedWords,
       });
+      if (!mountedRef.current) return;
+      setActiveOutcome(undefined);
       const nextId = nextOpenCheckId(ordered, item.id, item.id);
       if (nextId) {
         const nextIndex = ordered.findIndex((entry) => entry.id === nextId);
@@ -313,10 +357,11 @@ export function CheckReviewView({
         );
       }
     } catch {
+      if (!mountedRef.current) return;
       setError({ message: t("web.tasks.taskReview.saveCheckRetry") });
     } finally {
       pendingRef.current = false;
-      setPending(false);
+      if (mountedRef.current) setPending(false);
     }
   }
 
@@ -406,6 +451,7 @@ export function CheckReviewView({
           id={`${inputId}-title`}
           ref={titleRef}
           className={css.title}
+          data-long={item.title.length > LONG_CHECK_TITLE_CHARS || undefined}
           dir="auto"
           tabIndex={-1}
         >
@@ -413,134 +459,138 @@ export function CheckReviewView({
         </h2>
 
         {isEmpty ? (
-          <p className={css.empty}>
-            {t("web.tasks.taskReview.nobodyCheckedYet")}
-          </p>
+          <div ref={contentRef}>
+            <p className={css.empty}>
+              {t("web.tasks.taskReview.nobodyCheckedYet")}
+            </p>
+          </div>
         ) : (
-          <ul className={css.outcomes} role="list">
-            {independent.map((entry) => {
-              const isViewer = isPersonViewer(
-                entry.by.kind,
-                entry.by.id,
-                view.viewerId,
-              );
-              const verdictText = entry.pass
-                ? isViewer
-                  ? t("web.tasks.taskReview.youPassedCheck")
-                  : t("web.tasks.taskReview.personPassedCheck", {
-                      name: entry.by.name,
-                    })
-                : isViewer
-                  ? t("web.tasks.taskReview.youFailedCheck")
-                  : t("web.tasks.taskReview.personFailedCheck", {
-                      name: entry.by.name,
-                    });
-              return (
-                <li key={entry.id} className={css.outcome}>
+          <div ref={contentRef}>
+            <ul className={css.outcomes} role="list">
+              {independent.map((entry) => {
+                const isViewer = isPersonViewer(
+                  entry.by.kind,
+                  entry.by.id,
+                  view.viewerId,
+                );
+                const verdictText = entry.pass
+                  ? isViewer
+                    ? t("web.tasks.taskReview.youPassedCheck")
+                    : t("web.tasks.taskReview.personPassedCheck", {
+                        name: entry.by.name,
+                      })
+                  : isViewer
+                    ? t("web.tasks.taskReview.youFailedCheck")
+                    : t("web.tasks.taskReview.personFailedCheck", {
+                        name: entry.by.name,
+                      });
+                return (
+                  <li key={entry.id} className={css.outcome}>
+                    <div className={css.outcomeHead}>
+                      <Who
+                        name={entry.by.name}
+                        harness={entry.by.harness}
+                        size="sm"
+                        words={
+                          <span
+                            className={css.outcomeLabel}
+                            data-failed={!entry.pass || undefined}
+                          >
+                            {verdictText}
+                          </span>
+                        }
+                      />
+                      {entry.at && (
+                        <span className={css.outcomeDate}>{entry.at}</span>
+                      )}
+                    </div>
+                    {entry.note && (
+                      <p className={css.outcomeNote} dir="auto">
+                        {renderLinkedText(entry.note, scope)}
+                      </p>
+                    )}
+                    {entry.evidence && (
+                      <EvidenceContent
+                        item={item}
+                        rawEvidence={entry.evidence}
+                        view={view}
+                        scope={scope}
+                      />
+                    )}
+                  </li>
+                );
+              })}
+
+              {claims.map((claim, idx) => (
+                <li
+                  key={claim.id}
+                  className={
+                    independent.length > 0 && idx === 0
+                      ? [css.outcome, css.divider].filter(Boolean).join(" ")
+                      : css.outcome
+                  }
+                >
                   <div className={css.outcomeHead}>
-                    <Who
-                      name={entry.by.name}
-                      harness={entry.by.harness}
-                      size="sm"
-                      words={
-                        <span
-                          className={css.outcomeLabel}
-                          data-failed={!entry.pass || undefined}
-                        >
-                          {verdictText}
-                        </span>
-                      }
+                    <AgentMark
+                      name={claim.byName}
+                      harness={claim.harness}
+                      badge="corner"
+                      size="compact"
+                      hideName
+                      nested
                     />
-                    {entry.at && (
-                      <span className={css.outcomeDate}>{entry.at}</span>
+                    <span
+                      className={css.outcomeLabel}
+                      data-failed={!claim.pass || undefined}
+                    >
+                      {claim.pass
+                        ? t("web.tasks.taskReview.builderSaysPasses", {
+                            name: claim.byName,
+                          })
+                        : t("web.tasks.taskReview.failedSays", {
+                            name: claim.byName,
+                          })}
+                    </span>
+                    {claim.at && (
+                      <span className={css.outcomeDate}>{claim.at}</span>
                     )}
                   </div>
-                  {entry.note && (
+                  {claim.note && (
                     <p className={css.outcomeNote} dir="auto">
-                      {renderLinkedText(entry.note, scope)}
+                      {renderLinkedText(claim.note, scope)}
                     </p>
                   )}
-                  {entry.evidence && (
+                  {(claim.evidence ||
+                    (claim.useItemFile &&
+                      (item.evidenceFileKey || item.evidenceTombstone))) && (
                     <EvidenceContent
                       item={item}
-                      rawEvidence={entry.evidence}
+                      rawEvidence={claim.evidence}
                       view={view}
                       scope={scope}
+                      useItemFile={claim.useItemFile}
+                      onOpenFile={onBack}
                     />
                   )}
                 </li>
-              );
-            })}
+              ))}
 
-            {claims.map((claim, idx) => (
-              <li
-                key={claim.id}
-                className={
-                  independent.length > 0 && idx === 0
-                    ? [css.outcome, css.divider].filter(Boolean).join(" ")
-                    : css.outcome
-                }
-              >
-                <div className={css.outcomeHead}>
-                  <AgentMark
-                    name={claim.byName}
-                    harness={claim.harness}
-                    badge="corner"
-                    size="compact"
-                    hideName
-                    nested
-                  />
-                  <span
-                    className={css.outcomeLabel}
-                    data-failed={!claim.pass || undefined}
-                  >
-                    {claim.pass
-                      ? t("web.tasks.taskReview.builderSaysPasses", {
-                          name: claim.byName,
-                        })
-                      : t("web.tasks.taskReview.failedSays", {
-                          name: claim.byName,
-                        })}
-                  </span>
-                  {claim.at && (
-                    <span className={css.outcomeDate}>{claim.at}</span>
-                  )}
-                </div>
-                {claim.note && (
-                  <p className={css.outcomeNote} dir="auto">
-                    {renderLinkedText(claim.note, scope)}
-                  </p>
+              {claims.length === 0 &&
+                independent.length === 0 &&
+                hasAnyEvidence && (
+                  <li className={css.outcome}>
+                    <EvidenceContent
+                      item={item}
+                      rawEvidence={item.evidence}
+                      view={view}
+                      scope={scope}
+                      useItemFile
+                      onOpenFile={onBack}
+                    />
+                  </li>
                 )}
-                {(claim.evidence ||
-                  (claim.useItemFile &&
-                    (item.evidenceFileKey || item.evidenceTombstone))) && (
-                  <EvidenceContent
-                    item={item}
-                    rawEvidence={claim.evidence}
-                    view={view}
-                    scope={scope}
-                    useItemFile={claim.useItemFile}
-                    onOpenFile={onBack}
-                  />
-                )}
-              </li>
-            ))}
-
-            {claims.length === 0 &&
-              independent.length === 0 &&
-              hasAnyEvidence && (
-                <li className={css.outcome}>
-                  <EvidenceContent
-                    item={item}
-                    rawEvidence={item.evidence}
-                    view={view}
-                    scope={scope}
-                    useItemFile
-                    onOpenFile={onBack}
-                  />
-                </li>
-              )}
-          </ul>
+            </ul>
+          </div>
         )}
 
         {activeOutcome ? (
@@ -582,7 +632,11 @@ export function CheckReviewView({
               />
             </div>
 
-            <div className={css.footer}>
+            <div
+              ref={footerRef}
+              className={css.footer}
+              data-fade-above={(view.phone && fadeFooter) || undefined}
+            >
               {error && (
                 <OutcomeLine
                   outcome={{ kind: "refused", message: error.message }}
@@ -635,7 +689,11 @@ export function CheckReviewView({
           </form>
         ) : (
           !blocked && (
-            <div className={css.footer}>
+            <div
+              ref={footerRef}
+              className={css.footer}
+              data-fade-above={(view.phone && fadeFooter) || undefined}
+            >
               {error && (
                 <OutcomeLine
                   outcome={{ kind: "refused", message: error.message }}

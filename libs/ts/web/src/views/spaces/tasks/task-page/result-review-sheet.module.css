@@ -24,9 +24,9 @@
 
 .sheet[data-phone] {
   flex: 1 1 auto;
-  gap: var(--space-md);
+  gap: var(--space-sm);
   min-block-size: 0;
-  padding: var(--space-sm) var(--space-md)
+  padding: var(--space-xs) var(--space-md)
     max(var(--space-md), env(safe-area-inset-bottom));
   background: transparent;
   border-radius: 0;
@@ -72,9 +72,14 @@
   font: var(--type-body-md);
 }
 
+.sheet[data-phone] .header {
+  gap: var(--space-xs);
+}
+
 @container review-sheet (inline-size < 18rem) {
   .asker {
     align-items: flex-start;
+    gap: var(--space-md);
   }
 }
 
@@ -169,10 +174,6 @@
   padding: 0;
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
   list-style: none;
-}
-
-.listFolded {
-  border-block-start: 0;
 }
 
 .item {
@@ -312,7 +313,10 @@
     "mark name chevron"
     "mark state chevron";
   align-items: center;
-  padding-block: var(--space-sm);
+  column-gap: var(--space-xs);
+  row-gap: 0;
+  min-block-size: 0;
+  padding-block: var(--space-xs);
 }
 
 .sheet[data-phone] .state {
@@ -366,10 +370,6 @@
   .passedTrigger:active {
     transform: scale(var(--scale-button-press));
   }
-}
-
-.passedPanel {
-  min-inline-size: 0;
 }
 
 .footer {

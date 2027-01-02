@@ -140,11 +140,20 @@
     position: static;
     grid-column: 1;
     grid-row: auto;
-    padding-block-start: var(--space-sm);
+    padding-block-start: 0;
     padding-inline-start: 0;
-    border-block-start: var(--space-border) solid var(--color-outline-subtle);
+    border-block-start: 0;
     border-inline-start: 0;
   }
+}
+
+.page[data-page-column="task-review"] .folds {
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
+.page[data-page-column="task-review"] .folds > * {
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .page[data-page-column="task-review"]
@@ -158,7 +167,7 @@
   .folds
   :global([data-slot="collapsible-trigger"][data-variant="row"][data-open])
   svg {
-  transform: rotate(180deg);
+  transform: rotate(-90deg);
 }
 
 .desktopBackLink {
@@ -195,10 +204,6 @@
   align-items: baseline;
   gap: var(--space-xs) var(--space-sm);
   min-inline-size: 0;
-}
-
-.titleWithStatus > :is(h1, h2) {
-  flex: 0 1 auto;
 }
 
 .inlineStatus {
@@ -476,6 +481,10 @@
   letter-spacing: var(--type-headline-lg-tracking);
 }
 
+.header .titleWithStatus > :is(h1, h2) {
+  flex: 0 1 auto;
+}
+
 .headline {
   display: flex;
   gap: var(--space-xs);
@@ -738,6 +747,16 @@
   white-space: normal;
   overflow-wrap: break-word;
   line-height: 1.2;
+}
+
+@container page (inline-size < 18rem) {
+  .page[data-phone][data-words-review] h1[data-phone-title] {
+    display: block;
+    overflow: visible;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
+    overflow-wrap: break-word;
+  }
 }
 
 .phoneHeaderTitle:focus:not(:focus-visible) {
