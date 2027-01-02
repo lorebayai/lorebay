@@ -4830,6 +4830,7 @@ fn request_words(
         }),
         "approval" => RequestWords::Approval(ApprovalWords {
             gate: goal
+                .filter(|_| row.gate.is_some() || request_check_id(row).is_none())
                 .map(|goal| approval_gate_words(row, goal))
                 .transpose()?,
             gate_wording: goal
