@@ -338,6 +338,11 @@
     flex: 1 0 auto;
   }
 
+  .approvalPage .change:last-child {
+    flex: 1 1 auto;
+    min-block-size: 0;
+  }
+
   .change:last-child > [data-slot="dialog-footer"],
   .change:last-child > .confirmForm > [data-slot="dialog-footer"] {
     margin-block-start: auto;
