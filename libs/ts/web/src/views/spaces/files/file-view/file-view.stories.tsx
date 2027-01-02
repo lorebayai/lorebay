@@ -362,6 +362,30 @@ export const DeleteVersionPhone: Story = {
   ...story("delete-version", true),
   name: "Delete a file version on a phone",
 };
+export const DeleteVersionHeld: Story = {
+  ...story("delete-version-held"),
+  name: "Delete a file version in a held read-only space",
+};
+export const DeleteVersionArchivedOwner: Story = {
+  ...story("delete-version-archived-owner"),
+  name: "Delete a file version in an archived space as Owner",
+};
+export const DeleteVersionArchivedAdmin: Story = {
+  ...story("delete-version-archived-admin"),
+  name: "Archived space hides Delete from Admin",
+};
+export const DeleteVersionContributor: Story = {
+  ...story("delete-version-contributor"),
+  name: "Contributor sees no Delete control",
+};
+export const DeletedVersionGone: Story = {
+  ...story("deleted-version-gone"),
+  name: "Deleted file version gone page",
+};
+export const DeletedVersionGonePhone: Story = {
+  ...story("deleted-version-gone", true),
+  name: "Deleted file version gone page on a phone",
+};
 export const RemoveAttachment: Story = {
   ...story("remove-attachment"),
   name: "Remove Attachment",

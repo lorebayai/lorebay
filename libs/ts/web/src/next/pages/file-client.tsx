@@ -9,6 +9,8 @@ import { Button } from "@lorebay/ui/button";
 import { Banner } from "@lorebay/ui/banner";
 import { History } from "lucide-react";
 import { ErrorState } from "@lorebay/ui/error-state";
+import { FactList } from "@lorebay/ui/fact-list";
+import { GonePage } from "@lorebay/ui/tombstone";
 import { formats, useFormats } from "@lorebay/ui/format";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -47,6 +49,7 @@ import { useAppRefresh } from "../../shell/navigation";
 import { useWebSettings } from "../../shell/web-settings";
 import type {
   FileCopy,
+  FileDeletePreviewState,
   FileViewRecord,
 } from "../../views/spaces/files/file-view/file-record";
 import { isComparableText } from "../../views/spaces/files/file-view/file-record";
@@ -77,6 +80,8 @@ import { useSpacePanelKept } from "../layouts/space-panel";
 import FileLoading from "./file-loading";
 import FilePanelLoading from "./file-panel-loading";
 import {
+  deleteFileVersionAction,
+  previewDeleteFileVersionAction,
   removeCheckFileAction,
   reportLinkAction,
   restoreFileVersionAction,
@@ -268,6 +273,10 @@ export function FileUnavailable({
   layout,
   version,
   tombstone,
+  newest,
+  newestHref,
+  timeZone,
+  readAt,
   retry,
 }: {
   scene: FileScene;
@@ -275,10 +284,59 @@ export function FileUnavailable({
   layout: "page" | "panel";
   version?: string;
   tombstone?: string;
+  newest?: { number: number; created_at: string };
+  newestHref?: string;
+  timeZone?: string;
+  readAt?: number;
   retry?: () => void;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const files = spaceFilesHref(webBase, scene);
+  if (tombstone && version && !retry) {
+    const newestDate =
+      newest && timeZone && readAt !== undefined
+        ? formats(locale, timeZone).date(newest.created_at, readAt)
+        : undefined;
+    return (
+      <GonePage
+        headingLevel={layout === "panel" ? 2 : 1}
+        title={t("web.files.fileView.goneVersionTitle", { version })}
+        line={tombstone}
+        action={
+          newestHref && newest ? (
+            <Button
+              variant="primary"
+              size="lg"
+              render={<a href={newestHref} />}
+            >
+              {newestDate
+                ? t("web.files.fileView.goneOpenNewest", { date: newestDate })
+                : t("web.files.fileView.goneOpenNewestVersion", {
+                    version: newest.number,
+                  })}
+            </Button>
+          ) : files ? (
+            <Button variant="primary" size="lg" render={<a href={files} />}>
+              {t("web.files.fileView.goneBackToFiles")}
+            </Button>
+          ) : undefined
+        }
+        detailsLabel={t("web.files.fileView.deleteSeeDetails")}
+        details={
+          <FactList
+            variant="detail"
+            facts={[
+              {
+                label: t("web.files.fileView.deleteFactVersion"),
+                value: version,
+              },
+            ]}
+          />
+        }
+      />
+    );
+  }
   return (
     <ErrorState
       variant="generic"
@@ -471,10 +529,22 @@ export function FileClient({
     );
   }
   if (!detail || detail.kind === "erased") {
+    const newest = detail && "newest" in detail ? detail.newest : undefined;
+    const newestHref =
+      newest && fileId
+        ? fileVersionHref(
+            spaceFileHref(webBase, scene, fileId) ?? "",
+            newest.number,
+          )
+        : undefined;
     return (
       <FileUnavailable
         {...props}
         version={detail && "number" in detail ? String(detail.number) : v}
+        newest={newest}
+        newestHref={newestHref}
+        timeZone={props.timeZone}
+        readAt={readAt}
         retry={!detail ? retry : undefined}
         tombstone={
           detail
@@ -774,8 +844,19 @@ function FileDetailView({
     (attachment.attached_by.id === reader ||
       space.role === "owner" ||
       space.role === "admin");
+  const mayDelete =
+    !file.link &&
+    !attachment &&
+    (space.closed === "archived"
+      ? space.role === "owner"
+      : space.role === "owner" || space.role === "admin");
 
   const [dialog, setDialog] = useState<FileDialog>();
+  const [deletePreviewEntry, setDeletePreviewEntry] = useState<{
+    offerId: string;
+    scopeKey: string;
+    state: FileDeletePreviewState;
+  }>();
   const [sentReports, setSentReports] = useState<{
     afterSeq: number;
     reports: readonly LinkReport[];
@@ -788,6 +869,8 @@ function FileDetailView({
   function changeDialog(next?: FileDialog, invalidate?: boolean) {
     dialogId.current = next?.offerId;
     setDialog(next);
+    if (!next || next.action.kind !== "delete")
+      setDeletePreviewEntry(undefined);
     if (invalidate) reread();
   }
   useEffect(
@@ -796,6 +879,89 @@ function FileDetailView({
     },
     [],
   );
+  function loadDeletePreview(targetVersion: number, offerId: string) {
+    const scopeKey = viewStateKey(
+      namespaceId,
+      scene.spaceId,
+      reader,
+      file.id,
+      targetVersion,
+    );
+    setDeletePreviewEntry({
+      offerId,
+      scopeKey,
+      state: { status: "loading" },
+    });
+    void previewDeleteFileVersionAction({
+      namespace: namespaceId,
+      space: scene.spaceId,
+      file: file.id,
+      version: targetVersion,
+      viewer: reader,
+      idempotencyKey: newIdempotencyKey(),
+    })
+      .then((result) => {
+        if (dialogId.current !== offerId) return;
+        if (!result.ok) {
+          setDeletePreviewEntry({
+            offerId,
+            scopeKey,
+            state: {
+              status: "error",
+              message:
+                refusalText(t, result) ??
+                t("web.files.fileView.deletePreviewFailed"),
+            },
+          });
+          return;
+        }
+        const { preview, confirmation } = result;
+        setDeletePreviewEntry({
+          offerId,
+          scopeKey,
+          state: {
+            status: "ready",
+            confirmation,
+            preview: {
+              number: preview.number,
+              size: preview.size,
+              createdAt: preview.created_at,
+              checks: preview.checks.map((check) => ({
+                id: check.id,
+                goal: check.goal,
+                check: check.check,
+                goalTitle: check.goal_title,
+                checkWording: check.check_wording,
+              })),
+              results: preview.results.map((entry) => ({
+                taskId: entry.task_id,
+                task: entry.task,
+                taskTitle: entry.task_title,
+                version: entry.version,
+              })),
+              pins: preview.pins.map((entry) => ({
+                id: entry.id,
+                place: entry.place,
+                byId: entry.by_id,
+                byName: entry.by_name,
+                byFormer: entry.by_former,
+              })),
+            },
+          },
+        });
+      })
+      .catch(() => {
+        if (dialogId.current !== offerId) return;
+        setDeletePreviewEntry({
+          offerId,
+          scopeKey,
+          state: {
+            status: "error",
+            message: t("web.files.fileView.deletePreviewFailed"),
+          },
+        });
+      });
+  }
 
   const record: FileViewRecord = {
     id: file.id,
@@ -1051,9 +1217,20 @@ function FileDetailView({
         permissions={{
           remove: mayRemove,
           restore: mayRestore,
+          delete: mayDelete,
           review: canReview,
           comment: commentsEnabled,
           postComment: canPostComments,
+        }}
+        spaceName={space.name ?? undefined}
+        deletePreview={
+          dialog?.action.kind === "delete" &&
+          deletePreviewEntry?.offerId === dialog.offerId
+            ? deletePreviewEntry.state
+            : undefined
+        }
+        onPreviewDelete={(_file, targetVersion, offerId) => {
+          loadDeletePreview(targetVersion, offerId);
         }}
         fileComments={
           commentsRecord
@@ -1131,11 +1308,14 @@ function FileDetailView({
                 );
               }
         }
-        onAction={async (_file, action, _words, subject) => {
+        onAction={async (_file, action, words, subject) => {
           const allowed =
             (action.kind === "remove" && mayRemove) ||
             (action.kind === "restore" &&
               mayRestore &&
+              subject.version === action.version) ||
+            (action.kind === "delete" &&
+              mayDelete &&
               subject.version === action.version);
           if (
             !allowed ||
@@ -1160,6 +1340,106 @@ function FileDetailView({
             const target = fileVersionHref(recordHref, version);
             if (new URL(target, webBase).href === address) refresh();
             else router.replace(target, { scroll: false });
+          }
+          if (action.kind === "delete") {
+            const trimmed = words.trim();
+            if (!trimmed)
+              return {
+                kind: "refused",
+                message: t("web.files.fileView.deleteReasonRequired"),
+              };
+            const currentPreview =
+              deletePreviewEntry?.offerId === offerId &&
+              deletePreviewEntry.state.status === "ready"
+                ? deletePreviewEntry.state
+                : undefined;
+            if (!currentPreview?.confirmation) {
+              loadDeletePreview(action.version, offerId);
+              return {
+                kind: "refused",
+                message: t("web.files.fileView.deletePreviewFailed"),
+              };
+            }
+            const deletion = await deleteFileVersionAction({
+              namespace: namespaceId,
+              space: scene.spaceId,
+              file: file.id,
+              version: action.version,
+              reason: trimmed,
+              confirmation: currentPreview.confirmation,
+              viewer: reader,
+              idempotencyKey: newIdempotencyKey(),
+            }).catch(() => undefined);
+            if (deletion?.ok) {
+              if (
+                dialogId.current === offerId &&
+                window.location.href === address
+              ) {
+                changeDialog();
+                refreshInPlace();
+                refresh();
+              }
+              return;
+            }
+            if (deletion && "preview" in deletion) {
+              if (dialogId.current === offerId) {
+                const { preview, confirmation } = deletion;
+                setDeletePreviewEntry({
+                  offerId,
+                  scopeKey: deletePreviewEntry?.scopeKey ?? "",
+                  state: {
+                    status: "ready",
+                    confirmation,
+                    changed: true,
+                    preview: {
+                      number: preview.number,
+                      size: preview.size,
+                      createdAt: preview.created_at,
+                      checks: preview.checks.map((check) => ({
+                        id: check.id,
+                        goal: check.goal,
+                        check: check.check,
+                        goalTitle: check.goal_title,
+                        checkWording: check.check_wording,
+                      })),
+                      results: preview.results.map((entry) => ({
+                        taskId: entry.task_id,
+                        task: entry.task,
+                        taskTitle: entry.task_title,
+                        version: entry.version,
+                      })),
+                      pins: preview.pins.map((entry) => ({
+                        id: entry.id,
+                        place: entry.place,
+                        byId: entry.by_id,
+                        byName: entry.by_name,
+                        byFormer: entry.by_former,
+                      })),
+                    },
+                  },
+                });
+              }
+              return {
+                kind: "refused",
+                message: t("web.files.fileView.deletePreviewChanged"),
+              };
+            }
+            if (
+              !deletion ||
+              deletion.code === "unavailable" ||
+              deletion.code === "idempotency.in_progress"
+            )
+              return {
+                kind: "unknown",
+                message: t("web.files.fileView.deleteUnanswered"),
+              };
+            if (deletion.code === "file.version_deleted") refreshInPlace();
+            return {
+              kind: "refused",
+              message:
+                refusalText(t, deletion) ??
+                t("web.files.fileClient.unavailableAction"),
+            };
           }
           if (action.kind === "remove") {
             const removal = await removeCheckFileAction({

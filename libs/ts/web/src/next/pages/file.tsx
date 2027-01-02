@@ -51,7 +51,9 @@ async function readFileRoute(
       file: filePath,
       v,
     });
-  let { file } = await readFileVersion(read, selection.v);
+  let { file } = await readFileVersion(read, selection.v, {
+    keepErased: !selection.compare,
+  });
   if (
     "tombstone" in file &&
     selection.compare &&
@@ -61,7 +63,7 @@ async function readFileRoute(
     ({ file } = await readFileVersion(read, to));
     if ("tombstone" in file) ({ file } = await readFileVersion(read, from));
   }
-  const live = "id" in file ? file : undefined;
+  const live = !("tombstone" in file) && "space" in file ? file : undefined;
   if (live && live.space.id !== page.space.id) notFound();
   const pin =
     live && isReleased("pins", page.navigation.released)
