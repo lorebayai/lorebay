@@ -126,6 +126,31 @@ export class TaskPage {
     expectedMeta: string,
     scope: Page | Locator = this.page,
   ): Promise<void> {
+    const wordsSheet = scope.locator("[data-result-review-sheet]");
+    if ((await wordsSheet.count()) > 0) {
+      await wordsSheet
+        .getByRole("button", { name: new RegExp(checkWhat, "u") })
+        .first()
+        .click();
+      const checkView = scope.locator("[data-check-review]");
+      await checkView
+        .getByRole("button", { name: "Pass", exact: true })
+        .click();
+      const noteField = checkView.getByRole("textbox", {
+        name: "What did you see?",
+      });
+      if (await noteField.isVisible().catch(() => false)) {
+        await noteField.fill(expectedMeta);
+        await checkView
+          .getByRole("button", { name: "Pass check", exact: true })
+          .click();
+      }
+      await expect(wordsSheet).toBeVisible();
+      await expect(
+        wordsSheet.getByRole("button", { name: new RegExp(checkWhat, "u") }),
+      ).toContainText(/You passed it/u);
+      return;
+    }
     const container = await this.openTested(scope);
     await container
       .getByRole("button", { name: new RegExp(checkWhat, "u") })
