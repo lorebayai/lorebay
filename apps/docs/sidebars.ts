@@ -227,6 +227,11 @@ const sidebars: SidebarsConfig = {
           id: "server/internals/data",
           label: "What is stored where",
         },
+        {
+          type: "doc",
+          id: "server/internals/install-without-docker",
+          label: "Install without Docker",
+        },
       ],
     },
   ],

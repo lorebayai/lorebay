@@ -5,7 +5,9 @@ import shutil
 import sys
 import tarfile
 import tempfile
+import tomllib
 import urllib.request
+import zipapp
 from pathlib import Path
 
 
@@ -77,6 +79,36 @@ def install_tools():
             os.replace(temporary / name, binary)
             installed[name] = str(binary)
     return installed
+
+
+def build_server_script(root, destination):
+    """Build the single-file lorebay-server zipapp with helpers, replace_certificate, server/, and version."""
+    version = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
+        stage = Path(temporary) / "stage"
+        server_dir = stage / "server"
+        server_dir.mkdir(parents=True)
+        shutil.copyfile(root / "deploy/common/helpers.py", stage / "helpers.py")
+        shutil.copyfile(
+            root / "deploy/common/replace-certificate.py",
+            stage / "replace_certificate.py",
+        )
+        for source in sorted((root / "deploy/server").glob("*.py")):
+            shutil.copyfile(source, server_dir / source.name)
+        (stage / "version").write_text(f"{version}\n", encoding="utf-8")
+        (stage / "__main__.py").write_text(
+            "import sys\nfrom server.__main__ import main\nsys.exit(main())\n",
+            encoding="utf-8",
+        )
+        built = Path(temporary) / "lorebay-server"
+        zipapp.create_archive(
+            stage,
+            target=built,
+            interpreter="/usr/bin/env python3",
+        )
+        built.chmod(0o755)
+        os.replace(built, destination)
 
 
 if __name__ == "__main__":

@@ -12,8 +12,6 @@ services:
       LOREBAY__IDENTITY__HASH_KEY: ${HASH_KEY:?Set HASH_KEY}
       LOREBAY__PREVIEWS__GRANT_KEY: ${PREVIEWS_GRANT_KEY:?Set PREVIEWS_GRANT_KEY}
       LOREBAY__BASES__WEB: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}
-      LOREBAY__ORG__SLUG: ${ORG_SLUG:-team}
-      LOREBAY__ORG__NAME: ${ORG_NAME:-Our organization}
       LOREBAY__LISTEN_ADDRESS: 0.0.0.0:8080
       LOREBAY__INTERNAL_LISTEN_ADDRESS: 0.0.0.0:8081
       LOREBAY__RENDER_LISTEN_ADDRESS: 127.0.0.1:8082
@@ -25,14 +23,8 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ${USERS_FILE:?Set USERS_FILE}
-        target: /etc/lorebay/users.yaml
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${CONFIG_FILE:?Set CONFIG_FILE}
-        target: /etc/lorebay/lorebayd.json
+        source: ${SETTINGS_DIRECTORY:?Set SETTINGS_DIRECTORY}
+        target: /etc/lorebay
         read_only: true
         bind:
           create_host_path: false

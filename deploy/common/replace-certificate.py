@@ -7,6 +7,7 @@ from pathlib import Path
 
 from helpers import (
     TLS,
+    atomic_symlink,
     certificate,
     copy_pair,
     domain_name,
@@ -38,16 +39,14 @@ def replace(args):
             copy_pair(args.certificate, args.key, staged)
             certificate(staged / "certificate.pem", staged / "key.pem", args.domain)
             staged_nginx(command, validation, visible / validation.name, visible, name)
-            (directory / "next").symlink_to(name)
-            os.replace(directory / "next", directory / "live")
+            atomic_symlink(name, directory / "live")
             switched = True
             run(*command, "-t")
             run(*command, "-s", "reload")
             served_certificate(staged / "certificate.pem", args.domain, args.connect)
         except BaseException:
             if switched:
-                (directory / "next").symlink_to(previous)
-                os.replace(directory / "next", directory / "live")
+                atomic_symlink(previous, directory / "live")
                 run(*command, "-t")
                 run(*command, "-s", "reload")
                 print("Previous certificate restored")

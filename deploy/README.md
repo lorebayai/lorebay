@@ -5,9 +5,10 @@ installation method has its own guide; shared tools live in `common/`.
 
 ## Usage
 
-Follow the [native installation guide](native/README.md) for systemd services
-behind nginx on a supported Linux host, or the [Docker Compose guide](docker/README.md)
-for the container deployment.
+Follow [the server Install guide](../docs/server/set-up/install.md) for the
+`lorebay-server` setup script (`server/`), or use the contributor guides below:
+[native installation](native/README.md) for systemd services behind nginx, or
+[Docker Compose](docker/README.md) for running Compose directly.
 
 A person approves what an agent asks only on the web, so the server needs its
 web process, with the space pages or the Inbox on. Without them an agent's ask
@@ -45,10 +46,11 @@ Follow [the restore guide](../docs/server/keep-running/back-up-and-restore.md#re
 ### Maintenance
 
 The shared [nginx policy](common/nginx.conf.in),
-[certificate replacement script](common/replace-certificate.py) and
-[Python helpers](common/helpers.py) serve the installation and certificate
-tools. The certificate script supports native nginx and container modes;
-its commands are in each guide.
+[certificate replacement script](common/replace-certificate.py),
+[Python helpers](common/helpers.py), and
+[server setup package](server/__main__.py) serve the installation and
+certificate tools. The certificate script supports native nginx and container
+modes; its commands are in each guide.
 
 Run static Python syntax and nginx configuration checks for all subfolders
 from the repository root with Docker, OpenSSL and Python 3.11 or later:
@@ -64,6 +66,5 @@ file only once:
 
 ```bash
 runuser -u lorebay -- /opt/lorebay/lorebayd rotate-signing-key --config /etc/lorebay/lorebayd.json
-docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml exec lorebayd \
-  /usr/local/bin/lorebayd rotate-signing-key --config /etc/lorebay/lorebayd.json
+sudo lorebay-server lorebayd rotate-signing-key
 ```

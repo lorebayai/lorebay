@@ -1,14 +1,17 @@
 import contextlib
 import fcntl
 import fnmatch
+import hashlib
 import os
 import re
 import shutil
 import socket
 import ssl
+import stat
 import subprocess
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -30,17 +33,151 @@ def fail(message):
     raise SystemExit(message)
 
 
+def digest(path):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def fetch_release_files(
+    names,
+    directory,
+    version,
+    *,
+    archives=None,
+    release_url=None,
+    check_source=None,
+):
+    for name in (*names, "SHA256SUMS"):
+        destination = directory / name
+        if archives:
+            source = archives / name
+            try:
+                descriptor = os.open(
+                    source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                )
+            except OSError:
+                fail(
+                    f"Local release input must be a readable regular file without symlinks: {source}"
+                )
+            with os.fdopen(descriptor, "rb") as handle:
+                metadata = os.fstat(handle.fileno())
+                if not stat.S_ISREG(metadata.st_mode):
+                    fail(f"Local release input must be a regular file: {source}")
+                if check_source is not None:
+                    check_source(metadata, source)
+                with destination.open("wb") as target:
+                    shutil.copyfileobj(handle, target)
+        else:
+            base = (
+                release_url
+                or f"https://github.com/lorebayai/lorebay/releases/download/{version}"
+            )
+            if not base.startswith("https://"):
+                fail("Release downloads require HTTPS")
+            run(
+                "curl",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--output",
+                destination,
+                f"{base.rstrip('/')}/{name}",
+            )
+    checksums = (directory / "SHA256SUMS").read_text()
+    for name in names:
+        matches = re.findall(
+            rf"^([a-fA-F0-9]{{64}}) [ *]{re.escape(name)}$",
+            checksums,
+            flags=re.M,
+        )
+        if len(matches) != 1 or digest(directory / name) != matches[0].lower():
+            fail("Release SHA256SUMS checksum mismatch or missing archive entry")
+
+
+def sync_file(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_tree(root):
+    for dirpath, _dirnames, filenames in os.walk(root, topdown=False):
+        for name in filenames:
+            entry = Path(dirpath) / name
+            if not entry.is_symlink() and entry.is_file():
+                sync_file(entry)
+        sync_dir(dirpath)
+
+
+def ensure_dir(path, mode=0o755):
+    created = not path.exists()
+    path.mkdir(mode=mode, exist_ok=True)
+    path.chmod(mode)
+    if created:
+        sync_dir(path)
+        sync_dir(path.parent)
+
+
 def atomic_write(path, content, mode=0o644):
-    with tempfile.NamedTemporaryFile(
+    handle = tempfile.NamedTemporaryFile(
         mode="w", dir=path.parent, prefix=f".{path.name}-", delete=False
-    ) as handle:
-        try:
+    )
+    temp_path = Path(handle.name)
+    try:
+        with handle:
             handle.write(content)
             handle.flush()
             os.fchmod(handle.fileno(), mode)
-            os.replace(handle.name, path)
-        finally:
-            Path(handle.name).unlink(missing_ok=True)
+            os.fsync(handle.fileno())
+        os.replace(temp_path, path)
+        sync_dir(path.parent)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def atomic_copy(source, destination, mode=0o644):
+    handle = tempfile.NamedTemporaryFile(
+        mode="wb",
+        dir=destination.parent,
+        prefix=f".{destination.name}-",
+        delete=False,
+    )
+    temp_path = Path(handle.name)
+    try:
+        with handle, Path(source).open("rb") as src:
+            shutil.copyfileobj(src, handle)
+            handle.flush()
+            os.fchmod(handle.fileno(), mode)
+            os.fsync(handle.fileno())
+        os.replace(temp_path, destination)
+        sync_dir(destination.parent)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def atomic_symlink(target, link):
+    temp_link = link.parent / f".{link.name}-{uuid.uuid4().hex}"
+    try:
+        temp_link.symlink_to(target)
+        os.replace(temp_link, link)
+    finally:
+        temp_link.unlink(missing_ok=True)
+    sync_dir(link.parent)
 
 
 def domain_name(value):
@@ -74,41 +211,44 @@ def lock(path):
 
 
 def certificate(certificate_path, key_path, domain):
-    run(
-        "openssl",
-        "x509",
-        "-in",
-        certificate_path,
-        "-noout",
-        "-checkend",
-        "0",
-        "-checkhost",
-        domain,
-        stdout=subprocess.DEVNULL,
-    )
-    run(
-        "openssl",
-        "pkey",
-        "-in",
-        key_path,
-        "-passin",
-        "pass:",
-        "-check",
-        "-noout",
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    cert_key = output("openssl", "x509", "-in", certificate_path, "-pubkey", "-noout")
-    private_key = output(
-        "openssl", "pkey", "-in", key_path, "-passin", "pass:", "-pubout"
-    )
-    if cert_key != private_key:
-        fail("Certificate and private key do not match")
-    # x509 -checkhost reports a mismatch on stdout without a failing exit status.
-    if "does match certificate" not in output(
-        "openssl", "x509", "-in", certificate_path, "-noout", "-checkhost", domain
-    ):
-        fail("Certificate does not cover the domain")
+    try:
+        run(
+            "openssl",
+            "x509",
+            "-in",
+            certificate_path,
+            "-noout",
+            "-checkend",
+            "0",
+            "-checkhost",
+            domain,
+            stdout=subprocess.DEVNULL,
+        )
+        run(
+            "openssl",
+            "pkey",
+            "-in",
+            key_path,
+            "-passin",
+            "pass:",
+            "-check",
+            "-noout",
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        cert_key = output("openssl", "x509", "-in", certificate_path, "-pubkey", "-noout")
+        private_key = output(
+            "openssl", "pkey", "-in", key_path, "-passin", "pass:", "-pubout"
+        )
+        if cert_key != private_key:
+            fail("Certificate and private key do not match")
+        # x509 -checkhost reports a mismatch on stdout without a failing exit status.
+        if "does match certificate" not in output(
+            "openssl", "x509", "-in", certificate_path, "-noout", "-checkhost", domain
+        ):
+            fail("Certificate does not cover the domain")
+    except FileNotFoundError:
+        fail("openssl is required to validate certificates")
 
 
 def copy_pair(cert, key, directory):
@@ -117,15 +257,21 @@ def copy_pair(cert, key, directory):
         destination = directory / name
         shutil.copyfile(source, destination)
         destination.chmod(0o600)
+    sync_tree(directory)
+    sync_dir(directory.parent)
+
+
+def leaf_der(cert):
+    leaf = re.search(
+        r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
+        Path(cert).read_text(),
+        re.S,
+    ).group()
+    return ssl.PEM_cert_to_DER_cert(leaf)
 
 
 def served_certificate(cert, domain, connect="127.0.0.1"):
-    leaf = re.search(
-        r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
-        cert.read_text(),
-        re.S,
-    ).group()
-    expected = ssl.PEM_cert_to_DER_cert(leaf)
+    expected = leaf_der(cert)
     context = ssl._create_unverified_context()
     last_error = None
     # Reload returns before nginx's master accepts the new configuration.

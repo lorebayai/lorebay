@@ -23,7 +23,7 @@ under `<data_directory>`, but `database_url`, `storage.path` and
 | Blob storage | `storage.path` (stock: `<data_directory>/blobs/`) or `storage.s3.bucket` | Staging uses `<root>/.writes/`. Back up remote buckets separately. |
 | Erasure journal | `storage.s3.journal_bucket` (if set) | S3 bucket under Object Lock compliance mode, >= 42 days default retention. |
 | Master key file | `storage.key_file` (stock: `<data_directory>/keys`) | Regular file, mode `0600`, holding all masters needed to unwrap keys. |
-| Host config & secrets | Native: `/etc/lorebay/lorebayd.json`, `/etc/lorebay/web.env`, host `--users` input (for example `/srv/inputs/users.yaml`). Compose: `/srv/lorebay.env`, host `CONFIG_FILE`, host `USERS_FILE` | Preserve `identity.hash_key`, `previews.grant_key`, `ACTIONS_KEY` and `notifications.unsubscribe_keys`. On native, `/run/credentials/lorebay.service/users` is a runtime credential that disappears on stop; back up the `--users` input file instead. On Compose, `/etc/lorebay/lorebayd.json` is the container path. |
+| Host config & secrets | Native: `/etc/lorebay/lorebayd.json`, `/etc/lorebay/web.env`, host `--users` input (for example `/srv/inputs/users.yaml`). Compose: `/srv/lorebay/server/lorebay.env`, `SETTINGS_DIRECTORY` (for example `/srv/lorebay/server/settings/lorebayd.json`, plus optional `users.yaml` inside it) | Preserve `identity.hash_key`, `previews.grant_key`, `ACTIONS_KEY` and `notifications.unsubscribe_keys`. On native, `/run/credentials/lorebay.service/users` is a runtime credential that disappears on stop; back up the `--users` input file instead. On Compose, `/etc/lorebay/lorebayd.json` is the container path. |
 
 SQLite runs with `journal_mode=WAL` and `synchronous=NORMAL`: a process crash
 keeps committed writes, while a sudden power loss can lose the latest saved
@@ -32,8 +32,10 @@ writes.
 ## What is supported
 
 - **SQLite backup:** stop all Lorebay processes (`systemctl stop lorebay-web
-  lorebay` on native, or `docker compose --env-file /srv/lorebay.env -f
-  deploy/docker/compose.yml stop` on Compose), copy every configured item above
+  lorebay` on native, or `docker compose --env-file
+  /srv/lorebay/server/lorebay.env -f
+  /srv/lorebay/server/release/deploy/docker/compose.yml stop` on Compose), copy
+  every configured item above
   keeping restrictive permissions (`0700` directories, `0600` files), and
   restart only if you are not upgrading.
 - **Pending erasures:** replay reads only external erasure journal entries
@@ -56,8 +58,8 @@ writes.
 
 1. Close the server to requests and stop every Lorebay process that uses the
    installation. On native installs, run `systemctl stop lorebay-web lorebay`.
-   On Compose, run
-   `docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml stop`.
+   On Compose, run `docker compose --env-file /srv/lorebay/server/lorebay.env
+   -f /srv/lorebay/server/release/deploy/docker/compose.yml stop`.
 2. Where the blob store keeps an erasure journal, verify that it holds every
    erasure made since the backup; if it does not, start again from a complete
    journal. Without a journal, anything erased since the backup returns.
@@ -82,7 +84,9 @@ writes.
    **Docker Compose installation**
 
    ```bash
-   docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml run --rm --no-deps lorebayd \
+   docker compose --env-file /srv/lorebay/server/lorebay.env \
+     -f /srv/lorebay/server/release/deploy/docker/compose.yml \
+     run --rm --no-deps lorebayd \
      restore hold --config /etc/lorebay/lorebayd.json
    ```
 

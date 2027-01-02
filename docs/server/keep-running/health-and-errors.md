@@ -9,8 +9,8 @@ optional OTLP/HTTP export.
 # Native readiness CLI probe (exits 0 on HTTP 200, 1 otherwise)
 runuser -u lorebay -- /opt/lorebay/lorebayd readiness --config /etc/lorebay/lorebayd.json
 
-# Docker Compose readiness CLI probe (from the extracted bundle directory)
-docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml exec lorebayd \
+# Docker Compose readiness CLI probe
+docker compose --env-file /srv/lorebay/server/lorebay.env -f /srv/lorebay/server/release/deploy/docker/compose.yml exec lorebayd \
   /usr/local/bin/lorebayd readiness --config /etc/lorebay/lorebayd.json
 
 # Public HTTPS readiness check
@@ -20,9 +20,9 @@ curl https://lorebay.example.com/readyz
 systemctl status lorebay lorebay-web nginx
 journalctl -u lorebay -u lorebay-web
 
-# Docker Compose services and logs (from the extracted bundle directory)
-docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml ps
-docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml logs
+# Docker Compose services and logs
+docker compose --env-file /srv/lorebay/server/lorebay.env -f /srv/lorebay/server/release/deploy/docker/compose.yml ps
+docker compose --env-file /srv/lorebay/server/lorebay.env -f /srv/lorebay/server/release/deploy/docker/compose.yml logs
 ```
 
 - `GET /healthz` and `GET /readyz` return `{"status":"ok"}` (`200`) when
@@ -228,7 +228,7 @@ runs at startup and then every `capacity.advanced.orphans.scan_every` (default
 ## Shutdown and operator commands
 
 Maintenance commands open the database, so run them as the service user (or
-inside the Compose container from the extracted bundle directory):
+inside the Compose container):
 
 - On `SIGINT` or `SIGTERM`, `/readyz` turns `503` for
   `capacity.advanced.shutdown.drain` (default `1s`), then connections and jobs
@@ -241,8 +241,9 @@ inside the Compose container from the extracted bundle directory):
   runuser -u lorebay -- /opt/lorebay/lorebayd allowlist add you@example.com --config /etc/lorebay/lorebayd.json
   runuser -u lorebay -- /opt/lorebay/lorebayd allowlist remove you@example.com --config /etc/lorebay/lorebayd.json
 
-  # Docker Compose (from the extracted bundle directory)
-  docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml exec lorebayd \
+  # Docker Compose
+  docker compose --env-file /srv/lorebay/server/lorebay.env \
+    -f /srv/lorebay/server/release/deploy/docker/compose.yml exec lorebayd \
     /usr/local/bin/lorebayd allowlist add you@example.com --config /etc/lorebay/lorebayd.json
   ```
 

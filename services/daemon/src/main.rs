@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use lorebay_config::{SectionSources, process_environment};
-use lorebay_daemon::{hash_password, run};
+use lorebay_daemon::{check, hash_password, run};
 use lorebay_http::readiness;
 use lorebay_server::{ServerCommand, ServerConfig};
 use lorebay_telemetry::{ServiceInfo, init};
@@ -32,6 +32,8 @@ struct Args {
 
 #[derive(Clone, Debug, Subcommand)]
 enum Command {
+    /// Check the configuration without binding ports or opening the database.
+    Check,
     /// Read a password from standard input and print its Argon2id hash.
     HashPassword,
     /// Check the configured server's HTTP readiness without starting it.
@@ -68,6 +70,11 @@ async fn serve_host() -> Result<()> {
             .environment(process_environment(CONFIG_ENV_PREFIX)?)
             .build(),
     )?;
+    if let Some(Command::Check) = args.command {
+        check(config).await?;
+        return writeln!(io::stdout().lock(), "Configuration is valid")
+            .context("could not write check result");
+    }
     if let Some(Command::Readiness) = args.command {
         let address = config
             .internal_listen_address

@@ -5,6 +5,7 @@
 !tsconfig.base.json
 !libs/ts/ui/**
 !libs/ts/web/**
+!libs/rust/core/tests/fixtures/**
 !tests/e2e/**
 !skill/**
 !tests/deploy/client.py

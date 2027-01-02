@@ -2,7 +2,6 @@
 import argparse
 import base64
 import grp
-import hashlib
 import json
 import os
 import platform
@@ -27,8 +26,10 @@ from helpers import (
     atomic_write,
     certificate,
     copy_pair,
+    digest,
     domain_name,
     fail,
+    fetch_release_files,
     input_path,
     lock,
     nginx_files,
@@ -66,11 +67,6 @@ def host():
         fail("systemd must run as PID 1")
     if os.geteuid() != 0:
         fail("Run as root")
-
-
-def digest(path):
-    with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def trusted_metadata(metadata, label, path):
@@ -210,55 +206,16 @@ def node_executable():
 def release(args, directory):
     if args.archives:
         trusted_path(args.archives, "Local archives directory and its ancestors")
-    for name in (ARCHIVE, WEB_ARCHIVE, "SHA256SUMS"):
-        destination = directory / name
-        if args.archives:
-            source = args.archives / name
-            try:
-                descriptor = os.open(
-                    source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-                )
-            except OSError:
-                fail(
-                    f"Local release input must be a readable regular file without symlinks: {source}"
-                )
-            with os.fdopen(descriptor, "rb") as handle:
-                metadata = os.fstat(handle.fileno())
-                if not stat.S_ISREG(metadata.st_mode):
-                    fail(f"Local release input must be a regular file: {source}")
-                trusted_metadata(metadata, "Local release input", source)
-                with destination.open("wb") as target:
-                    shutil.copyfileobj(handle, target)
-        else:
-            base = (
-                args.release_url
-                or f"https://github.com/lorebayai/lorebay/releases/download/{args.version}"
-            )
-            if not base.startswith("https://"):
-                fail("Release downloads require HTTPS")
-            run(
-                "curl",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--location",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--output",
-                destination,
-                f"{base.rstrip('/')}/{name}",
-            )
-    checksums = (directory / "SHA256SUMS").read_text()
-    for archive_name in (ARCHIVE, WEB_ARCHIVE):
-        matches = re.findall(
-            rf"^([a-fA-F0-9]{{64}}) [ *]{re.escape(archive_name)}$",
-            checksums,
-            flags=re.M,
-        )
-        if len(matches) != 1 or digest(directory / archive_name) != matches[0].lower():
-            fail("Release SHA256SUMS checksum mismatch or missing archive entry")
+    fetch_release_files(
+        (ARCHIVE, WEB_ARCHIVE),
+        directory,
+        args.version,
+        archives=args.archives,
+        release_url=args.release_url,
+        check_source=lambda metadata, source: trusted_metadata(
+            metadata, "Local release input", source
+        ),
+    )
     with tarfile.open(directory / ARCHIVE) as archive:
         for name in ("lorebayd", "LICENSE", "THIRD-PARTY-NOTICES.txt"):
             members = [

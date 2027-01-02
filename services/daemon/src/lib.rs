@@ -5,30 +5,29 @@ use std::sync::Arc;
 use anyhow::{Error, Result};
 use lorebay_core::{AuditLog, Unlimited};
 use lorebay_database::HostMigrations;
-use lorebay_server::{MigrationRefusal, Server, ServerCommand, ServerConfig};
+use lorebay_server::{MigrationRefusal, Server, ServerBuilder, ServerCommand, ServerConfig};
 use url::Url;
 
 pub use lorebay_auth::hash_password;
 
-/// Serves through the builder until SIGINT or SIGTERM; refuses an org set up with no Server admin.
-pub async fn run(config: ServerConfig, command: ServerCommand) -> Result<()> {
+fn server_builder(config: ServerConfig) -> Result<ServerBuilder> {
     anyhow::ensure!(
         !config.org.bootstrap || !config.server_admins.is_empty(),
         "This Lorebay server needs at least one Server admin in its configuration."
     );
     let reach = config.reach;
+    let serves_pages = config.web_process_url.is_some();
     let consumer = Arc::new(people_consumer::PeopleConsumer::new(reach));
     let bound_consumer = Arc::clone(&consumer);
     let entitlements = entitlements::DaemonEntitlements {
         server_admins: config.server_admins.clone(),
         unlimited: Unlimited::new(AuditLog::from(config.audit)),
     };
-    let builder = Server::builder(config.clone())
-        .command(command)
+    Ok(Server::builder(config)
         .mcp_server_name("lorebayd")
         .catalogs(messages::HOST_CATALOGS)
         // lorebayd sends every page through the web process, so without one it shows none.
-        .serves_pages(config.web_process_url.is_some())
+        .serves_pages(serves_pages)
         .migrations(HostMigrations::of::<migration::Migrator>())
         .on_change(vec![consumer])
         .on_library(move |library| bound_consumer.bind(library))
@@ -36,8 +35,18 @@ pub async fn run(config: ServerConfig, command: ServerCommand) -> Result<()> {
             Box::pin(async move { person_grants::set_all_person_grants(&auth, reach).await })
         })
         .users_file_accounts(Arc::new(accounts::DaemonUsersFileAccounts))
-        .entitlements(Arc::new(entitlements));
-    builder
+        .entitlements(Arc::new(entitlements)))
+}
+
+/// Checks configuration and static startup invariants without binding ports or opening stores.
+pub async fn check(config: ServerConfig) -> Result<()> {
+    server_builder(config)?.check().await
+}
+
+/// Serves through the builder until SIGINT or SIGTERM; refuses an org set up with no Server admin.
+pub async fn run(config: ServerConfig, command: ServerCommand) -> Result<()> {
+    server_builder(config.clone())?
+        .command(command)
         .run()
         .await
         .map_err(|error| migration_failure(&config, error))

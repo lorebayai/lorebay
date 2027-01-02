@@ -3,6 +3,7 @@ use std::env;
 use std::future::{Future, ready};
 use std::io::{self, Write};
 use std::mem::take;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,12 +25,12 @@ use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, ConsumerLagJob, DecisionPages, Entitlements,
     EventLog, EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE,
     LibrarySettings, LibraryState, LiveBus, RequestKinds, SHORT_LINKS_SURFACE, STEP_UP_SURFACE,
-    ServerWordPlace, ServerWords, WidgetKindEntry, WidgetKinds, comment_purge_functions,
-    default_entitlements, export_location_owners, export_purge_functions, file_location_owners,
-    file_purge_functions, home_purge_functions, log_jobs, moment_fact_purge_functions,
-    personal_context_purge_function, pin_purge_functions, record_deletion_purge_functions,
-    register_positions, render_job_location_owners, render_job_purge_functions,
-    space_layout_purge_functions, view_choice_purge_functions,
+    ServerWordPlace, ServerWords, TenantSlug, WidgetKindEntry, WidgetKinds,
+    comment_purge_functions, default_entitlements, export_location_owners, export_purge_functions,
+    file_location_owners, file_purge_functions, home_purge_functions, log_jobs,
+    moment_fact_purge_functions, personal_context_purge_function, pin_purge_functions,
+    record_deletion_purge_functions, register_positions, render_job_location_owners,
+    render_job_purge_functions, space_layout_purge_functions, view_choice_purge_functions,
 };
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -951,12 +952,35 @@ impl ServerBuilder {
         }
     }
 
+    /// Runs every static startup check without binding ports, opening the database or creating directories.
+    pub async fn check(mut self) -> Result<()> {
+        self.build_settings()?;
+        self.validate_static()?;
+        self.check_listeners()?;
+        if let Some(render) = self.config.render_listen_address {
+            self.config.fill_render_source(render)?;
+        }
+        Root::new(&self.config.storage.root).context("invalid storage.root")?;
+        for admin in &self.config.server_admins {
+            // Without the database, an existing mapped ID-shaped username cannot be told from a new one; startup refuses new ones.
+            TenantSlug::stored(admin.username.clone()).with_context(|| {
+                format!(
+                    "invalid username for Server admin {} ({})",
+                    admin.name, admin.username
+                )
+            })?;
+        }
+        if let Some(path) = &self.config.users_file {
+            self.check_users_file_wiring()?;
+            self.load_users_file_accounts(path).await?;
+        }
+        Ok(())
+    }
+
     async fn run_server(mut self) -> Result<()> {
         self.build_settings()?;
         self.validate_static()?;
-        let mut listener_checks = Checks::new(Vec::new());
-        self.config.check_listeners(&mut listener_checks.root());
-        listener_checks.finish()?;
+        self.check_listeners()?;
         let listeners = ServerListeners::bind(&self.config).await?;
         let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
         let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
@@ -967,6 +991,13 @@ impl ServerBuilder {
             }
         })
         .await
+    }
+
+    fn check_listeners(&self) -> Result<()> {
+        let mut listener_checks = Checks::new(Vec::new());
+        self.config.check_listeners(&mut listener_checks.root());
+        listener_checks.finish()?;
+        Ok(())
     }
 
     /// Serves on pre-bound listeners until shutdown, then drains for at most
@@ -1817,6 +1848,14 @@ impl ServerBuilder {
             self.parts.insert(store);
             return Ok(());
         };
+        let accounts = self.load_users_file_accounts(path).await?;
+        let store: Arc<dyn AccountStore> = accounts.clone();
+        self.parts.insert(store);
+        self.parts.insert(accounts);
+        Ok(())
+    }
+
+    async fn load_users_file_accounts(&self, path: &Path) -> Result<Arc<UsersFileAccounts>> {
         let map = self
             .users_file_accounts
             .clone()
@@ -1832,11 +1871,7 @@ impl ServerBuilder {
                 path.display()
             );
         }
-        let accounts = Arc::new(accounts);
-        let store: Arc<dyn AccountStore> = accounts.clone();
-        self.parts.insert(store);
-        self.parts.insert(accounts);
-        Ok(())
+        Ok(Arc::new(accounts))
     }
 
     async fn set_up_accounts(&mut self, state: &AppState) -> Result<()> {

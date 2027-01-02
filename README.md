@@ -11,9 +11,10 @@ page—including OAuth consent and approvals—to `@lorebay/app`.
 person runs `lorebay` and an agent harness (Claude Code, Codex or Antigravity)
 locally over HTTPS.
 
-- **Run / Self-host:** follow [deploy/README.md](deploy/README.md) (systemd or
-  Docker Compose behind nginx) or
-  [docs/server/set-up/install.md](docs/server/set-up/install.md).
+- **Run / Self-host:** download `lorebay-server` from the latest release and
+  run `sudo python3 lorebay-server setup`, or follow
+  [docs/server/set-up/install.md](docs/server/set-up/install.md) and
+  [deploy/README.md](deploy/README.md).
 - **CLI and agents:** on Linux, get
   `lorebay-$(uname -m)-unknown-linux-musl.tar.gz` from the same release, check
   `SHA256SUMS`, unpack and run the first command; elsewhere, build with Rust
