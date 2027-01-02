@@ -170,9 +170,9 @@ function KnowledgeBatchStory({
                   <Button
                     variant="secondary"
                     size={phone ? "touch" : "sm"}
-              onClick={() => {
-                setPicked(id);
-              }}
+                    onClick={() => {
+                      setPicked(id);
+                    }}
                   >
                     {t("web.knowledgeErase.eraseForGoodAction")}
                   </Button>

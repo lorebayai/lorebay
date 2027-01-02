@@ -788,7 +788,6 @@ function KnowledgeRecordStory({
     );
   const viewer = access.role === "Viewer";
   const contributor = access.role === "Contributor";
-  const admin = access.role === "Admin";
   const writable = contentWritable(access) && edge !== "busy";
   const canEdit = !viewer;
   const hasEraseAuthority = access.role === "Owner";

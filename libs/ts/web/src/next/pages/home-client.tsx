@@ -435,9 +435,9 @@ export function HomeClient({
     }),
   }));
   const reads = joinHome(data, { ...answers, results: latestResults });
-  const storage = useHomeStorage(namespace, reads.storage, phone, () =>
-    reread(["storage"]),
-  );
+  const storage = useHomeStorage(namespace, reads.storage, phone, () => {
+    reread(["storage"]);
+  });
 
   const offered = (kind: WidgetKind) => homeWidgetServed(kind, frame.released);
   const drawn = (widgets: readonly HomeWidgetAnswer[]) =>

@@ -327,6 +327,14 @@ export const ReviewDecidedPhone: Story = {
   ...story("review-decided", true),
   name: "Review · decided elsewhere on a phone",
 };
+export const ReviewDecidedSingle: Story = {
+  ...story("review-decided-single"),
+  name: "Review · decided with one change waiting",
+};
+export const ReviewDecidedSinglePhone: Story = {
+  ...story("review-decided-single", true),
+  name: "Review · decided with one change waiting on a phone",
+};
 export const ReviewMixed: Story = {
   ...story("review-mixed"),
   name: "Review · partly stale, one declined",
