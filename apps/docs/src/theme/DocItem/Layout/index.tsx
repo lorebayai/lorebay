@@ -42,7 +42,14 @@ export default function DocItemLayout(props: Props): ReactNode {
   if (docId === "server/set-up/settings") {
     return (
       <article>
-        <SettingsSearch>
+        <SettingsSearch
+          footer={
+            <>
+              <DocItemFooter />
+              <DocItemPaginator />
+            </>
+          }
+        >
           <DocItemContent>{props.children}</DocItemContent>
         </SettingsSearch>
       </article>
