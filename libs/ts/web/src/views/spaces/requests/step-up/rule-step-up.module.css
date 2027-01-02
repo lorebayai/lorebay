@@ -133,6 +133,8 @@
 .answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
   [data-slot="focused-page-card"]
   h1 {
+  margin-inline: auto;
+  text-align: center;
   text-wrap: balance;
 }
 
@@ -183,6 +185,8 @@
 
   .approvalPage.approvalPage[data-appearance="sheet"]
     [data-slot="focused-page-head"] {
+    inline-size: 100%;
+    padding-inline: var(--space-md);
     border-block-end: 0;
   }
 

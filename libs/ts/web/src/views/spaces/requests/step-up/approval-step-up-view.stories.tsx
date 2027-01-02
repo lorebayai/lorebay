@@ -46,6 +46,8 @@ const meta = {
         onNavigate={() => {}}
         onSignOut={() => {}}
         onCreateSpace={() => {}}
+        hideDesktopHeader
+        phonePage={args.phone ? "full" : undefined}
         singleKeyShortcuts
         scrollPhoneWorkspace
       >
