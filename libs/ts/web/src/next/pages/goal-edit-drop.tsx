@@ -5,7 +5,11 @@ import { Button } from "@lorebay/ui/button";
 import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { useEffect, useRef, useState } from "react";
-import type { GoalCheckChangeInput, GoalRead } from "../../api/goals";
+import type {
+  DropPreviewEffects,
+  GoalCheckChangeInput,
+  GoalRead,
+} from "../../api/goals";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import {
   GoalChangeReviewDialog,
@@ -249,9 +253,10 @@ function buildGoalDiff(
     for (const check of removed) {
       push(
         `remove:${check.id ?? check.wording}`,
-        t("web.goalPages.page.fieldCheck"),
+        t("web.goalPages.page.fieldCheckRemoved"),
         check.wording,
-        t("web.goalPages.page.fieldRemoved"),
+        "",
+        "removed",
       );
     }
   }
@@ -291,8 +296,9 @@ function buildGoalDiff(
       push(
         `add:${String(formIndex)}`,
         t("web.goalPages.page.fieldNewCheck"),
-        none,
+        "",
         check.wording,
+        "added",
       );
       if (check.proof.trim()) {
         push(
@@ -663,7 +669,7 @@ export function GoalDropDialog({
   const [reason, setReason] = useState("");
   const [previewState, setPreviewState] = useState<{
     key: number;
-    preview?: string[];
+    effects?: DropPreviewEffects;
     error?: string;
   }>({ key: -1 });
   const [submitError, setSubmitError] = useState<string>();
@@ -676,7 +682,7 @@ export function GoalDropDialog({
   );
   const [previewRequest, setPreviewRequest] = useState(0);
   const previewLoading = previewState.key !== previewRequest;
-  const preview = previewState.preview;
+  const effects = previewState.effects;
   const previewError = previewState.error;
 
   if (waitingRefresh && goal.revision !== reviewedRevision) {
@@ -700,7 +706,7 @@ export function GoalDropDialog({
     ).then((answer) => {
       if (!active) return;
       if (answer.ok) {
-        setPreviewState({ key: requestKey, preview: answer.value });
+        setPreviewState({ key: requestKey, effects: answer.value.effects });
       } else {
         setPreviewState({
           key: requestKey,
@@ -730,7 +736,7 @@ export function GoalDropDialog({
       waitingRefresh ||
       previewLoading ||
       previewError ||
-      !preview
+      !effects
     ) {
       return;
     }
@@ -784,7 +790,7 @@ export function GoalDropDialog({
         setReason(next);
         setSubmitError(undefined);
       }}
-      preview={preview}
+      effects={effects}
       previewLoading={previewLoading || waitingRefresh}
       previewError={previewError}
       previewBlocked={waitingRefresh}

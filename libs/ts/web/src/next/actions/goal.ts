@@ -9,6 +9,7 @@ import {
   changeGoal,
   changeGoalInput,
   dropGoal,
+  dropPreviewEffects,
   getGoalDoneCondition,
   getGoalPage,
   goalCheckChangeInput,
@@ -17,6 +18,7 @@ import {
   reportFindingUpload,
   setGoal,
   setGoalInput,
+  type DropPreviewEffects,
   type GoalDoneCondition,
   type GoalRead,
   type GoalWriteAnswer,
@@ -412,7 +414,7 @@ export async function changeGoalAction(
 
 export async function previewDropGoalAction(
   input: PreviewDropGoalActionInput,
-): Promise<ActionResult<string[]>> {
+): Promise<ActionResult<{ lines: string[]; effects: DropPreviewEffects }>> {
   const parsed = previewDropGoalSchema.safeParse(input);
   if (!parsed.success) return { ok: false, code: "rejected" };
   return runGoalAction(async () => {
@@ -435,14 +437,15 @@ export async function previewDropGoalAction(
         error.code === "validation.failed"
       ) {
         const preview = z.array(z.string()).safeParse(error.preview);
-        if (!preview.success)
+        const effects = dropPreviewEffects.safeParse(error.members?.effects);
+        if (!preview.success || !effects.success)
           throw new WebApiError(
             422,
             "server.invalid_answer",
             "invalid_answer",
             error.detail,
           );
-        return preview.data;
+        return { lines: preview.data, effects: effects.data };
       }
       throw error;
     }

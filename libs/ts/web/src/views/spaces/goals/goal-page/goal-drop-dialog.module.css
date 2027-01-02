@@ -1,22 +1,7 @@
 .consequences {
   display: grid;
-  gap: var(--space-xs);
+  gap: var(--space-sm);
   text-align: start;
-}
-
-.list {
-  display: grid;
-  gap: var(--space-xs);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: var(--color-on-surface);
-  font: var(--type-body-md);
-}
-
-.item {
-  margin: 0;
-  padding: 0;
 }
 
 .muted {

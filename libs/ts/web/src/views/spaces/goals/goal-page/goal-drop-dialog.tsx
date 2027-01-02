@@ -2,11 +2,13 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { ImpactSummary, type ImpactFigure } from "@lorebay/ui/change-summary";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Input, useScalarLimit } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
 import { useId } from "react";
+import type { DropPreviewEffects } from "../../../../api/goals";
 import css from "./goal-drop-dialog.module.css";
 
 const maxReasonLength = 2_000;
@@ -15,7 +17,7 @@ export interface GoalDropDialogViewProps {
   goalTitle: string;
   reason: string;
   onReasonChange: (value: string) => void;
-  preview?: readonly string[];
+  effects?: DropPreviewEffects;
   previewLoading?: boolean;
   previewError?: string;
   previewBlocked?: boolean;
@@ -32,7 +34,7 @@ export function GoalDropDialogView({
   goalTitle,
   reason,
   onReasonChange,
-  preview,
+  effects,
   previewLoading = false,
   previewError,
   previewBlocked = false,
@@ -56,11 +58,34 @@ export function GoalDropDialogView({
     },
   );
   const trimmed = reason.trim();
+  const figures: ImpactFigure[] = effects
+    ? [
+        {
+          id: "canceled",
+          count: effects.canceled_tasks,
+          label: t("web.goalPages.page.dropCanceledTasks"),
+        },
+        {
+          id: "withdrawn",
+          count: effects.withdrawn_requests,
+          label: t("web.goalPages.page.dropWithdrawnRequests"),
+        },
+        {
+          id: "told",
+          count: effects.told_tasks,
+          label: t("web.goalPages.page.dropToldTasks"),
+          tone: "muted",
+        },
+      ]
+    : [];
+  const hasNumbers = figures.some(({ count }) => count > 0);
+  const releasedAgent = effects?.released_agent ?? null;
   const consequences = (
     <div
       className={css.consequences}
       aria-label={t("web.goalPages.page.dropPreviewHeading")}
     >
+      {changedNotice && <Notice role="alert">{changedNotice}</Notice>}
       {previewLoading ? (
         <p className={css.muted}>
           {t("web.goalPages.page.dropPreviewLoading")}
@@ -74,14 +99,17 @@ export function GoalDropDialogView({
             </Button>
           )}
         </div>
-      ) : preview && preview.length > 0 ? (
-        <ul className={css.list}>
-          {preview.map((line, index) => (
-            <li key={index} className={css.item}>
-              {line}
-            </li>
-          ))}
-        </ul>
+      ) : hasNumbers || releasedAgent ? (
+        <>
+          {hasNumbers && <ImpactSummary figures={figures} />}
+          {releasedAgent && (
+            <p className={css.muted}>
+              {t("web.goalPages.page.dropAgentStops", {
+                agent: `\u2068${releasedAgent}\u2069`,
+              })}
+            </p>
+          )}
+        </>
       ) : (
         <p className={css.muted}>{t("web.goalPages.page.dropPreviewEmpty")}</p>
       )}
@@ -92,7 +120,7 @@ export function GoalDropDialogView({
     previewLoading ||
     previewBlocked ||
     Boolean(previewError) ||
-    preview === undefined;
+    effects === undefined;
   return (
     <ConfirmDialog
       open
@@ -100,8 +128,10 @@ export function GoalDropDialogView({
       variant="required-reason"
       tone="danger"
       layout="impact"
-      title={t("web.goalPages.page.dropTitle")}
-      description={<bdi>{goalTitle}</bdi>}
+      width="reading"
+      title={t("web.goalPages.page.dropTitle", {
+        goal: `\u2068${goalTitle}\u2069`,
+      })}
       consequences={consequences}
       reason={
         <Field invalid={Boolean(submitError)}>
@@ -135,11 +165,6 @@ export function GoalDropDialogView({
       confirmLoading={pending}
       confirmDisabled={confirmUnavailable}
       keepOnOutsidePress={reason.length > 0}
-      notice={
-        changedNotice ? (
-          <Notice role="alert">{changedNotice}</Notice>
-        ) : undefined
-      }
       onOpenChange={(open, details) => {
         if (open) return;
         if (pending) {

@@ -597,6 +597,14 @@ export const changeGoal = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+export const dropPreviewEffects = z.object({
+  canceled_tasks: z.number().int().nonnegative(),
+  told_tasks: z.number().int().nonnegative(),
+  withdrawn_requests: z.number().int().nonnegative(),
+  released_agent: z.string().nullable(),
+});
+export type DropPreviewEffects = z.output<typeof dropPreviewEffects>;
+
 export const dropGoal = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop",

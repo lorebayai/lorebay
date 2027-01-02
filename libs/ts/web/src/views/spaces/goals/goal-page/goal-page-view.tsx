@@ -599,18 +599,30 @@ function GoalPage(input: GoalPageViewProps) {
                     : t("web.goalPages.page.openComments")}
                 </PhoneSheetAction>
               )}
-              {menuItems.map((item) => (
-                <PhoneSheetAction
-                  key={item.id ?? item.label}
-                  icon={item === copyLink ? Copy : undefined}
-                  onClick={item.run}
-                >
-                  {item.label}
-                </PhoneSheetAction>
-              ))}
+              {menuItems
+                .filter(({ id }) => id !== "drop")
+                .map((item) => (
+                  <PhoneSheetAction
+                    key={item.id ?? item.label}
+                    icon={item === copyLink ? Copy : undefined}
+                    onClick={item.run}
+                  >
+                    {item.label}
+                  </PhoneSheetAction>
+                ))}
               <PhoneSheetAction onClick={openDetailsSheet}>
                 {t("web.goalPages.page.seeDetails")}
               </PhoneSheetAction>
+              {menuItems
+                .filter(({ id }) => id === "drop")
+                .map((item) => (
+                  <PhoneSheetAction
+                    key={item.id ?? item.label}
+                    onClick={item.run}
+                  >
+                    {item.label}
+                  </PhoneSheetAction>
+                ))}
             </>
           }
         />
@@ -628,16 +640,25 @@ function GoalPage(input: GoalPageViewProps) {
                     : t("web.goalPages.page.openComments")}
                 </MenuItem>
               )}
-              {menuItems.map(({ id, label, run }) => (
-                <MenuItem key={id ?? label} onClick={run}>
-                  {label}
-                </MenuItem>
-              ))}
+              {menuItems
+                .filter(({ id }) => id !== "drop")
+                .map(({ id, label, run }) => (
+                  <MenuItem key={id ?? label} onClick={run}>
+                    {label}
+                  </MenuItem>
+                ))}
               {phone && (
                 <MenuItem onClick={openDetailsSheet}>
                   {t("web.goalPages.page.seeDetails")}
                 </MenuItem>
               )}
+              {menuItems
+                .filter(({ id }) => id === "drop")
+                .map(({ id, label, run }) => (
+                  <MenuItem key={id ?? label} onClick={run}>
+                    {label}
+                  </MenuItem>
+                ))}
             </MenuContent>
           </Menu>
         )

@@ -2,6 +2,7 @@
 
 import type { SceneNavigation } from "../shell/route-navigation";
 import type { DecisionReview } from "../api/decision-review";
+import type { DropPreviewEffects } from "../api/goals";
 import type { BoundRequestAuthority } from "../views/spaces/requests/step-up/model";
 import type { GoalConfirmation } from "../api/goal-confirmation";
 import { everySurface } from "./frame";
@@ -110,7 +111,7 @@ const formErrors = {
 
 function DropDialogStory({
   goalTitle,
-  preview,
+  effects,
   initialReason = "",
   previewError,
   changedNotice,
@@ -119,7 +120,7 @@ function DropDialogStory({
   onConfirm,
 }: {
   goalTitle: string;
-  preview?: string[];
+  effects?: DropPreviewEffects;
   initialReason?: string;
   previewError?: string;
   changedNotice?: string;
@@ -133,7 +134,7 @@ function DropDialogStory({
       goalTitle={goalTitle}
       reason={reason}
       onReasonChange={setReason}
-      preview={preview}
+      effects={effects}
       previewError={previewError}
       changedNotice={changedNotice}
       onRetryPreview={previewError ? onClose : undefined}
@@ -279,9 +280,21 @@ export function GoalDecisionStory({
             {
               id: "check-add",
               label: "New check",
-              before: "None",
+              before: "",
               after: sample.checks[1]?.title ?? "",
+              emphasis: "added",
             },
+            ...(sample.checks[2]
+              ? [
+                  {
+                    id: "check-remove",
+                    label: "Check removed",
+                    before: sample.checks[2].title,
+                    after: "",
+                    emphasis: "removed" as const,
+                  },
+                ]
+              : []),
           ]}
           phone={phone}
           onBack={close}
@@ -295,7 +308,7 @@ export function GoalDecisionStory({
         outcome: sample.outcome,
         due: sample.due.date,
         checks: sample.checks.map((check, index) => ({
-          wording: check.title,
+          wording: state === "edit-settings" && index === 0 ? "" : check.title,
           proof:
             sample.editorTerms?.checks[index]?.proof ??
             (proposal && proposalCheckProof(proposal, check.id)) ??
@@ -534,32 +547,34 @@ export function GoalDecisionStory({
     const empty = state === "drop-preview-empty";
     const errored = state === "drop-preview-error";
     const stale = state === "drop-version-changed";
-    const preview = errored
+    const dropEffects: DropPreviewEffects | undefined = errored
       ? undefined
       : empty
-        ? []
-        : [
-            ...(sample.hasAgent
-              ? [`Takes ${sample.agent} off ${sample.title}`]
-              : []),
-            full || stale ? "Cancels 3 planned tasks" : "Cancels planned work",
-            full || stale
-              ? "Tells 2 working tasks' agents"
-              : "Tells the agents on working tasks",
-            ...(full || stale ? ["Withdraws 2 open requests"] : []),
-            ...(finalSpend !== undefined ? [finalSpend] : []),
-          ];
+        ? {
+            canceled_tasks: 0,
+            told_tasks: 0,
+            withdrawn_requests: 0,
+            released_agent: null,
+          }
+        : {
+            canceled_tasks: full || stale ? 3 : 1,
+            told_tasks: full || stale ? 2 : 1,
+            withdrawn_requests: full || stale ? 2 : 0,
+            released_agent: sample.hasAgent ? sample.agent : null,
+          };
     return (
       <DropDialogStory
         goalTitle={sample.title}
-        preview={preview}
+        effects={dropEffects}
         previewError={errored ? "Couldn’t check what changes." : undefined}
         changedNotice={
           stale
-            ? "This goal changed since you opened this dialog. Check the updated impact below before dropping."
+            ? "This goal changed just now. Look again before you drop it."
             : undefined
         }
-        initialReason={full || stale ? sample.outcome : ""}
+        initialReason={
+          full || stale ? "We launch with the partner plan instead" : ""
+        }
         phone={phone}
         onClose={onClose}
         onConfirm={(reason) => {
