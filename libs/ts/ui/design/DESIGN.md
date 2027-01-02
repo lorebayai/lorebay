@@ -2698,19 +2698,29 @@ components:
   my-agents-story-shell-narrow: {width: 320px}
   my-agents-story-phone: {width: 346px}
   my-agents-story-phone-narrow: {width: 278px}
-  my-agents-focus: {width: 640px}
-  my-agents-hero-title: {typography: "600 2.125rem/1.12 var(--font-fraunces)"}
+  my-agents-focus: {width: 880px}
+  my-agents-picker: {width: 720px}
+  my-agents-picker-title: {typography: "600 2.5rem/1.08 var(--font-fraunces)"}
+  my-agents-hero-title: {typography: "600 3.25rem/1.08 var(--font-fraunces)"}
   my-agents-hero-phone-title: {typography: "600 1.75rem/1.15 var(--font-fraunces)"}
   my-agents-tool-card: {height: 60px}
   my-agents-tool-row: {height: 56px}
+  my-agents-tool-logo: {size: 28px}
+  my-agents-dot: {size: 7px}
+  my-agents-gap-hair: {size: 1px}
   my-agents-action: {width: 200px}
   connect-agent: {width: 640px}
+  connect-agent-wide: {width: 880px}
   connect-agent-action: {width: 200px}
   connect-agent-phone-title: {size: 2.125rem}
-  connect-agent-tool-logo: {size: 0.8em}
+  connect-agent-tool-logo: {size: 0.78em}
+  connect-agent-dot: {size: 8px}
+  connect-agent-gap-hair: {size: 1px}
+  connect-agent-gap-tight: {size: 2px}
   connect-agent-claude-label: {width: 72px}
   connect-agent-done-title: {typography: "600 2rem/1.15 var(--font-fraunces)"}
   connect-agent-done-question: {typography: "600 1.5rem/1.25 var(--font-fraunces)"}
+  connect-agent-done-phone-question: {typography: "600 1.875rem/1.15 var(--font-fraunces)"}
   connected-tools-draft: {size: 1.5px}
   connected-tools-undo: {size: 10s}
   connected-tools-state: {height: 400px}
@@ -3133,6 +3143,8 @@ components:
   status-label-avatar: {size: 18px}
   status-label-avatar-initial: {size: 9px}
   harness-logo: {textColor: "{colors.on-surface-muted}", size: 14px}
+  harness-logo-picker: {size: 28px}
+  harness-logo-title: {size: 0.78em}
   agent-row-icon: {size: 18px}
   agent-row-headline: {typography: "600 0.9375rem/1.35 var(--font-instrument-sans)"}
   agent-row-today: {width: 220px}

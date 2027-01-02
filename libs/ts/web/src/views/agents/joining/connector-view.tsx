@@ -69,7 +69,10 @@ export function ConnectorView(props: ConnectorViewProps) {
           {
             id: "add",
             state: "pending",
-            title: diagrams.addCaption,
+            title:
+              address === undefined
+                ? (diagrams.addWithoutAddressCaption ?? diagrams.addCaption)
+                : diagrams.addCaption,
             children: (
               <dl className={styles.values}>
                 <dt>{diagrams.nameLabel}</dt>
@@ -96,6 +99,7 @@ export function ConnectorView(props: ConnectorViewProps) {
           },
         ]}
       />
+      {diagrams.note && <p>{diagrams.note}</p>}
     </FocusedPage>
   );
 }

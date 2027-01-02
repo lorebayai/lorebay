@@ -10,6 +10,18 @@
   min-inline-size: 0;
 }
 
+@media (width >= 1600px) {
+  .page:not([data-phone]) {
+    max-inline-size: calc(
+      var(--connect-agent-wide-width) + var(--space-md) * 2
+    );
+  }
+
+  .page:not([data-phone]) .sheet {
+    max-inline-size: var(--connect-agent-wide-width);
+  }
+}
+
 .backLink {
   justify-self: start;
   display: inline-flex;
@@ -33,7 +45,7 @@
 .backLink:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
 }
 
 .phoneHeader {
@@ -77,7 +89,6 @@
   font-variation-settings: var(--type-headline-lg-variation);
   letter-spacing: var(--type-display-lg-tracking);
   overflow-wrap: break-word;
-  text-wrap: balance;
 }
 
 .title:focus {
@@ -107,14 +118,9 @@
 .toolLogo {
   display: inline-flex;
   align-items: center;
-  vertical-align: -0.1em;
+  vertical-align: -0.06em;
   margin-inline-end: var(--space-2xs);
   color: var(--color-on-surface);
-}
-
-.toolLogo svg {
-  inline-size: var(--connect-agent-tool-logo-size);
-  block-size: var(--connect-agent-tool-logo-size);
 }
 
 .toolIdentity {
@@ -126,7 +132,7 @@
 
 .toolItemText {
   display: grid;
-  gap: 1px;
+  gap: var(--connect-agent-gap-hair);
   min-inline-size: 0;
 }
 
@@ -168,7 +174,7 @@
 .readLink:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
 }
 
 .messageBox {
@@ -221,7 +227,7 @@
 .tealAct.tealAct:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
 }
 
 .waitingLine {
@@ -234,8 +240,8 @@
 }
 
 .waitDot {
-  inline-size: 8px;
-  block-size: 8px;
+  inline-size: var(--connect-agent-dot-size);
+  block-size: var(--connect-agent-dot-size);
   border-radius: var(--radius-full);
   background: var(--color-on-surface-subtle);
   flex: none;
@@ -389,6 +395,57 @@
   flex: none;
 }
 
+.readLinkSmall {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  text-decoration: underline;
+  text-decoration-color: var(--color-outline-strong);
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .readLinkSmall:hover {
+    color: var(--color-primary);
+  }
+}
+
+.readLinkSmall:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+  border-radius: var(--radius-sm);
+}
+
+.donePluginDetails {
+  display: grid;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  padding-block-start: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.donePluginLinks :global([data-slot="collapsible-trigger"]) {
+  inline-size: auto;
+  min-block-size: 0;
+  padding: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  text-decoration: underline;
+  text-decoration-color: var(--color-outline-strong);
+  text-underline-offset: 0.2em;
+}
+
+.donePluginLinks :global([data-slot="collapsible-trigger"] > svg) {
+  display: none;
+}
+
+.donePluginLinks :global([data-slot="collapsible-trigger"] > span) {
+  flex: 0 1 auto;
+}
+
 .doneButton.doneButton {
   inline-size: 100%;
 }
@@ -422,6 +479,14 @@
   gap: var(--space-2xs);
   font: var(--type-body-sm);
   color: var(--color-on-surface-muted);
+}
+
+.promptStack {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  min-inline-size: 0;
 }
 
 .page[data-phone] {
@@ -463,7 +528,7 @@
 
 .page[data-phone] .claudeFactRow {
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px var(--space-sm);
+  gap: var(--connect-agent-gap-tight) var(--space-sm);
 }
 
 .page[data-phone] .claudeFactLabel {
@@ -493,6 +558,26 @@
   display: grid;
   justify-items: center;
   inline-size: 100%;
+}
+
+.page[data-phone]
+  .footerRow:not([data-has-manage])
+  :global([data-slot="collapsible-trigger"]) {
+  inline-size: auto;
+  justify-content: center;
+  gap: var(--space-2xs);
+}
+
+.page[data-phone]
+  .footerRow:not([data-has-manage])
+  :global([data-slot="collapsible-trigger"] > span) {
+  flex: 0 1 auto;
+}
+
+.page[data-phone] .doneQuestion {
+  font: var(--connect-agent-done-phone-question-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-display-lg-tracking);
 }
 
 .page[data-phone] .donePluginLine {

@@ -41,35 +41,23 @@ and later steps are muted.
 
 ## Copy the join prompt
 
-Add an agent opens as a centered 560px overlay dialog on a computer (with
-a close button) and a bottom sheet with a handle and "Done" on a phone.
-Two rows sit at the top: **Tool** (a select popover on a computer, a sheet
-on a phone) and **Space** (a select, or plain text when there is one space).
-Long names truncate with an ellipsis in the row and wrap in the prompt.
+When `my_agents` is visible, every entry point to adding an agent (My agents,
+Space Members, Space Overview setup card, Space Sidebar, Home, Inbox, Task
+offer) opens the full-page connect flow above. The inline `JoinFlow` /
+`ConnectAiSteps` overlay remains only as a fallback when `my_agents` is hidden
+or in standalone component stories.
 
-For a connected message tool (Claude Code, Codex, Antigravity), the sheet
+For a connected message tool (Claude Code, Codex, Antigravity), the view
 shows the prompt in a quiet filled box, "Paste it into a new {tool} chat.",
 a full-width "Copy prompt" button (changing to "Copied"), and a quiet row
 "{tool} isn't connected on this computer?" that opens the setup message.
-On a phone the prompt text waits behind "Read the prompt".
-
-For a tool not yet connected, the sheet shows one sentence, the setup
-message folded behind "Read the message", a full-width "Copy message"
-button, "Waiting for {tool}…", and the "Do it by hand" commands disclosure.
-When copy is refused, the text expands and selects above "Press Ctrl+C to
-copy" (or "Press ⌘C to copy" on macOS).
 
 While Claude Code or Codex is connected and Lorebay hasn't heard from its
-plugin, a compact single-line offer reads "{tool} plugin" with a qualified
-summary ("Brings news to every chat." for Claude Code; "News during chats
-when supported." for Codex), "Copy plugin request", and a close button
-labeled "Not now". Behind "What it does", label/value rows state Runs (on
-your computer, during chats, on each message and tool use), Uses (your
-Lorebay sign-in), Saves (tasks, results and decisions), Never sends (your
-chat), Starts (after you trust it, Codex only), On some Linux computers
-(news only when you ask, Codex only), To remove it (Ask your agent, or
-Under /plugin, Installed for Claude Code), and "Added it already? Start a
-new chat."
+plugin, a compact single-line offer discloses that the plugin runs a program
+on the user's computer, offers "Copy the message", and explains under "What it
+does" when it runs, uses the Lorebay sign-in, never sends the chat, how to
+remove it, and (for Codex) that its hooks must be trusted (without promising
+"in every chat").
 
 Stories in Storybook
 

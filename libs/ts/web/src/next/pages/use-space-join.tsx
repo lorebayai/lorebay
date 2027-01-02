@@ -9,7 +9,12 @@ import { useContext, useEffect, useState } from "react";
 import { useTranslations } from "#translator";
 
 import { OverlayPresence } from "../../shell/overlay-presence";
-import type { RouteNavigation } from "../../shell/route-navigation";
+import {
+  basedRouteHref,
+  connectToolAddress,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../shell/route-navigation";
 import { JoinFlow } from "../../views/agents/join-prompt/join-view";
 import type { AgentMemberSpace } from "./agents-data";
 import { useJoinControl, type ConnectCheck } from "./use-join-control";
@@ -69,6 +74,15 @@ export function useSpaceJoin({
 
   return {
     open: () => {
+      if (routeIsVisible(navigation, "my_agents") && navigation.onNavigate) {
+        const agentsHref = basedRouteHref(webBase, "my_agents");
+        if (agentsHref) {
+          navigation.onNavigate(
+            connectToolAddress(agentsHref, namespace.slug, space.id),
+          );
+          return;
+        }
+      }
       open("prompt", space.id);
       setStepsOpen(true);
     },

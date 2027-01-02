@@ -82,7 +82,7 @@ export function AgentToolPickerCard({
                       namedBy={item.label}
                       presentation="nested"
                       variant="brand"
-                      size="header"
+                      size="picker"
                     />
                   </span>
                 )}
@@ -108,19 +108,19 @@ function formatFinishedDate(
 ): string {
   const parsed = Date.parse(iso);
   if (Number.isNaN(parsed)) return "";
-  const now = new Date(nowMs);
-  const then = new Date(parsed);
-  const startOfDay = (d: Date) =>
-    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const diffDays = Math.round(
-    (startOfDay(now) - startOfDay(then)) / 86_400_000,
-  );
+  const nowDay = format.isoDay(nowMs);
+  const thenDay = format.isoDay(parsed);
+  const dayMs = (day: string) => {
+    const [y, m, d] = day.split("-").map(Number);
+    return Date.UTC(y ?? 0, (m ?? 1) - 1, d ?? 1);
+  };
+  const diffDays = Math.round((dayMs(nowDay) - dayMs(thenDay)) / 86_400_000);
   if (diffDays === 0) return t("web.agents.myAgents.today");
   if (diffDays === 1) return t("web.agents.myAgents.yesterday");
   if (diffDays > 1 && diffDays < 7) {
-    return format.dateTime(then, { weekday: "long" });
+    return format.dateTime(parsed, { weekday: "long" });
   }
-  return format.dateTime(then, { month: "short", day: "numeric" });
+  return format.date(parsed, nowMs);
 }
 
 function InlineCopyAction({
@@ -228,14 +228,24 @@ export function SingleAgentHero({
   const isNew = isNewSingleAgent(record);
   const noSpace =
     Boolean(record.awaitingFirstSpace) || record.spaces.length === 0;
+  const connectionWarning =
+    record.connectionLabel &&
+    (record.connection !== "live" ||
+      record.connectionLabel !== t("web.agents.myAgents.connectionConnected"))
+      ? record.connectionLabel
+      : undefined;
+  const suppressIdleLine =
+    record.status === "Failed" || record.status === "Waiting on you";
   const statusDot =
-    record.status === "Failed"
+    record.connection === "expired"
       ? "failed"
-      : record.status === "Waiting on you"
-        ? "waiting"
-        : record.status === "Working" || isNew
-          ? "working"
-          : "idle";
+      : record.status === "Failed"
+        ? "failed"
+        : record.status === "Waiting on you"
+          ? "waiting"
+          : record.status === "Working" || isNew
+            ? "working"
+            : "idle";
   const statusText = isNew
     ? noSpace
       ? t("web.agents.myAgents.statusIdleNoSpace")
@@ -314,8 +324,14 @@ export function SingleAgentHero({
                 size="md"
                 hideName
               />
-              <span className={styles.heroAgentName}>{record.name}</span>
-              <ChevronRight size={16} aria-hidden="true" />
+              <span className={styles.heroNameWrap}>
+                <span className={styles.heroAgentName}>{record.name}</span>
+                <ChevronRight
+                  size={16}
+                  className={styles.heroChevron}
+                  aria-hidden="true"
+                />
+              </span>
             </button>
           ) : (
             <div className={styles.heroIdentityStatic}>
@@ -333,7 +349,17 @@ export function SingleAgentHero({
           )}
           <span className={styles.heroStatus}>
             <i data-dot={statusDot} aria-hidden="true" />
-            {statusText}
+            {connectionWarning ? (
+              <span>
+                {statusText}
+                {" · "}
+                <strong className={styles.heroWarning}>
+                  {connectionWarning}
+                </strong>
+              </span>
+            ) : (
+              statusText
+            )}
           </span>
         </div>
 
@@ -419,7 +445,7 @@ export function SingleAgentHero({
               />
             )}
           </div>
-        ) : (
+        ) : !suppressIdleLine ? (
           <div className={styles.heroBody}>
             <p className={styles.heroIdleLine}>
               {noSpace
@@ -427,7 +453,7 @@ export function SingleAgentHero({
                 : t("web.agents.myAgents.nothingDoingNow")}
             </p>
           </div>
-        )}
+        ) : null}
 
         {record.pluginRequest && (
           <div className={styles.pluginHint}>

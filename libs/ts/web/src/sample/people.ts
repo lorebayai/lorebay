@@ -798,3 +798,11 @@ export const singleLongAgent: AgentRecord = {
     }),
   },
 };
+
+export const singleNeedsSignInAgent: AgentRecord = {
+  ...singleNewAgent,
+  connection: "expired",
+  connectionLabel: "Needs sign-in",
+  status: "Idle",
+  statusLabel: "Idle",
+};

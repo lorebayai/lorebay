@@ -518,7 +518,7 @@
   display: grid;
   gap: var(--space-lg);
   inline-size: 100%;
-  max-inline-size: var(--my-agents-focus-width);
+  max-inline-size: var(--my-agents-picker-width);
   margin-inline: auto;
   padding: var(--space-2xl);
   border-radius: var(--radius-xl);
@@ -527,7 +527,16 @@
   min-inline-size: 0;
 }
 
+@media (width >= 1600px) {
+  .toolPickerSheet:not([data-phone]) {
+    max-inline-size: var(--my-agents-focus-width);
+  }
+}
+
 .toolPickerSheet[data-phone] {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
   max-inline-size: none;
   padding: var(--space-xs) var(--space-xs) var(--space-md);
   border-radius: 0;
@@ -544,7 +553,7 @@
 .toolPickerTitle {
   margin: 0;
   color: var(--color-on-surface);
-  font: var(--my-agents-hero-title-typography);
+  font: var(--my-agents-picker-title-typography);
   font-variation-settings: var(--type-headline-lg-variation);
   letter-spacing: var(--type-display-lg-tracking);
   overflow-wrap: break-word;
@@ -596,7 +605,9 @@
 
 .toolGridButton[data-other] {
   grid-column: 1 / -1;
-  padding-inline-start: calc(var(--space-md) + 22px + var(--space-sm));
+  padding-inline-start: calc(
+    var(--space-md) + var(--my-agents-tool-logo-size) + var(--space-sm)
+  );
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -631,7 +642,9 @@
 
 .toolGrid[data-phone] .toolGridButton[data-other] {
   border-block-end: 0;
-  padding-inline-start: calc(var(--space-2xs) + 22px + var(--space-sm));
+  padding-inline-start: calc(
+    var(--space-2xs) + var(--my-agents-tool-logo-size) + var(--space-sm)
+  );
 }
 
 .toolGridLogo {
@@ -639,13 +652,8 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  inline-size: 22px;
-  block-size: 22px;
-}
-
-.toolGridLogo > svg {
-  inline-size: 22px;
-  block-size: 22px;
+  inline-size: var(--my-agents-tool-logo-size);
+  block-size: var(--my-agents-tool-logo-size);
 }
 
 .toolGridLabel {
@@ -671,9 +679,20 @@
   flex-direction: column;
 }
 
+.workspace[data-focus][data-phone] .setup {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
 .toolPickerFooter {
   display: flex;
   justify-content: center;
+}
+
+.toolPickerSheet[data-phone] .toolPickerFooter {
+  margin-block-start: auto;
+  padding-block-start: var(--space-lg);
 }
 
 .createSpacePlace {
@@ -697,7 +716,7 @@
 .createSpacePlace:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
 }
 
 .heroWrap {
@@ -760,7 +779,22 @@
 .heroIdentity:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
+}
+
+.heroNameWrap {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.heroChevron {
+  display: inline;
+  vertical-align: -0.2em;
+  margin-inline-start: var(--space-3xs);
+}
+
+.heroWarning {
+  font-weight: 600;
 }
 
 .heroAgentName {
@@ -779,8 +813,8 @@
 }
 
 .heroStatus > i {
-  inline-size: 7px;
-  block-size: 7px;
+  inline-size: var(--my-agents-dot-size);
+  block-size: var(--my-agents-dot-size);
   border-radius: var(--radius-full);
   background: var(--color-on-surface-subtle);
 }
@@ -985,7 +1019,7 @@
 .thenTryCopy:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
 }
 
 .phoneAddBar {

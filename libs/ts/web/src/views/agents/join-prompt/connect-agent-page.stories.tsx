@@ -3,7 +3,8 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { action } from "storybook/actions";
 import { expect, within } from "storybook/test";
-import { everySurface } from "../../../sample/frame";
+import { AppFrame } from "../../../shell/app-frame";
+import { everySurface, sharedFrame } from "../../../sample/frame";
 import {
   agentServer,
   agentSpaces,
@@ -61,50 +62,70 @@ function ConnectHarness({
   const tool = tools.find((item) => item.id === toolId) ?? tools[0];
   if (!target) throw new Error("Missing join target sample.");
 
+  const page = (
+    <ConnectAgentPage
+      namespace={world.org.name}
+      released={everySurface}
+      navigation={{ namespace: world.org.slug, released: everySurface }}
+      view="connect"
+      tools={tools}
+      tool={tool}
+      targets={targets}
+      target={target}
+      inSpace={inSpace}
+      connected={connection === "connected" || connection === "linked"}
+      connection={connection}
+      joined={joined}
+      phone={phone}
+      offline={false}
+      ownServer={server === agentServer}
+      server={server}
+      error={error}
+      loading={loading}
+      onRetry={action("Retry")}
+      onToolChange={(id) => {
+        if (id) {
+          setToolId(id);
+          setConnection("ready");
+        }
+      }}
+      onTargetChange={setTargetId}
+      onShowMessage={action("Show message")}
+      onConnectStart={() => {
+        setConnection("waiting");
+      }}
+      onAdmin={() => {
+        setConnection("admin");
+      }}
+      onCheck={action("Check connection")}
+      onViewChange={action("View change")}
+      onServerChange={setServer}
+      onConnect={action("Connect")}
+      onClose={action("Close")}
+      onDone={action("Done")}
+    />
+  );
+
+  if (phone) {
+    return (
+      <div
+        style={{ minBlockSize: "100dvh", background: "var(--color-surface)" }}
+      >
+        {page}
+      </div>
+    );
+  }
   return (
-    <div style={{ minBlockSize: "100dvh", background: "var(--color-surface)" }}>
-      <ConnectAgentPage
-        namespace={world.org.name}
-        released={everySurface}
-        navigation={{ namespace: world.org.slug, released: everySurface }}
-        view="connect"
-        tools={tools}
-        tool={tool}
-        targets={targets}
-        target={target}
-        inSpace={inSpace}
-        connected={connection === "connected" || connection === "linked"}
-        connection={connection}
-        joined={joined}
-        phone={phone}
-        offline={false}
-        ownServer={server === agentServer}
-        server={server}
-        error={error}
-        loading={loading}
-        onRetry={action("Retry")}
-        onToolChange={(id) => {
-          if (id) {
-            setToolId(id);
-            setConnection("ready");
-          }
-        }}
-        onTargetChange={setTargetId}
-        onShowMessage={action("Show message")}
-        onConnectStart={() => {
-          setConnection("waiting");
-        }}
-        onAdmin={() => {
-          setConnection("admin");
-        }}
-        onCheck={action("Check connection")}
-        onViewChange={action("View change")}
-        onServerChange={setServer}
-        onConnect={action("Connect")}
-        onClose={action("Close")}
-        onDone={action("Done")}
-      />
-    </div>
+    <AppFrame
+      {...sharedFrame}
+      area="agents"
+      hideDesktopHeader
+      singleKeyShortcuts={false}
+      onNavigate={action("Navigate")}
+      onSignOut={action("Sign out")}
+    >
+      {page}
+    </AppFrame>
   );
 }
 
@@ -266,4 +287,77 @@ export const Enlarged: Story = {
 export const Rtl: Story = {
   name: "Right to left",
   tags: ["rtl"],
+};
+
+export const OtherToolCursor: Story = {
+  name: "Connect Cursor (address + join prompt)",
+  args: { initialToolId: "cursor" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByRole("button", { name: "Copy prompt" }),
+    ).toBeVisible();
+  },
+};
+
+export const ReadMessageOpened: Story = {
+  name: "Read the message opened",
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Read the message" }),
+    );
+  },
+};
+
+export const OtherWaysOpened: Story = {
+  name: "Other ways to connect opened",
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Other ways to connect" }),
+    );
+  },
+};
+
+export const ClaudeManagedOpened: Story = {
+  name: "My company manages Claude opened",
+  args: { initialToolId: "claude-app" },
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "My company manages Claude" }),
+    );
+  },
+};
+
+export const DoneWhatItDoesOpened: Story = {
+  name: "Done with What it does opened",
+  args: {
+    joined: {
+      agentId: cedar.id,
+      agentName: cedar.name,
+      spaceId: agentSpaces[0].id,
+      spaceName: agentSpaces[0].name,
+      harness: "codex",
+      tone: "tint-1",
+      plugin: {
+        request: codexPluginRequest,
+        tool: "codex",
+        onDismiss: action("Dismiss"),
+      },
+    },
+  },
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "What it does" }));
+  },
+};
+
+export const ToolPickerOpened: Story = {
+  name: "Tool picker opened",
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("combobox", { name: "Tool" }));
+  },
 };

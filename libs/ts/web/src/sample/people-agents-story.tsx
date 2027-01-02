@@ -218,6 +218,7 @@ function startingDisconnect(mode: string): DisconnectPick | undefined {
 }
 
 function startingConnection(mode: string): ToolConnection {
+  if (mode === "join-prompt") return "linked";
   if (mode === "connected") return "connected";
   if (mode === "message-shown" || mode === "antigravity-message-shown")
     return "shown";
@@ -578,6 +579,7 @@ export function PeopleAgentsStory({
         "connected",
         "connect-expired",
         "message-shown",
+        "join-prompt",
       ].includes(mode)
     )
       return "claude-code";

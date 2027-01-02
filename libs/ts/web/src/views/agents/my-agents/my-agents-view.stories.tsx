@@ -27,6 +27,7 @@ import {
   joinTools,
   singleIdleAgent,
   singleLongAgent,
+  singleNeedsSignInAgent,
   singleNewAgent,
   singleWorkingAgent,
 } from "../../../sample/people";
@@ -810,6 +811,21 @@ export const AgentsOneIdle: Story = {
     phone: false,
     linked: {
       records: [singleIdleAgent],
+      writable: true,
+      onNavigate: () => undefined,
+      onOpenAgent: () => undefined,
+    },
+  },
+};
+
+export const AgentsOneNeedsSignIn: Story = {
+  ...story("default"),
+  name: "One agent, needs sign-in",
+  args: {
+    mode: "default",
+    phone: false,
+    linked: {
+      records: [singleNeedsSignInAgent],
       writable: true,
       onNavigate: () => undefined,
       onOpenAgent: () => undefined,

@@ -1171,7 +1171,7 @@ export function MyAgentsView({
         }
       : undefined,
     facts: [
-      ...(!phone
+      ...(!phone && !singleRecord
         ? [
             {
               id: "space",
@@ -1355,7 +1355,10 @@ export function MyAgentsView({
   const showPhoneDisplay = phone && !noAgents && hasDisplayChoices;
   const showPhoneAdd = phone && Boolean(join);
   const showDisconnectAll = Boolean(onDisconnectAll && total > 0);
-  const hasOverflowMenu = showPhoneDisplay || showPhoneAdd || showDisconnectAll;
+  const hasOverflowMenu =
+    showPhoneDisplay ||
+    showPhoneAdd ||
+    (showDisconnectAll && (!singleRecord || phone));
   const viewerOnly =
     Boolean(viewerNote) ||
     (spaces.length > 0 &&
@@ -1509,7 +1512,7 @@ export function MyAgentsView({
             </p>
           );
         })}
-        {noAgents && frame.counts.waiting > 0 && inboxHref && (
+        {noAgents && !useToolGrid && frame.counts.waiting > 0 && inboxHref && (
           <p>
             {t("web.agents.myAgents.waitingCount", {
               count: frame.counts.waiting,
@@ -1541,6 +1544,7 @@ export function MyAgentsView({
               phone={phone}
               offline={offline}
               onSelectTool={(toolId) => {
+                if (offline) return;
                 restoreJoinFocus.current = () => addAgentTrigger.current;
                 if (onChooseConnectTool) onChooseConnectTool(toolId);
                 else onSelection({ kind: "join" });
