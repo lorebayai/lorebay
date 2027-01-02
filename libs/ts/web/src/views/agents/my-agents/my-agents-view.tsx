@@ -211,7 +211,9 @@ export interface MyAgentsViewProps {
   > &
     Partial<
       Omit<JoinCardProps, "namespace" | "phone" | "offline" | "onConnect">
-    >;
+    > & {
+      onWatchJoin?: () => void;
+    };
   empty?: Empty;
   history?: readonly (AgentRecord & { historyLine: string })[];
   historyOpen?: boolean;

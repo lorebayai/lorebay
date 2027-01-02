@@ -416,6 +416,12 @@ function MyAgentsClientInNamespace({
     check: connectCheck,
     onReceipt: showLiveReceipt,
   });
+  const [syncedConnect, setSyncedConnect] = useState({
+    openConnect,
+    spaceId: initialJoin?.spaceId,
+    initialTool,
+    account: Boolean(initialJoin?.account),
+  });
   const updateConnectUrl = useCallback(
     (open: boolean, spaceId?: string, tool?: JoinPromptTool) => {
       const baseHref =
@@ -431,8 +437,18 @@ function MyAgentsClientInNamespace({
         if (tool) url.searchParams.set("tool", tool);
       }
       window.history.replaceState(null, "", url.href);
+      setSyncedConnect({
+        openConnect: open,
+        spaceId: open
+          ? !initialJoin?.account && spaceId
+            ? spaceId
+            : initialJoin?.spaceId
+          : undefined,
+        initialTool: open ? tool : undefined,
+        account: open ? Boolean(initialJoin?.account) : false,
+      });
     },
-    [initialJoin?.account, preservedNamespace, webBase],
+    [initialJoin?.account, initialJoin?.spaceId, preservedNamespace, webBase],
   );
   const join = joinControl && {
     ...joinControl,
@@ -450,23 +466,27 @@ function MyAgentsClientInNamespace({
     Boolean(join || (initialJoin?.account && frameOffline)) &&
     (!connect || connect.state.kind === "card");
 
-  const [syncedConnect, setSyncedConnect] = useState({
-    openConnect,
-    spaceId: initialJoin?.spaceId,
-    initialTool,
-  });
   if (
     openConnect !== syncedConnect.openConnect ||
     (openConnect &&
       (initialJoin?.spaceId !== syncedConnect.spaceId ||
         initialTool !== syncedConnect.initialTool))
   ) {
+    const firstSpaceCreated =
+      selection?.kind === "join" &&
+      openConnect &&
+      syncedConnect.openConnect &&
+      syncedConnect.account &&
+      !initialJoin?.account;
     setSyncedConnect({
       openConnect,
       spaceId: initialJoin?.spaceId,
       initialTool,
+      account: Boolean(initialJoin?.account),
     });
-    if (openConnect && initialJoin) {
+    if (firstSpaceCreated) {
+      // Keep the active first-space join flow and Done screen across live refresh.
+    } else if (openConnect && initialJoin) {
       openJoin(
         initialJoin.connectedTool === null ? "connect" : "prompt",
         initialJoin.spaceId,

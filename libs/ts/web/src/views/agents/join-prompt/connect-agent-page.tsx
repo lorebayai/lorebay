@@ -62,6 +62,7 @@ export type ConnectAgentPageProps = Omit<
   "overlay" | "lifecycle"
 > & {
   onDone?: (agentId?: string) => void;
+  onWatchJoin?: () => void;
 };
 
 function toolDetail(t: Translate, id: string): string | undefined {
@@ -597,6 +598,7 @@ function MessageStepsBody({
               disabled={offline}
               onResult={(result) => {
                 setCopyFailed(result === "failed");
+                if (result === "copied") props.onWatchJoin?.();
               }}
             />
           )}
@@ -630,6 +632,7 @@ function MessageStepsBody({
                     disabled={offline || !message}
                     onResult={(result) => {
                       setCopyFailed(result === "failed");
+                      if (result === "copied") props.onWatchJoin?.();
                     }}
                   />
                 </div>
@@ -1096,6 +1099,7 @@ function ClaudeStepsBody({
                     disabled={offline}
                     onResult={(result) => {
                       setCopyFailed(result === "failed");
+                      if (result === "copied") props.onWatchJoin?.();
                     }}
                   />
                 )}
@@ -1196,6 +1200,7 @@ function OtherToolStepsBody({
                 disabled={offline}
                 onResult={(result) => {
                   setCopyFailed(result === "failed");
+                  if (result === "copied") props.onWatchJoin?.();
                 }}
               />
               {copyFailed && (
@@ -1385,7 +1390,7 @@ export function ConnectAgentPage(props: ConnectAgentPageProps) {
                 <JoinPromptPreview previewRef={messagePreviewRef}>
                   {target.prompt}
                 </JoinPromptPreview>
-                <AgentPromptCopy
+                <CopyButton
                   className={styles.copyAction}
                   text={target.prompt}
                   label={t("web.connectAi.join.copyPromptForAgent")}
@@ -1394,7 +1399,17 @@ export function ConnectAgentPage(props: ConnectAgentPageProps) {
                   size={phone ? "touch" : "lg"}
                   hideIcon
                   disabled={offline}
+                  onResult={(result) => {
+                    setCopyFailed(result === "failed");
+                    if (result === "copied") props.onWatchJoin?.();
+                  }}
                 />
+                {copyFailed && (
+                  <ManualCopy
+                    value={target.prompt}
+                    label={t("web.connectAi.join.textToCopyByHand")}
+                  />
+                )}
               </>
             )}
             {tool?.kind === "message" && (

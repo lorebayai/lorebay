@@ -291,6 +291,9 @@ export function useJoinControl({
   const [prevOpen, setPrevOpen] = useState(flowOpen);
   const [openSeq, setOpenSeq] = useState(0);
   const [watchRun, setWatchRun] = useState(0);
+  const [flowAccountMode, setFlowAccountMode] = useState(() =>
+    Boolean(initialJoin?.account),
+  );
   const [joinedState, setJoinedState] = useState<{
     key: string;
     agent: JoinedAgent;
@@ -300,7 +303,9 @@ export function useJoinControl({
     setJoinedState(null);
     if (flowOpen) {
       setOpenSeq((seq) => seq + 1);
+      setFlowAccountMode(Boolean(initialJoin?.account));
     } else {
+      setFlowAccountMode(false);
       panelReq.clear();
       setPanelSpaceId(undefined);
       setAttempt(undefined);
@@ -319,6 +324,8 @@ export function useJoinControl({
   }
   if (
     flowOpen &&
+    !flowAccountMode &&
+    joinedState === null &&
     panelSpaceId !== undefined &&
     !memberSpaces.some(({ id }) => id === panelSpaceId)
   ) {
@@ -459,6 +466,9 @@ export function useJoinControl({
     setAttempt(panelTool);
     panelReq.send(panelSpaceId, panelTool, false, "check");
   }, [ownServer, panelReq, panelSpaceId, panelTool]);
+  const onWatchJoin = useCallback(() => {
+    setWatchRun((run) => run + 1);
+  }, []);
   const onAdmin = useCallback(() => {
     panelReq.cancel();
     setWaiting("admin");
@@ -568,7 +578,9 @@ export function useJoinControl({
   useEffect(() => {
     panelSpaceNameRef.current = panelSpace?.name;
   }, [panelSpace?.name]);
-  const accountMode = Boolean(initialJoin?.account);
+  const accountMode = flowOpen
+    ? flowAccountMode
+    : Boolean(initialJoin?.account);
   const joinKey =
     flowOpen && ownServer && (accountMode || panelSpaceId !== undefined)
       ? `${String(openSeq)}:${namespace.id}:${accountMode ? "account" : (panelSpaceId ?? "")}`
@@ -741,6 +753,7 @@ export function useJoinControl({
       onConnectStart,
       onAdmin,
       onCheck,
+      onWatchJoin,
       onViewChange: setView,
       server,
       onServerChange,
