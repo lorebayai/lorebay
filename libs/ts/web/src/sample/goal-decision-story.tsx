@@ -21,6 +21,8 @@ import {
   OfferOwnership,
   StopGoalWork,
 } from "../views/spaces/goals/goal-page/goal-actions";
+import { GoalChangeReviewDialog } from "../views/spaces/goals/goal-page/goal-change-review-dialog";
+import { GoalDropDialogView } from "../views/spaces/goals/goal-page/goal-drop-dialog";
 import {
   Cancel,
   DecisionShell,
@@ -80,12 +82,14 @@ export function startDialog(state: string): GoalSampleDialog | undefined {
   if (state === "stop-sponsor") return { kind: "stop" };
   switch (state) {
     case "drop-dialog":
+    case "drop-preview-full":
       return { kind: "drop" };
     case "stop-dialog":
       return { kind: "stop" };
     case "offer-dialog":
       return { kind: "offer" };
     case "edit-dialog":
+    case "edit-review":
       return { kind: "edit" };
     default:
       return undefined;
@@ -98,6 +102,37 @@ const contextFor = (sample: ReturnType<typeof goalSample>) =>
 const formErrors = {
   checks: "Add at least one check.",
 };
+
+function DropDialogStory({
+  goalTitle,
+  preview,
+  initialReason = "",
+  phone,
+  onClose,
+  onConfirm,
+}: {
+  goalTitle: string;
+  preview: string[];
+  initialReason?: string;
+  phone: boolean;
+  onClose: () => void;
+  onConfirm: (reason: string) => void;
+}) {
+  const [reason, setReason] = useState(initialReason);
+  return (
+    <GoalDropDialogView
+      goalTitle={goalTitle}
+      reason={reason}
+      onReasonChange={setReason}
+      preview={preview}
+      phone={phone}
+      onClose={onClose}
+      onConfirm={() => {
+        onConfirm(reason);
+      }}
+    />
+  );
+}
 
 interface GoalDecisionStoryProps {
   state: string;
@@ -204,6 +239,30 @@ export function GoalDecisionStory({
     const save = (draft: SavedGoalTerms) => {
       onSave(draft);
     };
+    if (state === "edit-review") {
+      return (
+        <GoalChangeReviewDialog
+          goalTitle={sample.title}
+          rows={[
+            {
+              id: "due",
+              label: "Due date",
+              before: sample.due.date,
+              after: "2026-12-17",
+            },
+            {
+              id: "check",
+              label: `Check ${sample.checks[0]?.number ?? "C-1"}`,
+              before: sample.checks[0]?.title ?? "",
+              after: `${sample.checks[0]?.title ?? ""} (confirmed by ${sample.owner})`,
+            },
+          ]}
+          phone={phone}
+          onBack={close}
+          onConfirm={close}
+        />
+      );
+    }
     if (dialog?.kind === "edit") {
       const initial = {
         title: sample.title,
@@ -228,6 +287,10 @@ export function GoalDecisionStory({
           owner={sample.owner}
           members={world.people}
           repeats={Boolean(sample.period)}
+          allowRepeating={false}
+          allowGates={false}
+          allowOffer={false}
+          fixedSchedule={Boolean(sample.period)}
           initial={initial}
           onClose={close}
           onAction={(record, fields) => {
@@ -427,26 +490,30 @@ export function GoalDecisionStory({
         }}
       />
     );
-  if (dialog.kind === "drop")
+  if (dialog.kind === "drop") {
+    const full = state === "drop-preview-full";
+    const preview = [
+      ...(sample.hasAgent ? [`Takes ${sample.agent} off ${sample.key}`] : []),
+      full ? "Cancels 3 planned tasks" : "Cancels planned work",
+      full
+        ? "Tells 2 working tasks' agents"
+        : "Tells the agents on working tasks",
+      ...(full ? ["Withdraws 2 open requests"] : []),
+      ...(finalSpend ? [finalSpend] : []),
+    ];
     return (
-      <ReasonDecision
-        title={`Drop ${sample.title}?`}
-        context={sample.key}
+      <DropDialogStory
+        goalTitle={sample.title}
+        preview={preview}
+        initialReason={full ? sample.outcome : ""}
         phone={phone}
-        label="Reason"
-        submit="Drop this goal"
         onClose={onClose}
-        onSend={(reason) => {
+        onConfirm={(reason) => {
           onReason("drop", reason);
         }}
-      >
-        <p>
-          {sample.hasAgent && `Takes ${sample.agent} off ${sample.key}. `}
-          Cancels planned work and tells the agents on working tasks.
-        </p>
-        {finalSpend && <p>{finalSpend}</p>}
-      </ReasonDecision>
+      />
     );
+  }
   if (dialog.kind === "offer")
     return (
       <OfferOwnership

@@ -569,6 +569,17 @@ export const DropDialogPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const DropPreviewFull: Story = {
+  name: "Drop a goal with open requests",
+  args: { state: "drop-preview-full" },
+};
+
+export const DropPreviewFullPhone: Story = {
+  name: "Drop a goal with open requests on a phone",
+  args: { state: "drop-preview-full", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const OfferDialog: Story = {
   name: "Offer a goal to a new owner",
   args: { state: "offer-dialog" },
@@ -588,6 +599,17 @@ export const EditDialog: Story = {
 export const EditGoalPhone: Story = {
   name: "Edit goal on a phone",
   args: { state: "edit-dialog", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const EditReview: Story = {
+  name: "Review goal changes",
+  args: { state: "edit-review" },
+};
+
+export const EditReviewPhone: Story = {
+  name: "Review goal changes on a phone",
+  args: { state: "edit-review", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

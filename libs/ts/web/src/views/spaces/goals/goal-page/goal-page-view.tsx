@@ -115,7 +115,13 @@ export interface GoalPageViewProps extends SceneNavigation {
   commentCount?: number;
   onComments?: () => void;
   menu?: readonly {
-    id?: "copy_link" | "copy_done_condition" | "open_live_view";
+    id?:
+      | "copy_link"
+      | "copy_done_condition"
+      | "open_live_view"
+      | "edit"
+      | "drop"
+      | "reopen";
     label: string;
     run: () => void;
   }[];
@@ -893,6 +899,7 @@ function GoalPage(input: GoalPageViewProps) {
           )}
           {opened ? (
             <CheckSubView
+              showTargetReadings={canCheck}
               key={opened.id}
               check={opened}
               headingLevel={1}
@@ -903,7 +910,13 @@ function GoalPage(input: GoalPageViewProps) {
             />
           ) : checksOpenPhone ? (
             <div className={css.phoneChecksBody}>
-              <ChecksTab {...checks} phone inlineMode onCheck={checkThis} />
+              <ChecksTab
+                {...checks}
+                phone
+                inlineMode
+                showTargetReadings={canCheck}
+                onCheck={checkThis}
+              />
             </div>
           ) : showPhoneWaiting && waiting ? (
             <div className={css.phoneScreen}>
@@ -1171,6 +1184,7 @@ function GoalPage(input: GoalPageViewProps) {
                     phone={false}
                     onCheck={checkThis}
                     inlineMode
+                    showTargetReadings={canCheck}
                   />
                 </>
               )}

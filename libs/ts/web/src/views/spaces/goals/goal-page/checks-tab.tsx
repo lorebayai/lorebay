@@ -90,12 +90,19 @@ function hasDistinctMetric(check: GoalCheck) {
 }
 
 /** The one line under a check's title on a phone: what happened to it last. */
-function checkLine(t: Translate, formats: Formats, check: GoalCheck) {
+function checkLine(
+  t: Translate,
+  formats: Formats,
+  check: GoalCheck,
+  showTargetReadings = true,
+) {
   const v = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
   const { target, by } = check;
-  const reading = target?.readings.find(
-    ({ setsState, version }) => setsState && version === target.version,
-  );
+  const reading = showTargetReadings
+    ? target?.readings.find(
+        ({ setsState, version }) => setsState && version === target.version,
+      )
+    : undefined;
   if (target && reading)
     return t.rich(
       reading.independent && reading.evidenced !== false
@@ -177,6 +184,7 @@ function CheckEvidence({
   earlier,
   onEarlier,
   phone,
+  showTargetReadings = true,
 }: {
   check: GoalCheck;
   finding?: string;
@@ -185,6 +193,7 @@ function CheckEvidence({
   earlier: boolean;
   onEarlier: () => void;
   phone: boolean;
+  showTargetReadings?: boolean;
 }) {
   const t = useTranslations();
   return (
@@ -199,12 +208,17 @@ function CheckEvidence({
       {check.evidence?.map((evidence, index) => (
         <p key={index}>{evidence}</p>
       ))}
-      {check.target && hasDistinctMetric(check) && check.target.lines[0] && (
-        <p dir="auto" aria-hidden="true">
-          {check.target.lines[0]}
-        </p>
+      {showTargetReadings &&
+        check.target &&
+        hasDistinctMetric(check) &&
+        check.target.lines[0] && (
+          <p dir="auto" aria-hidden="true">
+            {check.target.lines[0]}
+          </p>
+        )}
+      {showTargetReadings && check.target && (
+        <TargetReadings {...check.target} />
       )}
-      {check.target && <TargetReadings {...check.target} />}
       <div className={css.evidenceActions} data-phone={phone || undefined}>
         <div className={css.evidenceLinks}>
           {check.attachments
@@ -294,6 +308,7 @@ export function CheckSubView({
   headingLevel,
   onBack,
   onCheck,
+  showTargetReadings = true,
 }: {
   check: GoalCheck;
   /** A target kept as words only, with no readings to draw. */
@@ -301,6 +316,7 @@ export function CheckSubView({
   headingLevel: 1 | 3;
   onBack: () => void;
   onCheck?: (id: string) => void;
+  showTargetReadings?: boolean;
 }) {
   const t = useTranslations();
   const formats = useFormats();
@@ -323,7 +339,7 @@ export function CheckSubView({
       onBack={onBack}
       state={check.state === "claimed" ? "says" : check.state}
       title={check.title}
-      line={checkLine(t, formats, check)}
+      line={checkLine(t, formats, check, showTargetReadings)}
       number={check.number}
       proof={proof}
       action={
@@ -352,6 +368,7 @@ export function CheckSubView({
             setEarlier(!earlier);
           }}
           phone
+          showTargetReadings={showTargetReadings}
         />
       </div>
     </CheckPage>
@@ -367,6 +384,7 @@ function CheckRow({
   phone,
   appearance,
   inlineMode = false,
+  showTargetReadings = true,
 }: {
   check: GoalCheck;
   expanded: boolean;
@@ -376,8 +394,10 @@ function CheckRow({
   phone: boolean;
   appearance?: ChecksTabProps["appearance"];
   inlineMode?: boolean;
+  showTargetReadings?: boolean;
 }) {
   const t = useTranslations();
+  const formats = useFormats();
   const [earlier, setEarlier] = useState(false);
   const id = useId();
   const by = check.by;
@@ -395,6 +415,21 @@ function CheckRow({
         ? "passed"
         : "unchecked";
   const { finding, summary } = checkWords(t, check);
+  const currentReading =
+    showTargetReadings && check.target
+      ? check.target.readings.find(
+          ({ setsState, version }) =>
+            setsState && version === check.target?.version,
+        )
+      : undefined;
+  const fallbackStateWord =
+    check.state === "failed"
+      ? t("web.goals.checksTab.failedBare")
+      : check.state === "claimed" || check.state === "says"
+        ? t("web.goals.checksTab.claimedBare")
+        : check.state === "passed"
+          ? t("web.goals.checksTab.passedBare")
+          : t("web.goals.checksTab.notCheckedYet");
   const inlineSummary =
     inlineMode && check.state === "unchecked" && check.defaultSummary
       ? check.mayDecide
@@ -402,12 +437,18 @@ function CheckRow({
         : ""
       : inlineMode && check.state === "failed"
         ? t("web.goals.checksTab.failedBare")
-        : inlineMode &&
-            (check.state === "claimed" || check.state === "says") &&
-            check.badge?.name &&
-            !summary.startsWith(check.badge.name)
-          ? `${check.badge.name} ${summary}`
-          : summary;
+        : inlineMode && currentReading
+          ? measure(t, formats, currentReading.value, currentReading.unit)
+          : inlineMode && !showTargetReadings && check.target
+            ? fallbackStateWord
+            : inlineMode &&
+                (check.state === "claimed" || check.state === "says") &&
+                check.badge?.name &&
+                !summary.startsWith(check.badge.name)
+              ? `${check.badge.name} ${summary}`
+              : !showTargetReadings && check.target
+                ? fallbackStateWord
+                : summary;
   const failedLead =
     inlineMode && check.state === "failed" && (author || check.observedOn)
       ? author && finding.startsWith(`${author}:`)
@@ -488,6 +529,7 @@ function CheckRow({
               setEarlier(!earlier);
             }}
             phone={phone}
+            showTargetReadings={showTargetReadings}
             proofLink={
               (proofHref || check.proof) && (
                 <Link
@@ -529,6 +571,7 @@ export interface ChecksTabProps {
   finalStep?: ReactNode;
   appearance?: "record" | "file";
   inlineMode?: boolean;
+  showTargetReadings?: boolean;
 }
 
 export function ChecksTab({
@@ -541,6 +584,7 @@ export function ChecksTab({
   phone,
   appearance,
   inlineMode = false,
+  showTargetReadings = true,
 }: ChecksTabProps) {
   const t = useTranslations();
   const formats = useFormats();
@@ -582,6 +626,7 @@ export function ChecksTab({
       phone={phone}
       appearance={appearance}
       inlineMode={inlineMode}
+      showTargetReadings={showTargetReadings}
       expanded={inlineMode ? isInlineExpanded(check) : openCheck === check.id}
       onToggle={() => {
         if (inlineMode) toggleInline(check);
@@ -604,13 +649,22 @@ export function ChecksTab({
       const pipState = check.state === "claimed" ? "says" : check.state;
       const isFailed = check.state === "failed";
       const isWaiting = Boolean(check.mayDecide && check.state === "unchecked");
+      const currentReading =
+        showTargetReadings && check.target
+          ? check.target.readings.find(
+              ({ setsState, version }) =>
+                setsState && version === check.target?.version,
+            )
+          : undefined;
       const shortMeta = isFailed
         ? t("web.goals.checksTab.failedBare")
         : isWaiting
           ? t("web.goals.checksTab.waitingOnYou")
           : check.state === "claimed" || check.state === "says"
             ? t("web.goals.checksTab.claimedBare")
-            : undefined;
+            : currentReading
+              ? measure(t, formats, currentReading.value, currentReading.unit)
+              : undefined;
       return (
         <li key={check.id}>
           <button
@@ -652,7 +706,7 @@ export function ChecksTab({
           data-check-row={check.id}
           state={check.state === "claimed" ? "says" : check.state}
           title={check.title}
-          line={checkLine(t, formats, check)}
+          line={checkLine(t, formats, check, showTargetReadings)}
           onClick={() => {
             onOpenCheck(check.id);
           }}

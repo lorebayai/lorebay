@@ -192,6 +192,8 @@ Stories in Storybook
 
 - Drop a goal
 - Drop a goal on a phone
+- Drop a goal with open requests
+- Drop a goal with open requests on a phone
 
 ## Offer a goal to a new owner
 
@@ -215,4 +217,6 @@ Stories in Storybook
 
 - Edit goal
 - Edit goal on a phone
+- Review goal changes
+- Review goal changes on a phone
 - A proposed goal · Edit on a phone
