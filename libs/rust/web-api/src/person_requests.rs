@@ -373,6 +373,12 @@ pub(crate) struct PersonRequestEntryResponse {
     #[serde(skip_serializing_if = "String::is_empty")]
     path: String,
     title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    title_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    title_values: Option<serde_json::Map<String, serde_json::Value>>,
     #[schema(required = true)]
     version: Option<i64>,
 }
@@ -540,6 +546,12 @@ pub(crate) struct PersonRequestListItemResponse {
     words_removed: bool,
     #[schema(required = true)]
     already_holds: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    already_holds_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    already_holds_values: Option<serde_json::Map<String, serde_json::Value>>,
     #[schema(required = true)]
     resolution: Option<RequestResolution>,
     #[schema(required = true)]
@@ -565,6 +577,8 @@ pub(crate) struct PersonRequestListItemResponse {
     agent_open_count: Option<i64>,
     #[schema(required = true)]
     task: Option<RequestTaskResponse>,
+    #[schema(value_type = Option<String>, format = "uuid", required = true)]
+    check_id: Option<Uuid>,
     id: String,
     #[schema(required = true)]
     key: Option<String>,
@@ -1051,6 +1065,8 @@ impl From<PersonRequestEntry> for PersonRequestEntryResponse {
             short_link: entry.short_link,
             path: entry.path,
             title: entry.title,
+            title_code: entry.title_code,
+            title_values: entry.title_values,
             version: entry.version,
         }
     }
@@ -1261,6 +1277,8 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             words: item.words,
             words_removed: item.words_removed,
             already_holds: item.already_holds,
+            already_holds_code: item.already_holds_code,
+            already_holds_values: item.already_holds_values,
             resolution: item.resolution,
             hold: item.hold,
             receipts: item.receipts,
@@ -1282,6 +1300,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             task: item
                 .task
                 .map(|task| RequestTaskResponse::for_source(task, item.source_task_title)),
+            check_id: item.check_id,
             id: item.id,
             key: item.key,
             short_link: item.short_link,

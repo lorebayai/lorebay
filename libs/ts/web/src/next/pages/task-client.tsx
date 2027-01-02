@@ -896,6 +896,7 @@ export function TaskClient({
       {sponsorQuestion.dialog}
       <TaskPageView
         resultParts={shownResult ?? undefined}
+        viewerId={reader}
         {...scene}
         {...projected}
         resultComments={resultComments}

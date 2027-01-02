@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
@@ -25,6 +25,8 @@ const PERIODS_SHOWN: usize = 8;
 #[builder(field_defaults(setter(into)))]
 pub struct GoalStanding {
     pub period: String,
+    /// The open period of an active goal.
+    pub current: Option<GoalStandingCurrent>,
     /// Up to eight settled periods, newest first.
     pub periods: Vec<GoalStandingPeriod>,
     /// How many settled periods held.
@@ -42,11 +44,23 @@ pub struct GoalStanding {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub struct GoalStandingCurrent {
+    pub number: i64,
+    pub starts_at: ApiTime,
+    pub due_at: ApiTime,
+    /// The IANA time zone whose days bound the period.
+    pub zone: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct GoalStandingPeriod {
     pub number: i64,
     pub label: String,
     pub starts_at: ApiTime,
     pub due_at: ApiTime,
+    /// The IANA time zone whose days bound the period.
+    pub zone: String,
     pub result: String,
     pub spend: String,
     /// Reported per-period spending totals grouped by unit.
@@ -76,7 +90,12 @@ pub(super) async fn reads(
         .build()
         .period_reports(first.tenant_id, &ids, None)
         .await?;
-    assemble_standing(clocks, spends, &reports, now)
+    let active = goals
+        .iter()
+        .filter(|g| g.state == "active")
+        .map(|g| g.id)
+        .collect();
+    assemble_standing(clocks, &active, spends, &reports, now)
 }
 
 pub(super) fn read_cached(
@@ -96,11 +115,13 @@ pub(super) fn read_cached(
         .filter(|r| r.period_number.is_some())
         .cloned()
         .collect();
-    Ok(assemble_standing(clocks, &spends, &reports, now)?.remove(&row.id))
+    let active = HashSet::from_iter((row.state == "active").then_some(row.id));
+    Ok(assemble_standing(clocks, &active, &spends, &reports, now)?.remove(&row.id))
 }
 
 fn assemble_standing(
     clocks: HashMap<Uuid, StandingClock>,
+    active: &HashSet<Uuid>,
     spends: &HashMap<Uuid, GoalSpend>,
     reports: &[space_goal_spend_report::Model],
     now: DateTime<Utc>,
@@ -126,10 +147,15 @@ fn assemble_standing(
             let (burn_rate, burn_rate_percent) = spends
                 .get(&id)
                 .map_or((None, None), |s| burn_rate(&clock, s, now, reports));
+            // A posted update closes a period's `outcome` early; it stays open until it has a result.
+            let open = active.contains(&id)
+                && clock.current.result.is_none()
+                && clock.current.outcome.as_deref() != Some("ended");
             Ok((
                 id,
                 GoalStanding {
                     period: clock.period.clone(),
+                    current: open.then(|| current(&clock)),
                     periods,
                     held: message!(
                         messages,
@@ -146,6 +172,16 @@ fn assemble_standing(
             ))
         })
         .collect()
+}
+
+fn current(clock: &StandingClock) -> GoalStandingCurrent {
+    let row = &clock.current;
+    GoalStandingCurrent {
+        number: clock.number(row),
+        starts_at: super::words::api_time(row.starts_at),
+        due_at: super::words::api_time(row.due_at),
+        zone: row.zone.clone(),
+    }
 }
 
 pub(super) fn label(period: &str, number: i64) -> String {
@@ -249,6 +285,7 @@ fn period(
         label: name,
         starts_at: super::words::api_time(row.starts_at),
         due_at: super::words::api_time(row.due_at),
+        zone: row.zone.clone(),
         result: row.result.clone().unwrap_or_default(),
         spend: if words.is_empty() {
             message!(messages, "goal-spend-nothing").english()

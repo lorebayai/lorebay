@@ -1,4 +1,10 @@
-# Configuration reference
+# All settings
+
+**Applies to:** Self-hosted only.
+
+Every server, preview renderer, and web setting for self-hosted server owners,
+with defaults, allowed ranges, and loading order. For step-by-step
+instructions, see [Change a setting](../../server/set-up/settings.md).
 
 Lorebay's server (`lorebayd`) loads defaults first, then `--config` JSON,
 `--dotenv`, and `LOREBAY__` environment variables in that order. Names are
@@ -226,7 +232,7 @@ alone changes nothing:
 | `tasks.advanced.quiet_factor` | `2` | `1` to `20` | Multiplier of an agent's usual gap before a task becomes quiet. |
 | `tasks.advanced.quiet_samples` | `5` | `1` to `100` | Recorded gaps needed before using an agent's own usual gap. |
 | `tasks.advanced.stalled_after` | `24h` | `1h` to `30d` | Delay before a task is marked not started, an agent silent or a goal unpursued. |
-| `tasks.advanced.goals_done_shown_for` | `30d` | `1d` to `365d` | How long achieved or dropped goals remain listed. |
+| `tasks.advanced.goals_done_shown_for` | `30d` | `1d` to `365d` | How long reached or dropped goals remain listed. |
 | `tasks.advanced.goal_items_shown` | `20` | `1` to `100` | Done tasks and open questions included in one goal read. |
 | `tasks.advanced.goal_spend_margin` | `10` | `0` to `100` | Allowed budget lead ahead of elapsed time in percentage points. |
 | `tasks.advanced.goal_late_share` | `75` | `1` to `100` | Percentage of the deadline span after which a check must pass. |
@@ -555,6 +561,7 @@ text is measured; lowering a limit leaves already stored text whole.
 | `bases.previews` | unset | HTTPS or loopback HTTP URL on its own origin | Optional separate-domain base for `/previews/...` paths. |
 | `web_process_url` | unset | HTTP(S) origin | Upstream origin of the `@lorebay/app` web process for Public page fallback (unset serves no pages, so agents' asks for approval are refused). |
 | `help_email` | unset | Email address | Support address returned in discovery and shown as "Email us". |
+| `docs_url` | `https://docs.lorebay.ai` | Absolute HTTP(S) URL with a host, or empty | User manual address returned in discovery and used by the agent introduction. Empty returns discovery `null` and omits the agent manual line; invalid nonempty values refuse startup. |
 | `default_language` | `en` | Offered language tag | Language offered to browsers whose `Accept-Language` matches none. |
 
 ### Org and people

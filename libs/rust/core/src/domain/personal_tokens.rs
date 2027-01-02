@@ -10,8 +10,9 @@ use super::stored::require_stored_id;
 use crate::entitlements::host_reason_values;
 use crate::repository::{MemberRepository, PersonRepository, PersonRequestRepository};
 use crate::{
-    AskHostRequest, Caller, HeldJoin, HostRequestKind, HostRequestWords, HostTarget, LibraryState,
-    RequestForm, RouteAsk, TokenIdentity, Write, WriteOperation, notification_names_in,
+    AskHostRequest, AskHostTarget, Caller, HeldJoin, HostRequestKind, HostRequestWords,
+    LibraryState, RequestForm, RequestText, RouteAsk, TokenIdentity, Write, WriteOperation,
+    notification_names_in,
 };
 
 #[derive(Clone, Debug)]
@@ -103,13 +104,13 @@ pub async fn hold_personal_token(
         AskHostRequest::builder()
             .kind(held.kind.clone())
             .to(waiter.to_string())
-            .target(Some(HostTarget {
+            .target(Some(AskHostTarget {
                 kind: "token".into(),
                 id: token.id.clone(),
-                title: token.name.clone(),
+                title: RequestText::plain(token.name.clone()),
             }))
             .words(HostRequestWords::Approval {
-                action: held.line.english(),
+                action: RequestText::coded(held.code, held.line.clone()),
                 values: Vec::new(),
                 meanwhile: None,
             })

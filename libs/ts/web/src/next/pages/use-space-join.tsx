@@ -9,7 +9,13 @@ import { useContext, useEffect, useState } from "react";
 import { useTranslations } from "#translator";
 
 import { OverlayPresence } from "../../shell/overlay-presence";
-import type { RouteNavigation } from "../../shell/route-navigation";
+import { useAppNavigate } from "../../shell/navigation";
+import {
+  basedRouteHref,
+  connectToolAddress,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../shell/route-navigation";
 import { JoinFlow } from "../../views/agents/join-prompt/join-view";
 import type { AgentMemberSpace } from "./agents-data";
 import { useJoinControl, type ConnectCheck } from "./use-join-control";
@@ -31,6 +37,7 @@ export function useSpaceJoin({
   phone: boolean;
 }) {
   const t = useTranslations();
+  const appNavigate = useAppNavigate();
   const duration = useContext(LongToastDuration);
   const [toaster] = useState(() => createToaster({ duration }));
   useEffect(
@@ -69,6 +76,14 @@ export function useSpaceJoin({
 
   return {
     open: () => {
+      const navigate = navigation.onNavigate ?? appNavigate;
+      if (routeIsVisible(navigation, "my_agents")) {
+        const agentsHref = basedRouteHref(webBase, "my_agents");
+        if (agentsHref) {
+          navigate(connectToolAddress(agentsHref, namespace.slug, space.id));
+          return;
+        }
+      }
       open("prompt", space.id);
       setStepsOpen(true);
     },

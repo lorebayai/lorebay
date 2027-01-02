@@ -9,9 +9,11 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::helpers::{
-    DEVICE_A, Server, assert_problem, call, create_password_session_ok, namespace_path, request,
+    DEVICE_A, Server, assert_problem, call, create_password_session_for,
+    create_password_session_ok, login, namespace_path, namespace_space_path, request, web_response,
 };
 
+use super::request_emails::add_member;
 use crate::tasks::helpers::setup;
 
 #[tokio::test]
@@ -616,4 +618,226 @@ async fn assert_mute_delete(server: &Server, browser: &Value, mute_id: &str) {
     )
     .await;
     assert_problem(wrong_ns_replay, StatusCode::NOT_FOUND, "not_found.generic").await;
+}
+
+async fn wait_for_web_feed(
+    server: &Server,
+    browser: &Value,
+    ready: impl Fn(&Value) -> bool,
+) -> Value {
+    timeout(Duration::from_secs(60), async {
+        loop {
+            let response = web_response(server, browser, "/v1/namespaces/team/feed", &[]).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let page: Value = response.json().await.unwrap();
+            if ready(&page) {
+                return page;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for web feed projection")
+}
+
+fn feed_lines(page: &Value) -> Vec<&Value> {
+    fn walk<'a>(lines: &'a [Value], out: &mut Vec<&'a Value>) {
+        for line in lines {
+            out.push(line);
+            if let Some(folded) = line["folded"].as_array() {
+                walk(folded, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for card in page["items"].as_array().into_iter().flatten() {
+        if let Some(lines) = card["lines"].as_array() {
+            walk(lines, &mut out);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn web_feed_carries_structured_ask_failure_handover_and_measure_facts() {
+    let (server, owner, agent) = setup().await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let bob_web = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let bob = login(&server, "bob").await;
+    seed_web_feed_events(&server, &owner, &agent, (&bob_web, &bob)).await;
+    let page = wait_for_web_feed(&server, &browser, |page| {
+        let lines = feed_lines(page);
+        lines.iter().any(|l| {
+            l["kind"] == "request_opened"
+                && l["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("Which region?"))
+        }) && lines.iter().any(|l| l["counts"]["task_failed"] == 1)
+            && lines.iter().any(|l| l["counts"]["goal_passed_on"] == 1)
+            && lines.iter().any(|l| l["counts"]["check_reading"] == 2)
+    })
+    .await;
+    assert_web_feed_facts(&feed_lines(&page));
+    server.stop().await;
+}
+
+async fn seed_web_feed_events(
+    server: &Server,
+    owner: &Value,
+    agent: &Value,
+    (bob_web, bob): (&Value, &Value),
+) {
+    let goals = format!("{}/goals", namespace_space_path("team"));
+    let goal = request(
+        server,
+        owner,
+        Method::POST,
+        &goals,
+        json!({
+            "title": "Fast home",
+            "outcome": "Open fast",
+            "checks": [{"kind": "target", "target": {
+                "name": "Opens in", "unit": "ms", "direction": "at_most",
+                "baseline": 180.0, "target": 120.0
+            }}],
+            "due": "2099-12-31"
+        }),
+    )
+    .await;
+    assert_eq!(goal.status(), StatusCode::CREATED);
+    let outsider = web_response(server, bob_web, "/v1/namespaces/team/feed", &[]).await;
+    assert_eq!(outsider.status(), StatusCode::OK);
+    assert_eq!(outsider.json::<Value>().await.unwrap()["items"], json!([]));
+    seed_ask_and_failed_task(server, agent).await;
+    seed_readings_and_handover(server, owner, bob, &goals).await;
+}
+
+async fn seed_ask_and_failed_task(server: &Server, agent: &Value) {
+    call(
+        server,
+        agent,
+        "ask_question",
+        json!({"space_id": server.space_id(), "question": "Which region?"}),
+    )
+    .await;
+    let task = call(
+        server,
+        agent,
+        "start_task",
+        json!({"space_id": server.space_id(), "title": "Check deploy"}),
+    )
+    .await;
+    let finish = format!(
+        "{}/tasks/{}/finish",
+        namespace_space_path("team"),
+        task["task_id"].as_str().unwrap()
+    );
+    let failed = request(
+        server,
+        agent,
+        Method::POST,
+        &finish,
+        json!({
+            "state": "failed",
+            "reason": "Route unavailable",
+            "tried": "Checked access",
+            "needs": "Review",
+            "next": "Choose another route"
+        }),
+    )
+    .await;
+    assert_eq!(failed.status(), StatusCode::OK);
+}
+
+async fn seed_readings_and_handover(server: &Server, owner: &Value, bob: &Value, goals: &str) {
+    for value in [150.0, 115.0] {
+        let res = request(
+            server,
+            owner,
+            Method::POST,
+            &format!("{goals}/G-1/checks/C-1/findings"),
+            json!({"reading": {"value": value, "unit": "ms"}, "evidence": "https://ci.example.com/1", "wording_version": 1}),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+    add_member(server, owner, "team", "bob", "contributor")
+        .await
+        .unwrap();
+    assert_eq!(
+        request(
+            server,
+            owner,
+            Method::POST,
+            &format!("{goals}/G-1/offer"),
+            json!({"to": "bob"})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(
+            server,
+            bob,
+            Method::POST,
+            &format!("{goals}/G-1/accept"),
+            json!({})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+}
+
+fn assert_web_feed_facts(lines: &[&Value]) {
+    let ask = lines
+        .iter()
+        .find(|l| {
+            l["kind"] == "request_opened"
+                && l["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("Which region?"))
+        })
+        .unwrap();
+    assert_eq!(ask["request"]["kind"], "question");
+    assert_eq!(ask["request"]["question"], "Which region?");
+
+    let failed = lines
+        .iter()
+        .find(|l| l["counts"]["task_failed"] == 1)
+        .unwrap();
+    assert_eq!(failed["failure_reason"], "Route unavailable");
+    assert_eq!(failed["actor"]["kind"], "agent");
+
+    let passed_on = lines
+        .iter()
+        .find(|l| l["counts"]["goal_passed_on"] == 1)
+        .unwrap();
+    assert_eq!(passed_on["from"]["name"], "alice");
+    assert_eq!(passed_on["to"]["name"], "bob");
+
+    let folded = lines
+        .iter()
+        .find(|l| l["counts"]["check_reading"] == 2)
+        .unwrap();
+    assert_eq!(folded["kind"], "fold");
+    assert_eq!(folded["measure"]["reading"]["value"], 115.0);
+    assert_eq!(folded["measure"]["reading"]["meets_target"], true);
+    assert_eq!(folded["measure"]["target"]["baseline"], 180.0);
+    assert_eq!(folded["measure"]["target"]["target"], 120.0);
+    assert_eq!(folded["measure"]["target"]["direction"], "at_most");
+    let children = folded["folded"].as_array().unwrap();
+    assert_eq!(children.len(), 2);
+    assert_eq!(children[0]["measure"]["reading"]["value"], 115.0);
+    assert_eq!(children[1]["measure"]["reading"]["value"], 150.0);
+
+    let generic_fold = lines
+        .iter()
+        .find(|l| l["kind"] == "fold" && l["counts"].get("check_reading").is_none())
+        .unwrap();
+    assert!(generic_fold.get("measure").is_none());
+    assert!(generic_fold.get("from").is_none());
+    assert!(generic_fold.get("to").is_none());
+    assert!(generic_fold.get("failure_reason").is_none());
 }

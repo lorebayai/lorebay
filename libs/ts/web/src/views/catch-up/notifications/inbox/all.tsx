@@ -25,7 +25,7 @@ import {
   type ReadActivityTime,
 } from "./activity";
 import { kindIcons, type KindActor } from "@lorebay/ui/kind-mark";
-import { requestActor } from "./waiting-list";
+import { requestActor } from "../../../spaces/requests/request-actor";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,

@@ -68,6 +68,7 @@ fn goal() -> TableCreateStatement {
         .col(text_null(NotYetReason))
         .col(timestamp_with_time_zone_null(NotYetAt))
         .col(uuid_null(NotYetBy))
+        .col(uuid_null(NotYetCheckId))
         .col(text_null(Health))
         .col(json_binary_null(HealthRules))
         .col(timestamp_with_time_zone_null(HealthDueAt))

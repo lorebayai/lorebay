@@ -67,7 +67,7 @@
     "fourToSevenDaysRange": "Waiting 4 to 7 days",
     "olderTick": "older",
     "olderRange": "Waiting longer than 7 days",
-    "oldest": "oldest {age}",
+    "oldest": "Oldest: {age}",
     "bucketCount": "{tick} {value, number}",
     "caption": "By how long they have waited",
     "periodColumn": "Waiting",

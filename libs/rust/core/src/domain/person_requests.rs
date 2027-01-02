@@ -22,8 +22,8 @@ use super::knowledge_rebase::{EntrySnapshot, check_edit_version};
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
-    PersonRequestListItem, RequestProjectionMode, RequestWords, project_requests,
-    project_requests_at, proposal_outdated,
+    ApprovalValueView, PersonRequestListItem, RequestProjectionMode, RequestWords,
+    project_requests, project_requests_at, proposal_outdated,
 };
 use super::person_request_revisions::revision_of;
 use super::request_decide::{HoldAction, host_target, settle_held_voids};
@@ -31,6 +31,7 @@ use super::request_routing::{lock_request_space, next_leads};
 use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
 use super::spaces::{SpaceIdentity, space_identity};
+use super::stored_reason::{DecodedText, StoredText};
 use super::task_access::{TaskAction, check_task, resolve_task};
 use super::time::now_millis;
 use super::{KnowledgeError, PersonRequestContent, PersonRequestError, PersonRequestSource};
@@ -503,17 +504,49 @@ async fn add_approval_details(
     let Some(kind) = row.host_kind.as_deref().and_then(|name| kinds.get(name)) else {
         return Ok(());
     };
-    let target = host_target(&row)?;
+    let catalogs = &state.settings().catalogs;
+    let target = host_target(&row, catalogs)?;
     let ask = KindReadAsk::builder()
         .request_id(row.id)
         .reader(caller)
         .target(target.as_ref())
         .build();
     if let Some(shown) = kind.details(handle.transaction(), &ask).await? {
-        words.values.extend(shown.values);
-        details.already_holds = shown.already_holds.filter(|_| decider);
+        for item in shown.values {
+            let name = decode_request_text(item.name, catalogs, "values.name")?;
+            let value = decode_request_text(item.value, catalogs, "values.value")?;
+            words.values.push(ApprovalValueView {
+                name: name.text,
+                name_code: name.code,
+                name_values: name.values,
+                value: value.text,
+                value_code: value.code,
+                value_values: value.values,
+            });
+        }
+        if let Some(already_holds) = shown.already_holds.filter(|_| decider) {
+            let decoded = decode_request_text(already_holds, catalogs, "already_holds")?;
+            details.already_holds = Some(decoded.text);
+            details.already_holds_code = decoded.code;
+            details.already_holds_values = decoded.values;
+        }
     }
     Ok(())
+}
+
+fn decode_request_text(
+    text: crate::RequestText,
+    catalogs: &lorebay_messages::Catalogs,
+    field: &'static str,
+) -> Result<DecodedText, PersonRequestError> {
+    match text {
+        crate::RequestText::Plain(plain) => Ok(DecodedText::plain(plain)),
+        crate::RequestText::Coded { code, words } => {
+            let stored = StoredText::validate(catalogs, &code, &words, field)
+                .map_err(|error| PersonRequestError::Internal(anyhow::anyhow!("{error}")))?;
+            Ok(DecodedText::coded(&stored, catalogs))
+        }
+    }
 }
 
 /// Call only for the asking agent's initial answer or a party's open-request read.
@@ -1729,6 +1762,7 @@ pub(super) fn new_parent(
         host_kind: None,
         host_target: None,
         host_target_kind: None,
+        host_words: None,
         operation: None,
         arguments: None,
         opened_for_join: false,

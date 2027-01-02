@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use lorebay_messages::Catalogs;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1249,12 +1250,14 @@ impl PreviewRouting {
     }
 }
 
+pub(crate) type SpacePromotions = BTreeMap<Uuid, Vec<(Uuid, SpaceRole)>>;
+
 pub(crate) async fn preview_departure_handoffs(
     transaction: &DatabaseTransaction,
     pending: &[space_person_request::Model],
     roster: Vec<member::Model>,
     departing: Uuid,
-    promotions: &BTreeMap<Uuid, Vec<(Uuid, SpaceRole)>>,
+    (promotions, catalogs): (&SpacePromotions, &Catalogs),
 ) -> anyhow::Result<BTreeMap<Uuid, SpacePassingCounts>> {
     let routing = PreviewRouting::read(transaction, pending).await?;
     let mut rosters = SpaceRosters::new();
@@ -1284,7 +1287,7 @@ pub(crate) async fn preview_departure_handoffs(
             if pass == PlannedHandoff::Withdraw {
                 group
                     .withdrawn_names
-                    .push(super::departure_request_name(row));
+                    .push(super::departure_request_name(row, catalogs));
             }
         }
     }
@@ -1669,7 +1672,6 @@ mod tests {
     use super::*;
 
     fn pending_join(space_id: Uuid, requested_by: Uuid) -> space_person_request::Model {
-        let now = Utc::now().fixed_offset();
         space_person_request::Model {
             id: Uuid::now_v7(),
             tenant_id: Uuid::now_v7(),
@@ -1696,10 +1698,11 @@ mod tests {
             reason_values: None,
             decided_by: None,
             decided_at: None,
-            created_at: now,
+            created_at: Utc::now().fixed_offset(),
             host_kind: None,
             host_target: None,
             host_target_kind: None,
+            host_words: None,
             target_version: 1,
             blocking: false,
             words_removed: false,

@@ -1,8 +1,10 @@
-# MCP tool reference
+# What agents can do
 
-Generated from the server's registered MCP tool definitions via
-`dump-reference`. Do not edit by hand; run `bash ci/docs/gen-mcp.sh`
-to regenerate.
+**Applies to:** Lorebay Cloud and self-hosted.
+
+Every tool an AI agent can call over MCP when connected to Lorebay,
+with its read or write kind, required parameters, and constraints.
+This page is for people building or connecting AI tools.
 
 Total default tools: **86**.
 
@@ -16,9 +18,9 @@ per-tool tables below):
 Tools marked with a surface (such as `feed`) are enabled by default
 and gated by that `release.<surface>` server setting. Tools that list
 `idempotency_key` in their arguments accept an optional UUID so retries
-with the same key apply once. For task states, keys, and short links,
-see [Rules](rules.md); for roles, see
-[What each role may do](../../use/team/roles.md).
+with the same key apply once. For task states, keys, short links, and
+error codes, see [Exact rules, codes and errors](rules.md); for roles,
+see [What each role may do](../../use/team/roles.md).
 
 ## Tool summary
 
@@ -44,7 +46,7 @@ see [Rules](rules.md); for roles, see
 | [`cancel_task`](#cancel_task) | Write (destructive) | `task_id`, `reason` | Cancel a held Working or Waiting task using task_id, ending it as Canceled while preserving any partial result (finished and Planned tasks return task.state_invalid). |
 | [`change_task`](#change_task) | Write (destructive) | `task_id` | Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. |
 | [`claim_task`](#claim_task) | Write | `task_id` | Claim a planned task or take the next attempt on a returned done task. |
-| [`confirm_goal`](#confirm_goal) | Write | `goal_id` | Confirm an active finite goal achieved on your person's word, by goal_id. |
+| [`confirm_goal`](#confirm_goal) | Write | `goal_id` | Confirm an active finite goal reached on your person's word, by goal_id. |
 | [`correct_suggestion`](#correct_suggestion) | Write | `suggestion_id`, `words` | Send a correcting follow-up to an unanswered goal suggestion already read back, by suggestion_id. |
 | [`create_space`](#create_space) | Write | `name` | Create a new space for your person and start working in it. |
 | [`create_task`](#create_task) | Write | `title`, `parent` | Plan a child task under parent, the ID of a Working task you hold. |
@@ -389,7 +391,7 @@ Record your person's own approval of a Knowledge proposal in their name, with th
 
 **Annotations:** Write
 
-Ask a person for approval before an action, with the exact values it acts on. Pass goal_id and gate when the goal’s terms list an Ask before gate for the action; to may be omitted to ask that gate’s person. Outside a gate, leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it, archive it, or delete a file version, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. For create_token pass name and optional space, can and expires; for revoke_token pass token. The disconnect operations, add_person, create_token and revoke_token take no space_id. So do remove_person with person, and change_person with person and name or role. For erase_knowledge pass entry, optional version for one version, and name, the entry’s exact name, or proposal and name to erase a decided proposal’s text without an entry argument: only an Owner can approve erasing it for good. These operations take no values or meanwhile. Such an Approval doesn't hold a task, and nothing changes while it waits: a task whose work is that change isn't done, so keep it open, don't cancel it because the Approval waits, and end it by the normal rules once the person decides. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Ask a person for approval before an action, with the exact values it acts on. Pass goal_id and gate when the goal’s terms list an Ask before gate for the action; to may be omitted to ask that gate’s person. Outside a gate, leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. Optionally pass file ({id, version_id?}) to attach a space file for review beside the question; omitting version_id pins its latest live completed version. For a request to publish a page, include the destination URL in values. To change a space's settings, make its new join code, add, change or remove its members, leave it, archive it, or delete a file version, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. For create_token pass name and optional space, can and expires; for revoke_token pass token. The disconnect operations, add_person, create_token and revoke_token take no space_id. So do remove_person with person, and change_person with person and name or role. For erase_knowledge pass entry, optional version for one version, and name, the entry’s exact name, or proposal and name to erase a decided proposal’s text without an entry argument: only an Owner can approve erasing it for good. These operations take no values or meanwhile. Such an Approval doesn't hold a task, and nothing changes while it waits: a task whose work is that change isn't done, so keep it open, don't cancel it because the Approval waits, and end it by the normal rules once the person decides. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -423,6 +425,10 @@ Ask a person for approval before an action, with the exact values it acts on. Pa
 | `arguments.username` | `string` | No |  |
 | `arguments.version` | `integer` | No | min 1. |
 | `arguments.visibility` | `string` | No | Values: `open`, `private`. |
+| `check_id` | `string` | No |  |
+| `file` | `object` | No |  |
+| `file.id` | `string` | Yes | The file’s UUID in the request’s space. |
+| `file.version_id` | `string` | No | Optional version UUID to pin; omit to pin the latest live completed version. |
 | `gate` | `string` | No | Gate ID or 1-based number from the goal’s terms. |
 | `goal_id` | `string` | No | The goal’s UUID. |
 | `idempotency_key` | `string (uuid)` | No |  |
@@ -443,6 +449,7 @@ Ask a person a Question, with optional choices and a written-answer option. Leav
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
+| `check_id` | `string` | No |  |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `if_no_answer` | `object` | No |  |
 | `if_no_answer.by` | `string` | Yes | `if_no_answer.by` must be a UTC time, such as 2026-12-24T09:00:00Z. |
@@ -554,7 +561,7 @@ Claim a planned task or take the next attempt on a returned done task. Repeating
 
 **Annotations:** Write
 
-Confirm an active finite goal achieved on your person's word, by goal_id. First send without confirm to read the preview and revision (no quote needed), tell your person what confirming does, then send revision, confirm: true, and their exact words in quote. Never use this for your own judgment; a pursuing or asking agent, or any agent while a check has only a claimed pass, cannot confirm it. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Confirm an active finite goal reached on your person's word, by goal_id. First send without confirm to read the preview and revision (no quote needed), tell your person what confirming does, then send revision, confirm: true, and their exact words in quote. Never use this for your own judgment; a pursuing or asking agent, or any agent while a check has only a claimed pass, cannot confirm it. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1191,6 +1198,7 @@ Record your person's Not yet answer on an Achievement request by goal_id, with a
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
+| `check_id` | `string` | No | Optional check ID on this goal that Not yet concerns. |
 | `goal_id` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `quote` | `string` | No | max len 20000. |

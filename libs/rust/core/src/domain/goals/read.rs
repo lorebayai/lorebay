@@ -12,6 +12,7 @@ use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
+use crate::domain::request_ask::request_check_id;
 use crate::domain::request_reads::{task_request_words, waiting_notice, waiting_notice_parts};
 use crate::entity::{member, space_task};
 use crate::{PersonRequestStatus, RequestRead, ServerWordsInput};
@@ -20,13 +21,15 @@ use super::check_state::{Board, NOT_CHECKED, PASSED};
 use super::confirmation;
 use super::health_inputs::RuleInputs;
 use super::input::invalid;
-use super::pursuit::{current_pursuers, latest_pursuit};
+use super::pursuit::{Pursuit, latest_pursuit, pursuits_and_pursuers};
 use super::requests::{open_rows as open_goal_requests, word_blocks};
 use super::spend_words::{read as read_spend, reads as read_spends};
 use super::verifying::verifiers;
 use super::words::{self, enum_value};
 use super::*;
-use crate::domain::agent_names::{agent_names, agent_names_for, matches_agent_query};
+use crate::domain::agent_names::{
+    agent_names, agent_names_for, matches_agent_query, qualifies_for_caller,
+};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::request_decide::live_database_now;
@@ -36,6 +39,7 @@ use crate::domain::space_access::{
     read_operation_allowed,
 };
 use crate::domain::stored::require_stored_id;
+use crate::domain::stored_reason::decode_request_prompt;
 use crate::domain::suggestions::suggestions_for_goal;
 use crate::domain::task_list;
 use crate::domain::task_snapshot;
@@ -545,7 +549,9 @@ fn goal_question(
             .number
             .map(|number| format_key(KeyKind::Request, number))
             .unwrap_or_default(),
-        title: request.prompt.unwrap_or_default(),
+        title: decode_request_prompt(&request, &state.settings().catalogs)
+            .map(|decoded| decoded.text)
+            .unwrap_or_default(),
         short_link: request_short_link(state.settings(), &request.link_token),
     })
 }
@@ -593,21 +599,21 @@ pub(super) async fn render_with_cache(
     render_with_words(context, cache, row, space, (version, words.as_ref())).await
 }
 
+type WaitingPursuit = (
+    Option<GoalConfirmation>,
+    Vec<RequestRead<GoalWaiting>>,
+    Option<Pursuit>,
+    Option<GoalFinished>,
+);
+
 async fn render_waiting_and_pursuit(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     cache: Option<&super::cache::GoalCache>,
     (row, space, names): (&space_goal::Model, &AuthorizedSpace, &mut words::Names),
     words: Option<&ServerWordsInput>,
-) -> Result<
-    (
-        Option<GoalConfirmation>,
-        Vec<RequestRead<GoalWaiting>>,
-        Option<super::pursuit::Pursuit>,
-    ),
-    GoalError,
-> {
+) -> Result<WaitingPursuit, GoalError> {
     let (confirmation, mut waiting) = read_confirmation(
-        (tx, caller),
+        (tx, state, caller),
         cache,
         (row, names),
         (words, Some(&space.slug)),
@@ -624,7 +630,14 @@ async fn render_waiting_and_pursuit(
         Some(cache) => super::pursuit::latest_pursuit_cached(cache, caller)?,
         None => latest_pursuit((tx, state), caller, row.id).await?,
     };
-    Ok((confirmation, waiting, pursuit))
+    let finished = words::finished(
+        row,
+        names,
+        pursuit
+            .as_ref()
+            .and_then(|latest| latest.released_for_confirmation(row)),
+    )?;
+    Ok((confirmation, waiting, pursuit, finished))
 }
 
 async fn terms_at_version(
@@ -650,11 +663,10 @@ async fn render_with_words(
     let terms = terms_at_version(tx, cache, row.id, target_version).await?;
     let (checks, identities, board, mut names) =
         goal_board(context, cache, (&row, space, &terms)).await?;
-    let (confirmation, mut waiting, pursuit) =
+    let (confirmation, mut waiting, pursuit, finished) =
         render_waiting_and_pursuit(context, cache, (&row, space, &mut names), words).await?;
     let owner = words::person(&names, row.owner_person_id)?;
     let proposed = proposal_view(context, cache, &row, owner.clone(), &mut waiting).await?;
-    let finished = words::finished(&row, &names)?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let (spend, standing, health, next_update_due) = render_goal_metrics(
         (context, cache),
@@ -667,6 +679,9 @@ async fn render_with_words(
     let checks = words::checks(&identities, &checks, &names, &board)?;
     let rendered = rendered_terms(context, cache, (&row, &terms), (checks, &names, &board)).await?;
     let passed = rendered.checks.iter().filter(|c| c.state == PASSED).count();
+    let released = pursuit
+        .as_ref()
+        .and_then(|latest| latest.released(&row, &state.settings().catalogs));
     Ok(present_goal_requests(
         Goal {
             id: row.id,
@@ -686,9 +701,7 @@ async fn render_with_words(
             terms: rendered,
             health,
             pursuer,
-            released: pursuit
-                .as_ref()
-                .and_then(|latest| latest.released(&row, &state.settings().catalogs)),
+            released,
             verifiers: verifiers(context, &row, cache).await?,
             next_update_due,
             waiting,
@@ -772,7 +785,7 @@ async fn render_goal_metrics(
 }
 
 async fn read_confirmation(
-    (tx, caller): (&DatabaseTransaction, &Caller),
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     cache: Option<&super::cache::GoalCache>,
     (row, names): (&space_goal::Model, &mut words::Names),
     presentation: (Option<&ServerWordsInput>, Option<&str>),
@@ -791,7 +804,42 @@ async fn read_confirmation(
             owned_answer.as_ref()
         }
     };
-    confirmation::view(row, answer, (names, caller.person_id()), presentation)
+    let (mut confirmation, waiting) =
+        confirmation::view(row, answer, (names, caller.person_id()), presentation)?;
+    if let Some(GoalConfirmation::NotYet { not_yet }) = &mut confirmation {
+        not_yet.after_action = match cache {
+            Some(cache) => {
+                if let Some(hit) = confirmation::first_after_not_yet(
+                    not_yet.at.0,
+                    &cache.pursuits,
+                    &cache.updates,
+                    &cache.plans,
+                    &cache.findings,
+                ) {
+                    let reader = qualifies_for_caller(caller).then_some(caller);
+                    let agents = cache.named_agents_in_memory(reader, &[hit.agent_id])?;
+                    let by = agents
+                        .get(&hit.agent_id)
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("Missing Not yet follow-through agent"))?;
+                    Some(GoalNotYetAction {
+                        kind: hit.kind.into(),
+                        at: words::api_time(hit.at),
+                        by,
+                    })
+                } else {
+                    None
+                }
+            }
+            None => confirmation::not_yet_after_actions(
+                (tx, state, caller),
+                &[(row.id, row.space_id, not_yet.at.0)],
+            )
+            .await?
+            .remove(&row.id),
+        };
+    }
+    Ok((confirmation, waiting))
 }
 
 fn present_waiting(
@@ -1319,13 +1367,20 @@ fn summary_state_words(
         lookups.words.as_ref(),
         lookups.slugs.get(&row.space_id).map(String::as_str),
     );
-    let (confirmation, confirmation_waiting) = confirmation::view(
+    let (mut confirmation, confirmation_waiting) = confirmation::view(
         row,
         lookups.answers.get(&row.id),
         (&lookups.names, caller.person_id()),
         presentation,
     )?;
-    let finished = words::finished(row, &lookups.names)?;
+    if let Some(GoalConfirmation::NotYet { not_yet }) = &mut confirmation {
+        not_yet.after_action = lookups.after_actions.remove(&row.id);
+    }
+    let released_agent = lookups
+        .pursuits
+        .get(&row.id)
+        .and_then(|latest| latest.released_for_confirmation(row));
+    let finished = words::finished(row, &lookups.names, released_agent)?;
     let instead = lookups
         .proposals
         .get(&row.id)
@@ -1348,11 +1403,13 @@ struct SummaryLookups {
     checks: Vec<space_goal_term_check::Model>,
     names: words::Names,
     answers: BTreeMap<Uuid, space_person_request::Model>,
+    after_actions: HashMap<Uuid, GoalNotYetAction>,
     open_requests: HashMap<Uuid, Vec<space_person_request::Model>>,
     request_names: words::Names,
     standings: HashMap<(Uuid, Uuid), String>,
     slugs: HashMap<Uuid, String>,
     words: Option<ServerWordsInput>,
+    pursuits: HashMap<Uuid, Pursuit>,
     pursuers: HashMap<Uuid, GoalPursuer>,
     proposals: HashMap<Uuid, GoalProposed>,
     spends: HashMap<Uuid, super::GoalSpend>,
@@ -1373,12 +1430,20 @@ async fn summary_lookups(
         .for_versions(&pairs)
         .await?;
     let (names, answers) = named_answers(tx, &caller.tenant_id, (rows, terms, &checks)).await?;
+    let not_yet_goals: Vec<_> = rows
+        .iter()
+        .filter_map(|row| {
+            confirmation::active_not_yet_at(row, answers.get(&row.id))
+                .map(|at| (row.id, row.space_id, at))
+        })
+        .collect();
+    let after_actions = confirmation::not_yet_after_actions(context, &not_yet_goals).await?;
     let (open_requests, request_names) =
         open_goal_requests(tx, &caller.tenant_id, rows, now).await?;
     let standings = check_standings(tx, &pairs, now).await?;
     let slugs = space_slugs(tx, rows).await?;
     let words = request_words((state, tx), caller).await?;
-    let pursuers = current_pursuers((tx, state), caller, rows).await?;
+    let (pursuits, pursuers) = pursuits_and_pursuers((tx, state), caller, rows).await?;
     let proposals = super::proposal::views((tx, state, caller), rows).await?;
     let inputs = RuleInputs::load((tx, state), rows).await?;
     let spends = read_spends(context, rows, terms, (&names, &pursuers, &inputs)).await?;
@@ -1389,11 +1454,13 @@ async fn summary_lookups(
         checks,
         names,
         answers,
+        after_actions,
         open_requests,
         request_names,
         standings,
         slugs,
         words,
+        pursuits,
         pursuers,
         proposals,
         spends,
@@ -1660,11 +1727,13 @@ fn summary_waiting(
     let mut gate_approvals = Vec::new();
     let mut proposals = Vec::new();
     let mut blocks = Vec::new();
+    let mut check_waits = Vec::new();
     for row in open {
         match row.kind.as_str() {
             "approval" if row.gate.is_some() => gate_approvals.push(row),
             "goal_proposal" | "goal_change" => proposals.push(row),
             "blocked_goal" | "ownership" => blocks.push(row),
+            "question" | "approval" if request_check_id(&row).is_some() => check_waits.push(row),
             _ => {}
         }
     }
@@ -1687,6 +1756,12 @@ fn summary_waiting(
         .map(|row| super::requests::waiting_row(row, request_names))
         .collect::<Result<Vec<_>, _>>()?;
     waiting.extend(blocks.iter().cloned().map(RequestRead::Full));
+    for row in check_waits {
+        waiting.push(RequestRead::Full(super::requests::waiting_row(
+            row,
+            request_names,
+        )?));
+    }
     Ok((waiting, blocks))
 }
 

@@ -419,6 +419,7 @@ pub(super) enum SpacePersonRequest {
     HostKind,
     HostTarget,
     HostTargetKind,
+    HostWords,
     Id,
     IfNoAnswerAt,
     IfNoAnswerText,
@@ -694,6 +695,7 @@ pub(super) enum SpaceTenantSlug {
 #[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceTask {
     AgentId,
+    BlockersRemoved,
     Brief,
     CancelCode,
     CancelOf,
@@ -1141,6 +1143,7 @@ pub(super) enum SpaceGoal {
     NextCheckNumber,
     NotYetAt,
     NotYetBy,
+    NotYetCheckId,
     NotYetReason,
     Number,
     OwnerPersonId,

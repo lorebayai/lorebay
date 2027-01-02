@@ -29,7 +29,7 @@ pub(super) fn ask_question(texts: &TextSettings) -> (ToolName, Tool) {
             "options":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string", "maxLength":texts.title},"recommended":{"type":"boolean"}},"required":["label"],"additionalProperties":false}},
             "why":{"type":"string", "maxLength":texts.title}, "meanwhile":{"type":"string", "maxLength":texts.title},
             "if_no_answer":{"type":"object","properties":{"text":{"type":"string", "maxLength":texts.title},"by":{"type":"string","description":"`if_no_answer.by` must be a UTC time, such as 2026-12-24T09:00:00Z."}},"required":["text","by"],"additionalProperties":false},
-            "task_id":{"type":"string"}, "wait":{"type":"boolean","default":false}
+            "check_id":{"type":"string"}, "task_id":{"type":"string"}, "wait":{"type":"boolean","default":false}
         }),
         &["question"],
         false,
@@ -61,7 +61,7 @@ pub(super) fn ask_approval(texts: &TextSettings) -> (ToolName, Tool) {
             "space_id":space_id(), "to":{"type":"string", "description":"Omit or name the gate’s person under a gate. Otherwise defaults to your own person."}, "action":{"type":"string", "maxLength":texts.title},
             "values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string", "maxLength":texts.title},"value":{"type":"string", "maxLength":texts.reason}},"required":["name","value"],"additionalProperties":false}},
             "file":{"type":"object","properties":{"id":{"type":"string","description":"The file’s UUID in the request’s space."},"version_id":{"type":"string","description":"Optional version UUID to pin; omit to pin the latest live completed version."}},"required":["id"],"additionalProperties":false},
-            "meanwhile":{"type":"string", "maxLength":texts.title}, "task_id":{"type":"string"},
+            "meanwhile":{"type":"string", "maxLength":texts.title}, "check_id":{"type":"string"}, "task_id":{"type":"string"},
             "operation":{"type":"string", "enum":["erase_knowledge","change_space","rotate_join_code","add_member","change_member","remove_member","leave_space","archive_space","restore_space","delete_space","delete_file","remove_agent","disconnect_agent","disconnect_sign_in","add_person","remove_person","change_person","create_token","revoke_token"]},
             "arguments":arguments
         }),

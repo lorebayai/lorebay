@@ -141,7 +141,7 @@ async fn read_relay_batch(
                 &targets,
                 &places,
                 &agents,
-                (&caller.tenant_id, web_base),
+                (&caller.tenant_id, web_base, &settings.catalogs),
             );
             Some((event, read))
         })
@@ -322,15 +322,31 @@ impl RelayTargets {
                 self.entry(row).is_some()
             }
             "accept_task" | "return_task" | "decline_task" => {
-                self.results
-                    .get(&row.id)
-                    .and_then(|result| self.tasks.get(&result.task_id))
+                let task_id = self.results.get(&row.id).map(|result| result.task_id);
+                task_id
+                    .and_then(|id| self.tasks.get(&id))
                     .is_some_and(|task| task.space_id == row.space_id)
-                    && relay_target(row, self, None).1.is_some()
+                    && task_id.is_some_and(|id| {
+                        !self.erased.contains(&id)
+                            && self
+                                .names
+                                .tasks
+                                .get(&id)
+                                .is_some_and(|(_, title)| title.is_some())
+                    })
             }
             "accept_goal" | "ack_goal" | "answer_goal" | "approve_goal" | "decline_goal"
             | "confirm_goal" | "not_yet_goal" | "offer_goal" => request.is_some_and(|r| {
-                r.goal_id.is_none() || relay_target(row, self, request).1.is_some()
+                r.goal_id.is_none_or(|id| {
+                    !self.erased.contains(&id)
+                        && !self.erased.contains(&r.id)
+                        && r.from_task_id.is_none_or(|t| !self.erased.contains(&t))
+                        && self
+                            .names
+                            .goals
+                            .get(&id)
+                            .is_some_and(|(_, title)| title.is_some())
+                })
             }),
             _ => request.is_some(),
         }
@@ -402,10 +418,10 @@ fn relay_read(
     targets: &RelayTargets,
     places: &HashMap<Uuid, InboxSpace>,
     agents: &HashMap<(Uuid, Uuid), String>,
-    (tenant, web_base): (&str, &Url),
+    (tenant, web_base, catalogs): (&str, &Url, &lorebay_messages::Catalogs),
 ) -> DecisionNotificationRead {
     let request = row.request_id.and_then(|id| targets.requests.get(&id));
-    let (key, title) = relay_target(row, targets, request);
+    let (key, title) = relay_target(row, targets, request, catalogs);
     let names = relay_names(row, targets, places, agents, request);
     let link = request
         .and_then(|request| {
@@ -450,14 +466,15 @@ fn relay_read(
         can_not_me: not_me.is_some_and(|state| state.state == "available"),
         agent_id: Some(row.agent_id),
         vendor_name: Some(row.vendor_name.clone()),
-        option_label: request
-            .and_then(|request| option_label(request, &row.mapped_option_id?.to_string())),
+        option_label: request.and_then(|request| {
+            option_label(request, &row.mapped_option_id?.to_string(), catalogs)
+        }),
         voided: row.voided_at.is_some() || not_me.is_some_and(|state| state.state == "voided"),
         voided_by: row
             .voided_by
             .and_then(|id| targets.names.people.get(&id).cloned()),
         decision_id: Some(row.id),
-        offered_goal: offered_goal(row, targets, places, request, web_base),
+        offered_goal: offered_goal(row, targets, places, request, (web_base, catalogs)),
     }
 }
 
@@ -466,7 +483,7 @@ fn offered_goal(
     targets: &RelayTargets,
     places: &HashMap<Uuid, InboxSpace>,
     request: Option<&request::Model>,
-    web_base: &Url,
+    (web_base, catalogs): (&Url, &lorebay_messages::Catalogs),
 ) -> Option<OfferedGoal> {
     if row.operation != OFFER_GOAL {
         return None;
@@ -474,7 +491,7 @@ fn offered_goal(
     // An offer that was answered or withdrawn asks nobody any more.
     let offer = request.filter(|request| request.status == "pending")?;
     let goal = offer.goal_id?;
-    let (key, _) = relay_target(row, targets, request);
+    let (key, _) = relay_target(row, targets, request, catalogs);
     let link = places.get(&row.space_id).zip(key).and_then(|(place, key)| {
         let space = space_address(web_base.as_str(), &targets.names.namespace, &place.slug);
         Url::parse(&format!("{space}/goals/{key}")).ok()
@@ -523,6 +540,7 @@ fn relay_target(
     row: &relay::Model,
     targets: &RelayTargets,
     request: Option<&request::Model>,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> (Option<String>, Option<String>) {
     if let Some((entry, _)) = targets.entry(row) {
         let title = display_name_or_derived(
@@ -551,7 +569,7 @@ fn relay_target(
     let Some(request) = request else {
         return (None, None);
     };
-    let (key, title) = resolve_target(request, &targets.names);
+    let (key, title) = resolve_target(request, &targets.names, catalogs);
     let erased = [Some(request.id), request.goal_id, request.from_task_id]
         .into_iter()
         .flatten()

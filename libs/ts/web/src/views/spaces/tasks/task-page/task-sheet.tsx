@@ -90,6 +90,12 @@ export function TaskFolds({
   const previewOutsideReader = Boolean(
     view.previewFile && !view.onResultPage(view.previewFile),
   );
+  const uploadCount = view.adding?.rows.length ?? 0;
+  const prevUploadCount = useRef(uploadCount);
+  useEffect(() => {
+    if (uploadCount > prevUploadCount.current) setFilesOpen(true);
+    prevUploadCount.current = uploadCount;
+  }, [uploadCount]);
   const effectiveFilesOpen = filesOpen || previewOutsideReader;
 
   useEffect(() => {

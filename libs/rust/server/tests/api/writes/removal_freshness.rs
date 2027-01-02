@@ -1,6 +1,6 @@
 use lorebay_core::{
-    AllowAll, AskControlOperation, AskHostRequest, HostRequestWords, HostTarget, KindFreshSignIn,
-    ask_control_operation, ask_request,
+    AllowAll, AskControlOperation, AskHostRequest, AskHostTarget, HostRequestWords,
+    KindFreshSignIn, ask_control_operation, ask_request,
 };
 use lorebay_http::TargetNamespace;
 use sea_orm::DatabaseTransaction;
@@ -194,7 +194,7 @@ async fn host_kind_approval_takes_fresh_sign_in_and_replays_its_key() {
                     kind: "test.fresh_vendor".into(),
                     space: None,
                     to: test.ids["alice"].clone(),
-                    target: Some(HostTarget {
+                    target: Some(AskHostTarget {
                         kind: "vendor".into(),
                         id: "vendor-42".into(),
                         title: "Vendor 42".into(),

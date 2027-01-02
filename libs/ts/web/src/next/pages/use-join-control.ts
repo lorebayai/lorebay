@@ -83,13 +83,17 @@ function presetOf(
   data: ToolConnectAnswer | undefined,
   remembered: string | null,
   view: "prompt" | "connect",
+  explicit?: JoinPromptTool,
 ): JoinPromptTool | undefined {
+  if (explicit) return explicit;
   const live = liveToolsOf(data);
-  if (view !== "connect" && live.length > 0) return undefined;
   const parsed = joinPromptTool.safeParse(remembered);
-  return parsed.success && !live.includes(parsed.data)
-    ? parsed.data
-    : undefined;
+  if (parsed.success && (view !== "connect" || !live.includes(parsed.data))) {
+    return parsed.data;
+  }
+  const firstLive = joinPromptTool.safeParse(live[0]);
+  if (firstLive.success) return firstLive.data;
+  return joinToolCatalog[0]?.code;
 }
 
 function initialAnswer(
@@ -176,6 +180,7 @@ export function useJoinControl({
   memberSpaces: memberships,
   initialJoin,
   initialView = "prompt",
+  initialTool,
   webBase,
   flowOpen,
   check,
@@ -185,23 +190,19 @@ export function useJoinControl({
   memberSpaces: readonly AgentMemberSpace[];
   initialJoin?: InitialJoin;
   initialView?: "prompt" | "connect";
+  initialTool?: JoinPromptTool;
   webBase: string;
   flowOpen: boolean;
   check: ConnectCheck;
   onReceipt: (message: (t: Translate) => string) => void;
 }) {
-  const memberSpaces = useMemo(
-    () =>
-      initialJoin?.account
-        ? [{ id: namespace.id, slug: namespace.slug, name: namespace.name }]
-        : memberships,
-    [
-      initialJoin?.account,
-      memberships,
-      namespace.id,
-      namespace.name,
-      namespace.slug,
-    ],
+  const accountSpace = useMemo(
+    () => ({ id: namespace.id, slug: namespace.slug, name: namespace.name }),
+    [namespace.id, namespace.name, namespace.slug],
+  );
+  const cardSpaces = useMemo(
+    () => (initialJoin?.account ? [accountSpace] : memberships),
+    [accountSpace, initialJoin?.account, memberships],
   );
   const t = useTranslations();
   const fallbackSpaceId = defaultJoinSpace(memberships)?.id;
@@ -210,12 +211,6 @@ export function useJoinControl({
   const [rememberedTool, setRememberedTool] = useState<string | null>(
     () => initialJoin?.lastTool ?? null,
   );
-  const cardReq = useJoinRequest({
-    namespaceId: namespace.id,
-    webBase,
-    account: initialJoin?.account,
-    initialAnswer: () => initialAnswer(namespace.id, memberSpaces, initialJoin),
-  });
   const [panelSpaceId, setPanelSpaceId] = useState(() =>
     flowOpen ? startSpaceId : undefined,
   );
@@ -229,18 +224,47 @@ export function useJoinControl({
   const [pluginDismissed, setPluginDismissed] = useState<
     Partial<Record<PluginTool, boolean>>
   >({});
+  const [prevOpen, setPrevOpen] = useState(flowOpen);
+  const [openSeq, setOpenSeq] = useState(0);
+  const [watchRun, setWatchRun] = useState(0);
+  const [flowAccountMode, setFlowAccountMode] = useState(() =>
+    Boolean(initialJoin?.account),
+  );
+  const [joinedState, setJoinedState] = useState<{
+    key: string;
+    agent: JoinedAgent;
+  } | null>(null);
+  const accountMode = flowOpen
+    ? flowAccountMode
+    : Boolean(initialJoin?.account);
+  const panelSpaces = useMemo(
+    () => (accountMode ? [accountSpace] : memberships),
+    [accountMode, accountSpace, memberships],
+  );
+
+  const cardReq = useJoinRequest({
+    namespaceId: namespace.id,
+    webBase,
+    account: initialJoin?.account,
+    initialAnswer: () => initialAnswer(namespace.id, cardSpaces, initialJoin),
+  });
 
   const panelReq = useJoinRequest({
     namespaceId: namespace.id,
     webBase,
-    account: initialJoin?.account,
+    account: accountMode,
     initialRequest: () => {
       if (!flowOpen || !startSpaceId) return undefined;
-      const seed = initialAnswer(namespace.id, memberSpaces, initialJoin);
+      const seed = initialAnswer(namespace.id, panelSpaces, initialJoin);
       return {
         id: 1,
         spaceId: startSpaceId,
-        tool: presetOf(seed?.data, initialJoin?.lastTool ?? null, initialView),
+        tool: presetOf(
+          seed?.data,
+          initialJoin?.lastTool ?? null,
+          initialView,
+          initialTool,
+        ),
         keep: false,
         why: "load",
       };
@@ -266,10 +290,10 @@ export function useJoinControl({
   if (initialJoin !== adoptedJoin) {
     setAdoptedJoin(initialJoin);
     setRememberedTool(initialJoin?.lastTool ?? null);
-    const next = initialAnswer(namespace.id, memberSpaces, initialJoin);
+    const next = initialAnswer(namespace.id, cardSpaces, initialJoin);
     const keepSpace =
       cardSpaceId !== undefined &&
-      memberSpaces.some(({ id }) => id === cardSpaceId);
+      cardSpaces.some(({ id }) => id === cardSpaceId);
     if (next && keepSpace && cardSpaceId !== next.spaceId) {
       cardReq.send(cardSpaceId, undefined, false, "load");
     } else {
@@ -277,18 +301,14 @@ export function useJoinControl({
       setCardSpaceId(next ? next.spaceId : fallbackSpaceId);
     }
   }
-  const [prevOpen, setPrevOpen] = useState(flowOpen);
-  const [openSeq, setOpenSeq] = useState(0);
-  const [joinedState, setJoinedState] = useState<{
-    key: string;
-    agent: JoinedAgent;
-  } | null>(null);
   if (flowOpen !== prevOpen) {
     setPrevOpen(flowOpen);
     setJoinedState(null);
     if (flowOpen) {
       setOpenSeq((seq) => seq + 1);
+      setFlowAccountMode(Boolean(initialJoin?.account));
     } else {
+      setFlowAccountMode(false);
       panelReq.clear();
       setPanelSpaceId(undefined);
       setAttempt(undefined);
@@ -298,7 +318,7 @@ export function useJoinControl({
   }
   if (
     cardSpaceId !== undefined &&
-    !memberSpaces.some(({ id }) => id === cardSpaceId)
+    !cardSpaces.some(({ id }) => id === cardSpaceId)
   ) {
     setCardSpaceId(fallbackSpaceId);
     if (fallbackSpaceId)
@@ -307,8 +327,10 @@ export function useJoinControl({
   }
   if (
     flowOpen &&
+    !flowAccountMode &&
+    joinedState === null &&
     panelSpaceId !== undefined &&
-    !memberSpaces.some(({ id }) => id === panelSpaceId)
+    !panelSpaces.some(({ id }) => id === panelSpaceId)
   ) {
     setPanelSpaceId(fallbackSpaceId);
     setAttempt(undefined);
@@ -324,7 +346,7 @@ export function useJoinControl({
   const gettingMessage = t("web.connectAi.status.gettingMessage");
   const tryAgain = t("web.connectAi.status.tryAgain");
 
-  const cardSpace = memberSpaces.find(({ id }) => id === cardSpaceId);
+  const cardSpace = cardSpaces.find(({ id }) => id === cardSpaceId);
   const cardConnectedTool = liveToolsOf(cardReq.answer?.data)[0] ?? null;
   const cardReady =
     cardReq.state === "done" &&
@@ -335,7 +357,11 @@ export function useJoinControl({
   const cardLoading = cardReq.state === "pending" && !cardReady;
   const cardError = cardReq.state === "failed" ? readError : undefined;
 
-  const panelSpace = memberSpaces.find(({ id }) => id === panelSpaceId);
+  const panelSpace =
+    panelSpaces.find(({ id }) => id === panelSpaceId) ??
+    (joinedState !== null && panelSpaceId !== undefined
+      ? { id: panelSpaceId, slug: "", name: joinedState.agent.spaceName }
+      : undefined);
   const panelTool = panelReq.request?.tool;
   const panelBusy = panelReq.state === "pending";
   const panelFailed = panelReq.state === "failed";
@@ -377,40 +403,47 @@ export function useJoinControl({
     ) => {
       const target = targetSpaceId ?? cardSpaceId;
       const seed = cardReq.answer?.data;
+      const picked = presetOf(seed, rememberedTool, nextView, tool);
       setView(nextView);
+      setJoinedState(null);
+      setOpenSeq((seq) => seq + 1);
+      setFlowAccountMode(
+        Boolean(initialJoin?.account) && target === namespace.id,
+      );
       setPanelSpaceId(target);
       setAttempt(undefined);
       setShown(false);
       setWaiting("idle");
       setServer(serverHost(seed?.mcp_address));
-      if (target)
-        panelReq.send(
-          target,
-          tool ?? presetOf(seed, rememberedTool, nextView),
-          tool !== undefined,
-          "load",
-        );
+      if (target) panelReq.send(target, picked, tool !== undefined, "load");
       else panelReq.clear();
     },
-    [cardReq.answer?.data, cardSpaceId, panelReq, rememberedTool],
+    [
+      cardReq.answer?.data,
+      cardSpaceId,
+      initialJoin?.account,
+      namespace.id,
+      panelReq,
+      rememberedTool,
+    ],
   );
   const onCardTargetChange = useCallback(
     (id: string) => {
-      if (id === cardSpaceId || !memberSpaces.some((e) => e.id === id)) return;
+      if (id === cardSpaceId || !cardSpaces.some((e) => e.id === id)) return;
       setCardSpaceId(id);
       cardReq.send(id, undefined, false, "load");
     },
-    [cardReq, cardSpaceId, memberSpaces],
+    [cardReq, cardSpaceId, cardSpaces],
   );
   const onPanelTargetChange = useCallback(
     (id: string) => {
-      if (id === panelSpaceId || !memberSpaces.some((e) => e.id === id)) return;
+      if (id === panelSpaceId || !panelSpaces.some((e) => e.id === id)) return;
       setPanelSpaceId(id);
       setAttempt(undefined);
       if (!shown) setWaiting("idle");
       panelReq.send(id, panelTool, false, "load");
     },
-    [memberSpaces, panelReq, panelSpaceId, panelTool, shown],
+    [panelSpaces, panelReq, panelSpaceId, panelTool, shown],
   );
   const onToolChange = useCallback(
     (id?: string) => {
@@ -437,6 +470,7 @@ export function useJoinControl({
   );
   const onConnectStart = useCallback(() => {
     if (!panelSpaceId || !panelTool) return;
+    setWatchRun((run) => run + 1);
     if (shown) {
       panelReq.send(panelSpaceId, panelTool, true, "load");
       return;
@@ -447,9 +481,13 @@ export function useJoinControl({
   }, [panelReq, panelSpaceId, panelTool, shown]);
   const onCheck = useCallback(() => {
     if (!panelTool || !panelSpaceId || !ownServer) return;
+    setWatchRun((run) => run + 1);
     setAttempt(panelTool);
     panelReq.send(panelSpaceId, panelTool, false, "check");
   }, [ownServer, panelReq, panelSpaceId, panelTool]);
+  const onWatchJoin = useCallback(() => {
+    setWatchRun((run) => run + 1);
+  }, []);
   const onAdmin = useCallback(() => {
     panelReq.cancel();
     setWaiting("admin");
@@ -488,7 +526,7 @@ export function useJoinControl({
     const matched = panelReady !== undefined && panelReady.tool === code;
     return {
       ...panelData,
-      space: initialJoin?.account ? undefined : { id: panelSpace.id },
+      space: accountMode ? undefined : { id: panelSpace.id },
       prompt: panelReady ? panelReady.data.prompt : "",
       connect_message: matched ? panelReady.data.connect_message : null,
       connect_step: matched ? panelReady.data.connect_step : null,
@@ -560,40 +598,48 @@ export function useJoinControl({
     panelSpaceNameRef.current = panelSpace?.name;
   }, [panelSpace?.name]);
   const joinKey =
-    flowOpen && !initialJoin?.account && ownServer && panelSpaceId
-      ? `${String(openSeq)}:${namespace.id}:${panelSpaceId}`
+    flowOpen && ownServer && (accountMode || panelSpaceId !== undefined)
+      ? `${String(openSeq)}:${namespace.id}:${accountMode ? "account" : (panelSpaceId ?? "")}`
       : undefined;
   const activeJoined =
     joinKey && joinedState?.key === joinKey ? joinedState.agent : undefined;
   useEffect(() => {
-    if (!joinKey || !panelSpaceId || activeJoined) return;
+    if (!joinKey || (!accountMode && !panelSpaceId) || activeJoined) return;
     let stopped = false;
+    let expired = false;
+    const isStopped = () => stopped || expired;
     const ms = Math.max(2000, check.checkIntervalSeconds * 1000);
+    const maxMs = Math.max(ms, check.checkDurationSeconds * 1000);
     const spaceId = panelSpaceId;
     const poll = async () => {
+      if (isStopped() || document.visibilityState !== "visible") return;
       try {
         const items = await readUnfilteredAgents(webBase, namespace.id);
-        if (stopped) return;
+        if (isStopped()) return;
+        const live = items.filter((item) => item.disconnected === null);
         if (baselineRef.current?.key !== joinKey) {
           baselineRef.current = {
             key: joinKey,
             set: new Set(
-              items
-                .filter((item) => item.disconnected === null)
-                .flatMap((item) =>
-                  item.spaces.map((space) => `${item.id}:${space.id}`),
-                ),
+              accountMode
+                ? live.map((item) => item.id)
+                : live.flatMap((item) =>
+                    item.spaces.map((space) => `${item.id}:${space.id}`),
+                  ),
             ),
           };
           return;
         }
         const baseline = baselineRef.current.set;
-        const match = items.find(
-          (item) =>
-            item.disconnected === null &&
-            item.spaces.some((space) => space.id === spaceId) &&
-            !baseline.has(`${item.id}:${spaceId}`),
-        );
+        const match = accountMode
+          ? live.find((item) => !baseline.has(item.id))
+          : spaceId
+            ? live.find(
+                (item) =>
+                  item.spaces.some((space) => space.id === spaceId) &&
+                  !baseline.has(`${item.id}:${spaceId}`),
+              )
+            : undefined;
         if (!match) return;
         const pluginEntry = match.sign_ins.reduce<
           { request: string; tool: PluginTool } | undefined
@@ -602,14 +648,18 @@ export function useJoinControl({
           const tool = strictPluginTool(signIn);
           return tool ? { request: signIn.plugin_request, tool } : undefined;
         }, undefined);
+        const matchedSpace = accountMode
+          ? match.spaces[0]
+          : match.spaces.find((space) => space.id === spaceId);
         const spaceName =
-          match.spaces.find((space) => space.id === spaceId)?.name ??
-          panelSpaceNameRef.current ??
-          "";
+          matchedSpace?.name ??
+          (accountMode ? "" : (panelSpaceNameRef.current ?? ""));
         setJoinedState({
           key: joinKey,
           agent: {
+            agentId: match.id,
             agentName: match.name,
+            spaceId: matchedSpace?.id,
             spaceName,
             harness: harnessFor(match),
             tone: toneFor(match.id),
@@ -617,7 +667,12 @@ export function useJoinControl({
               ? {
                   request: pluginEntry.request,
                   tool: pluginEntry.tool,
-                  onDismiss: () => undefined,
+                  onDismiss: () => {
+                    setPluginDismissed((cur) => ({
+                      ...cur,
+                      [pluginEntry.tool]: true,
+                    }));
+                  },
                 }
               : undefined,
           },
@@ -626,26 +681,45 @@ export function useJoinControl({
         // Ignore transient poll errors; next tick retries.
       }
     };
+    const onWake = () => {
+      void poll();
+    };
     void poll();
     const id = window.setInterval(() => {
       void poll();
     }, ms);
+    const deadline = window.setTimeout(() => {
+      expired = true;
+      window.clearInterval(id);
+      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
+    }, maxMs);
+    window.addEventListener("focus", onWake);
+    document.addEventListener("visibilitychange", onWake);
     return () => {
       stopped = true;
       window.clearInterval(id);
+      window.clearTimeout(deadline);
+      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
     };
   }, [
     joinKey,
+    watchRun,
+    accountMode,
     panelSpaceId,
     activeJoined,
     check.checkIntervalSeconds,
+    check.checkDurationSeconds,
     webBase,
     namespace.id,
   ]);
 
   return {
+    activeToolCode: panelTool,
+    activeSpaceId: panelSpaceId,
     join: cardTarget && {
-      targets: targetsFor(memberSpaces, cardReq.answer),
+      targets: targetsFor(cardSpaces, cardReq.answer),
       target: cardTarget,
       inSpace: !initialJoin?.account,
       connected: cardConnectedTool !== null,
@@ -667,9 +741,9 @@ export function useJoinControl({
       },
     },
     joinFlow: panelTarget && {
-      targets: targetsFor(memberSpaces, panelReq.answer),
+      targets: targetsFor(panelSpaces, panelReq.answer),
       target: panelTarget,
-      inSpace: !initialJoin?.account,
+      inSpace: !accountMode,
       joined: activeJoined,
       connected: panelConnectedTool !== null,
       connectedToolCode: panelConnectedTool ?? undefined,
@@ -695,6 +769,7 @@ export function useJoinControl({
       onConnectStart,
       onAdmin,
       onCheck,
+      onWatchJoin,
       onViewChange: setView,
       server,
       onServerChange,

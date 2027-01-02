@@ -171,13 +171,14 @@ pub(super) fn health(
 pub(super) fn finished(
     row: &goal::Model,
     names: &Names,
+    released_agent: Option<GoalAgent>,
 ) -> Result<Option<GoalFinished>, GoalError> {
     match (row.finished_at, row.finished_by_person_id) {
         (Some(at), Some(by)) => {
             let by = person(names, by)?;
             let words = if row.state == "achieved" {
                 format!(
-                    "Achieved {} · confirmed by {}",
+                    "Reached {} · confirmed by {}",
                     format_month_day(at),
                     by.name
                 )
@@ -188,6 +189,9 @@ pub(super) fn finished(
                 at: api_time(at),
                 by,
                 reason: row.drop_reason.clone(),
+                released_agent: (row.state == "achieved")
+                    .then_some(released_agent)
+                    .flatten(),
                 words,
             }))
         }
@@ -290,7 +294,7 @@ pub(super) fn checks(
         .collect()
 }
 
-fn target(row: &term_check::Model) -> Result<Option<GoalTarget>, GoalError> {
+pub(in crate::domain) fn target(row: &term_check::Model) -> Result<Option<GoalTarget>, GoalError> {
     if row.kind != "target" {
         return Ok(None);
     }

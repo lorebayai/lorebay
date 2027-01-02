@@ -7,8 +7,8 @@ use std::pin::Pin;
 use std::slice::from_ref;
 
 use lorebay_http::{ApiTime, present};
-use lorebay_messages::{Message, Value as MessageValue, message};
-use lorebay_types::Secret;
+use lorebay_messages::{Catalogs, Message, Value as MessageValue, message};
+use lorebay_types::{Secret, sha256_hex};
 use sea_orm::sea_query::LockType;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,7 @@ use super::space_state::{HeldRequest, SpaceEntry, open_space};
 use super::spaces::space_address;
 use super::stored::stored_time;
 use super::stored::{require_stored_id, stored_id};
+use super::stored_reason::{HostWordsColumn, StoredText, TextKey, canonical_json};
 use super::task_access::{TaskAccessError, TaskStateHint, resolve_task};
 use super::task_leases::put_down;
 use super::{PersonRequest, PersonRequestError, PersonRequestStatus, StepUpWait, agent_only};
@@ -56,10 +57,9 @@ use crate::repository::{
     SpaceSlugRepository, TaskRepository,
 };
 use crate::{
-    ActorChannel, CallContext, CallTarget, Caller, CallerError, HostRequestKind, HostTarget,
-    LibraryState, RequestAudience, RequestForm, RequestWordClass, ServerWordPlace,
-    ServerWordsInput, TargetKind, TextSanitizer, Write, WriteOperation, WriteSubject,
-    lock_tenant_for_write, space_of_target,
+    ActorChannel, CallContext, CallTarget, Caller, CallerError, HostRequestKind, LibraryState,
+    RequestAudience, RequestForm, RequestWordClass, ServerWordPlace, ServerWordsInput, TargetKind,
+    TextSanitizer, Write, WriteOperation, WriteSubject, lock_tenant_for_write, space_of_target,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -120,6 +120,9 @@ pub struct AskQuestion {
     #[serde(default)]
     #[builder(default = false)]
     pub wait: bool,
+    #[serde(default)]
+    #[builder(default = None, setter(strip_option))]
+    pub check: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -157,6 +160,9 @@ pub struct AskApproval {
     pub meanwhile: Option<String>,
     #[builder(default = None)]
     pub task_id: Option<Secret<String>>,
+    #[serde(default)]
+    #[builder(default = None, setter(strip_option))]
+    pub check: Option<String>,
 }
 
 /// An agent's ask for a change only its person makes, such as `change_space`; their approval makes it.
@@ -193,6 +199,68 @@ pub struct AskedRequest {
     pub removed: Vec<String>,
 }
 
+/// A Host request text supplied either as a catalog message or as plain authored text.
+#[derive(Clone, Debug)]
+pub enum RequestText {
+    Coded { code: String, words: Message },
+    Plain(String),
+}
+
+impl RequestText {
+    pub fn coded(code: impl Into<String>, words: Message) -> Self {
+        Self::Coded {
+            code: code.into(),
+            words,
+        }
+    }
+
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self::Plain(text.into())
+    }
+}
+
+impl From<String> for RequestText {
+    fn from(value: String) -> Self {
+        Self::Plain(value)
+    }
+}
+
+impl From<&str> for RequestText {
+    fn from(value: &str) -> Self {
+        Self::Plain(value.to_owned())
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AskHostTarget {
+    pub kind: String,
+    pub id: String,
+    pub title: RequestText,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct HostApprovalValue {
+    pub name: RequestText,
+    pub value: RequestText,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct HostQuestionOption {
+    pub label: RequestText,
+    #[builder(default = false)]
+    pub recommended: bool,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct HostIfNoAnswer {
+    pub text: RequestText,
+    pub by: ApiTime,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AskHostRequest {
@@ -201,7 +269,7 @@ pub struct AskHostRequest {
     pub space: Option<String>,
     pub to: String,
     #[builder(default = None)]
-    pub target: Option<HostTarget>,
+    pub target: Option<AskHostTarget>,
     pub words: HostRequestWords,
     #[builder(default = None)]
     pub task_id: Option<Secret<String>>,
@@ -212,16 +280,16 @@ pub struct AskHostRequest {
 #[derive(Clone, Debug)]
 pub enum HostRequestWords {
     Approval {
-        action: String,
-        values: Vec<ApprovalValue>,
-        meanwhile: Option<String>,
+        action: RequestText,
+        values: Vec<HostApprovalValue>,
+        meanwhile: Option<RequestText>,
     },
     Question {
-        question: String,
-        options: Vec<AskQuestionOption>,
-        why: Option<String>,
-        meanwhile: Option<String>,
-        if_no_answer: Option<IfNoAnswer>,
+        question: RequestText,
+        options: Vec<HostQuestionOption>,
+        why: Option<RequestText>,
+        meanwhile: Option<RequestText>,
+        if_no_answer: Option<HostIfNoAnswer>,
     },
 }
 
@@ -266,13 +334,15 @@ pub(super) async fn open_host_request(
             caller,
             space,
             (AskRecipient::Named(Some(&input.to)), input.task_id.as_ref()),
-            kind.form().as_str(),
+            (kind.form().as_str(), None),
         )
         .await
-        .map(|(row, task, _)| (row, task))?,
+        .map(|(row, task, _, _)| (row, task))?,
         None => opening_in_tenant(write, caller, (&input.to, input.task_id.as_ref()), kind).await?,
     };
-    let cleaner = prepare_host_words(&mut row, input.words, &write.state().settings().core.texts)?;
+    let limits = write.state().settings().core.texts.clone();
+    let catalogs = write.state().settings().catalogs.clone();
+    let mut cleaner = prepare_host_words(&mut row, input.words, &limits, &catalogs)?;
     let blocking = input.blocking.unwrap_or_else(|| kind.blocking());
     row.blocking = blocking
         && task
@@ -283,8 +353,14 @@ pub(super) async fn open_host_request(
     row.host_kind = Some(input.kind);
     if let Some(target) = input.target {
         validate_host_target_kind(&target.kind)?;
-        row.host_target_kind = Some(target.kind.clone());
-        row.host_target = Some(serde_json::to_value(target).map_err(anyhow::Error::from)?);
+        let stored_target = encode_host_target(target, &mut cleaner, &limits, &catalogs)?;
+        row.host_target_kind = Some(
+            stored_target["kind"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        );
+        row.host_target = Some(stored_target);
     }
     persist_ask(write, caller, row, operation, cleaner).await
 }
@@ -409,7 +485,13 @@ pub async fn offer_task(
         offered_at.to_utc(),
     )?;
     let ask = offer_question(&task_key, recipient, note);
-    prepare_question_with(&mut row, ask, &mut cleaner, ("question", "note"), &limits)?;
+    prepare_question_with(
+        &mut row,
+        ask,
+        &mut cleaner,
+        ("question", "note"),
+        (&limits, None),
+    )?;
     row.take_option_id = first_option_id(&row);
     persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
 }
@@ -468,6 +550,7 @@ fn offer_question(task_key: &str, recipient: Uuid, note: Option<String>) -> AskQ
         if_no_answer: None,
         task_id: None,
         wait: false,
+        check: None,
     }
 }
 
@@ -502,12 +585,12 @@ pub async fn ask_approval(
             CallTarget::Space(space),
         )
         .await??;
-    let (mut row, task, _) = opening(
+    let (mut row, task, _, check_id) = opening(
         write,
         caller,
         space,
         (AskRecipient::Approval(&input), input.task_id.as_ref()),
-        "approval",
+        ("approval", input.check.as_deref()),
     )
     .await?;
     let file = match row.space_id {
@@ -520,7 +603,12 @@ pub async fn ask_approval(
     if let Some(stored) = file {
         row.details = Some(serde_json::to_value(stored).map_err(anyhow::Error::from)?);
     }
-    let cleaner = prepare_approval(&mut row, input, &write.state().settings().core.texts)?;
+    let cleaner = prepare_approval(
+        &mut row,
+        input,
+        &write.state().settings().core.texts,
+        check_id,
+    )?;
     row.blocking = row.gate.is_some()
         || task
             .as_ref()
@@ -1857,18 +1945,20 @@ async fn opening(
     caller: &Caller,
     space: &str,
     (to, task): (AskRecipient<'_>, Option<&Secret<String>>),
-    kind: &str,
+    (kind, check): (&str, Option<&str>),
 ) -> Result<
     (
         space_person_request::Model,
         Option<space_task::Model>,
         Option<space_goal::Model>,
+        Option<Uuid>,
     ),
     PersonRequestError,
 > {
     let under_goal = matches!(&to, AskRecipient::Approval(input) if input.goal.is_some());
     let (authorized, (recipient, gate), goal, mut task) =
         open_ask(write, caller, space, (to, task)).await?;
+    let check_id = resolve_ask_check(write.transaction(), goal.as_ref(), check).await?;
     let space_id = authorized.space.id.to_string();
     if let Some(task) = task.as_mut() {
         super::task_leases::renew(write, caller, task).await?;
@@ -1881,9 +1971,11 @@ async fn opening(
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
-    if let Some(goal) = goal.as_ref().filter(|_| under_goal) {
+    if let Some(goal) = goal.as_ref().filter(|_| under_goal || check_id.is_some()) {
         row.goal_id = Some(goal.id);
-        row.gate = gate;
+        if under_goal {
+            row.gate = gate;
+        }
     }
     if !under_goal
         && task.is_none()
@@ -1892,7 +1984,44 @@ async fn opening(
         row.goal_id = Some(goal.id);
         row.target_version = goal.terms_version;
     }
-    Ok((row, task, goal))
+    Ok((row, task, goal, check_id))
+}
+
+async fn resolve_ask_check(
+    tx: &DatabaseTransaction,
+    goal: Option<&space_goal::Model>,
+    check: Option<&str>,
+) -> Result<Option<Uuid>, PersonRequestError> {
+    let Some(reference) = check else {
+        return Ok(None);
+    };
+    let Some(goal) = goal else {
+        return Err(invalid(
+            "check",
+            message!(messages, "core-validation-failed-check-needs-goal"),
+        ));
+    };
+    super::goals::resolve_check_id(tx, goal, reference, "check")
+        .await
+        .map(Some)
+        .map_err(|error| match error {
+            super::goals::GoalError::Database(err) => PersonRequestError::Database(err),
+            super::goals::GoalError::Validation { detail, .. } => invalid("check", detail),
+            super::goals::GoalError::NotFound => PersonRequestError::NotFound,
+            other => anyhow::Error::from(other).into(),
+        })
+}
+
+pub(in crate::domain) fn request_check_id(row: &space_person_request::Model) -> Option<Uuid> {
+    matches!(row.kind.as_str(), "question" | "approval")
+        .then(|| {
+            row.values
+                .as_ref()?
+                .get("check_id")?
+                .as_str()
+                .and_then(stored_id)
+        })
+        .flatten()
 }
 
 async fn approval_recipient(
@@ -2166,6 +2295,7 @@ fn new_request(
         host_kind: None,
         host_target: None,
         host_target_kind: None,
+        host_words: None,
         operation: None,
         arguments: None,
         opened_for_join: false,
@@ -2277,15 +2407,20 @@ async fn write_question(
     } else {
         (AskRecipient::Named(input.to.as_deref()), "question")
     };
-    let (mut row, task, goal) = opening(
+    let (mut row, task, goal, check_id) = opening(
         write,
         caller,
         space,
         (to, input.task_id.as_ref()),
-        "question",
+        ("question", input.check.as_deref()),
     )
     .await?;
-    let cleaner = prepare_question(&mut row, input, field, &write.state().settings().core.texts)?;
+    let cleaner = prepare_question(
+        &mut row,
+        input,
+        field,
+        (&write.state().settings().core.texts, check_id),
+    )?;
     row.blocking &= task
         .as_ref()
         .is_some_and(|task| is_task_holding_caller(caller, task));
@@ -2309,10 +2444,16 @@ fn prepare_question(
     row: &mut space_person_request::Model,
     input: AskQuestion,
     question_field: &'static str,
-    limits: &TextSettings,
+    (limits, check_id): (&TextSettings, Option<Uuid>),
 ) -> Result<TextSanitizer, PersonRequestError> {
     let mut cleaner = TextSanitizer::new();
-    prepare_question_with(row, input, &mut cleaner, (question_field, "why"), limits)?;
+    prepare_question_with(
+        row,
+        input,
+        &mut cleaner,
+        (question_field, "why"),
+        (limits, check_id),
+    )?;
     Ok(cleaner)
 }
 
@@ -2321,7 +2462,7 @@ fn prepare_question_with(
     mut input: AskQuestion,
     cleaner: &mut TextSanitizer,
     (question_field, why_field): (&'static str, &'static str),
-    limits: &TextSettings,
+    (limits, check_id): (&TextSettings, Option<Uuid>),
 ) -> Result<(), PersonRequestError> {
     if input.wait && row.from_task_id.is_none() {
         return Err(invalid(
@@ -2374,6 +2515,9 @@ fn prepare_question_with(
         .map(|fallback| fallback.by.0.fixed_offset());
     row.options = Some(serde_json::Value::Array(options));
     row.blocking = input.wait;
+    if let Some(check_id) = check_id {
+        row.values = Some(serde_json::json!({ "check_id": check_id }));
+    }
     Ok(())
 }
 
@@ -2381,6 +2525,7 @@ fn prepare_approval(
     row: &mut space_person_request::Model,
     mut input: AskApproval,
     limits: &TextSettings,
+    check_id: Option<Uuid>,
 ) -> Result<TextSanitizer, PersonRequestError> {
     let mut cleaner = TextSanitizer::new();
     let label = row.number.map_or_else(
@@ -2420,15 +2565,196 @@ fn prepare_approval(
     }
     row.prompt = Some(input.action);
     row.meanwhile = input.meanwhile;
-    row.values = Some(serde_json::to_value(input.values).map_err(anyhow::Error::from)?);
+    row.values = Some(match check_id {
+        Some(check_id) => serde_json::json!({
+            "values": input.values,
+            "check_id": check_id,
+        }),
+        None => serde_json::to_value(input.values).map_err(anyhow::Error::from)?,
+    });
     Ok(cleaner)
+}
+
+/// Hex digits of a Host request confirmation digest; matches `change_reading.rs`.
+const HOST_PREVIEW_DIGITS: usize = 16;
+
+fn field_preview_json(plain: Option<&str>, coded: Option<&StoredText>) -> Value {
+    if let Some(coded) = coded {
+        return coded.canonical_json();
+    }
+    plain.map_or(Value::Null, |text| Value::String(text.to_owned()))
+}
+
+/// Canonical digest over a Host request's stored wording (codes and values, never rendered sentences).
+pub(crate) fn host_request_preview(row: &space_person_request::Model) -> Option<String> {
+    let host_kind = row.host_kind.as_deref()?;
+    let host_words = HostWordsColumn::from_row(row);
+    let mut map = Map::new();
+    map.insert("host_kind".into(), Value::String(host_kind.to_owned()));
+    map.insert("kind".into(), Value::String(row.kind.clone()));
+    map.insert(
+        "prompt".into(),
+        field_preview_json(row.prompt.as_deref(), host_words.prompt.as_ref()),
+    );
+    map.insert(
+        "why".into(),
+        field_preview_json(row.why.as_deref(), host_words.why.as_ref()),
+    );
+    map.insert(
+        "meanwhile".into(),
+        field_preview_json(row.meanwhile.as_deref(), host_words.meanwhile.as_ref()),
+    );
+    map.insert(
+        "if_no_answer_text".into(),
+        field_preview_json(
+            row.if_no_answer_text.as_deref(),
+            host_words.if_no_answer_text.as_ref(),
+        ),
+    );
+    map.insert(
+        "if_no_answer_at".into(),
+        row.if_no_answer_at.map_or(Value::Null, |at| {
+            Value::Number(at.timestamp_millis().into())
+        }),
+    );
+    map.insert(
+        "options".into(),
+        row.options.as_ref().map_or(Value::Null, canonical_json),
+    );
+    map.insert(
+        "values".into(),
+        row.values.as_ref().map_or(Value::Null, canonical_json),
+    );
+    map.insert(
+        "host_target".into(),
+        row.host_target.as_ref().map_or(Value::Null, canonical_json),
+    );
+    let serialized = serde_json::to_string(&canonical_json(&Value::Object(map))).ok()?;
+    Some(sha256_hex(&serialized)[..HOST_PREVIEW_DIGITS].to_owned())
+}
+
+fn prepare_request_text(
+    text: RequestText,
+    cleaner: &mut TextSanitizer,
+    (location, field): (&str, &'static str),
+    limit: usize,
+    catalogs: &Catalogs,
+) -> Result<(Option<String>, Option<StoredText>), PersonRequestError> {
+    match text {
+        RequestText::Plain(mut plain) => {
+            clean_text(cleaner, &mut plain, location, field, limit)?;
+            Ok((Some(plain), None))
+        }
+        RequestText::Coded { code, words } => {
+            let stored = StoredText::validate(catalogs, &code, &words, field)?;
+            Ok((None, Some(stored)))
+        }
+    }
+}
+
+fn encode_request_text_into(
+    object: &mut Map<String, Value>,
+    text: (Option<String>, Option<StoredText>),
+    (text_key, code_key, values_key): (&str, &str, &str),
+) {
+    match text {
+        (Some(plain), None) => {
+            object.insert(text_key.into(), Value::String(plain));
+        }
+        (None, Some(coded)) => {
+            object.insert(code_key.into(), Value::String(coded.code));
+            object.insert(values_key.into(), Value::Object(coded.values));
+        }
+        _ => {}
+    }
+}
+
+fn encode_host_target(
+    target: AskHostTarget,
+    cleaner: &mut TextSanitizer,
+    limits: &TextSettings,
+    catalogs: &Catalogs,
+) -> Result<Value, PersonRequestError> {
+    let title = prepare_request_text(
+        target.title,
+        cleaner,
+        ("the request", "target.title"),
+        limits.title,
+        catalogs,
+    )?;
+    let mut object = Map::new();
+    object.insert("kind".into(), Value::String(target.kind));
+    object.insert("id".into(), Value::String(target.id));
+    encode_request_text_into(&mut object, title, ("title", "title_code", "title_values"));
+    Ok(Value::Object(object))
+}
+
+fn clean_host_options(
+    options: Vec<HostQuestionOption>,
+    cleaner: &mut TextSanitizer,
+    location: &str,
+    limits: &TextSettings,
+    catalogs: &Catalogs,
+) -> Result<Vec<Value>, PersonRequestError> {
+    let mut seen = BTreeSet::new();
+    let mut recommended = 0;
+    let mut prepared = Vec::with_capacity(options.len());
+    for (index, option) in options.into_iter().enumerate() {
+        let is_plain = matches!(option.label, RequestText::Plain(_));
+        let label = prepare_request_text(
+            option.label,
+            cleaner,
+            (location, "options.label"),
+            limits.title,
+            catalogs,
+        )
+        .map_err(|error| match error {
+            PersonRequestError::Validation { .. } if is_plain => {
+                PersonRequestError::InvalidOptionLabel { index }
+            }
+            error => error,
+        })?;
+        let key = TextKey::from_pair(label.0.as_deref(), label.1.as_ref());
+        if !seen.insert(key) {
+            return Err(invalid(
+                "options",
+                message!(messages, "core-validation-failed-distinct-options"),
+            ));
+        }
+        recommended += usize::from(option.recommended);
+        prepared.push((label, option.recommended));
+    }
+    if recommended > 1 {
+        return Err(invalid(
+            "options",
+            message!(messages, "core-validation-failed-one-recommended"),
+        ));
+    }
+    prepared.sort_by_key(|(_, is_recommended)| !*is_recommended);
+    Ok(prepared
+        .into_iter()
+        .map(|(label, is_recommended)| {
+            let mut object = Map::new();
+            object.insert("id".into(), Value::String(Uuid::now_v7().to_string()));
+            object.insert("recommended".into(), Value::Bool(is_recommended));
+            encode_request_text_into(&mut object, label, ("label", "label_code", "label_values"));
+            Value::Object(object)
+        })
+        .collect())
 }
 
 fn prepare_host_words(
     row: &mut space_person_request::Model,
     words: HostRequestWords,
     limits: &TextSettings,
+    catalogs: &Catalogs,
 ) -> Result<TextSanitizer, PersonRequestError> {
+    let mut cleaner = TextSanitizer::new();
+    let label = row.number.map_or_else(
+        || "the request".to_owned(),
+        |number| format_key(KeyKind::Request, number),
+    );
+    let mut host_words = HostWordsColumn::default();
     match words {
         HostRequestWords::Question {
             question,
@@ -2436,40 +2762,133 @@ fn prepare_host_words(
             why,
             meanwhile,
             if_no_answer,
-        } => prepare_question(
-            row,
-            AskQuestion {
-                to: None,
-                question,
-                options,
-                why,
-                meanwhile,
-                if_no_answer,
-                task_id: None,
-                wait: false,
-            },
-            "question",
-            limits,
-        ),
+        } => {
+            let location = format!("{label}'s question");
+            prepare_host_question_words(
+                (row, &mut host_words),
+                (question, options, why, meanwhile, if_no_answer),
+                &mut cleaner,
+                (&location, limits),
+                catalogs,
+            )?;
+        }
         HostRequestWords::Approval {
             action,
             values,
             meanwhile,
-        } => prepare_approval(
-            row,
-            AskApproval {
-                goal: None,
-                gate: None,
-                to: None,
-                action,
-                values,
-                file: None,
-                meanwhile,
-                task_id: None,
-            },
-            limits,
-        ),
+        } => {
+            let location = format!("{label}'s approval");
+            prepare_host_approval_words(
+                (row, &mut host_words),
+                (action, values, meanwhile),
+                &mut cleaner,
+                (&location, limits),
+                catalogs,
+            )?;
+        }
     }
+    row.host_words = host_words.to_json();
+    Ok(cleaner)
+}
+
+type HostQuestionParts = (
+    RequestText,
+    Vec<HostQuestionOption>,
+    Option<RequestText>,
+    Option<RequestText>,
+    Option<HostIfNoAnswer>,
+);
+
+fn prepare_host_question_words(
+    (row, host_words): (&mut space_person_request::Model, &mut HostWordsColumn),
+    (question, options, why, meanwhile, if_no_answer): HostQuestionParts,
+    cleaner: &mut TextSanitizer,
+    (location, limits): (&str, &TextSettings),
+    catalogs: &Catalogs,
+) -> Result<(), PersonRequestError> {
+    (row.prompt, host_words.prompt) = prepare_request_text(
+        question,
+        cleaner,
+        (location, "question"),
+        limits.note,
+        catalogs,
+    )?;
+    if let Some(why) = why {
+        let (plain, coded) =
+            prepare_request_text(why, cleaner, (location, "why"), limits.title, catalogs)?;
+        check_why_line(plain.as_deref(), "why")?;
+        (row.why, host_words.why) = (plain, coded);
+    }
+    if let Some(meanwhile) = meanwhile {
+        (row.meanwhile, host_words.meanwhile) = prepare_request_text(
+            meanwhile,
+            cleaner,
+            (location, "meanwhile"),
+            limits.title,
+            catalogs,
+        )?;
+    }
+    if let Some(fallback) = if_no_answer {
+        (row.if_no_answer_text, host_words.if_no_answer_text) = prepare_request_text(
+            fallback.text,
+            cleaner,
+            (location, "if_no_answer.text"),
+            limits.title,
+            catalogs,
+        )?;
+        row.if_no_answer_at = Some(fallback.by.0.fixed_offset());
+    }
+    let encoded = clean_host_options(options, cleaner, location, limits, catalogs)?;
+    row.options = Some(Value::Array(encoded));
+    Ok(())
+}
+
+fn prepare_host_approval_words(
+    (row, host_words): (&mut space_person_request::Model, &mut HostWordsColumn),
+    (action, values, meanwhile): (RequestText, Vec<HostApprovalValue>, Option<RequestText>),
+    cleaner: &mut TextSanitizer,
+    (location, limits): (&str, &TextSettings),
+    catalogs: &Catalogs,
+) -> Result<(), PersonRequestError> {
+    (row.prompt, host_words.prompt) = prepare_request_text(
+        action,
+        cleaner,
+        (location, "action"),
+        limits.title,
+        catalogs,
+    )?;
+    if let Some(meanwhile) = meanwhile {
+        (row.meanwhile, host_words.meanwhile) = prepare_request_text(
+            meanwhile,
+            cleaner,
+            (location, "meanwhile"),
+            limits.title,
+            catalogs,
+        )?;
+    }
+    let mut encoded_values = Vec::with_capacity(values.len());
+    for item in values {
+        let name = prepare_request_text(
+            item.name,
+            cleaner,
+            (location, "values.name"),
+            limits.title,
+            catalogs,
+        )?;
+        let value = prepare_request_text(
+            item.value,
+            cleaner,
+            (location, "values.value"),
+            limits.reason,
+            catalogs,
+        )?;
+        let mut object = Map::new();
+        encode_request_text_into(&mut object, name, ("name", "name_code", "name_values"));
+        encode_request_text_into(&mut object, value, ("value", "value_code", "value_values"));
+        encoded_values.push(Value::Object(object));
+    }
+    row.values = Some(Value::Array(encoded_values));
+    Ok(())
 }
 
 // A held Question settles later without the tenant lock a change to people needs.

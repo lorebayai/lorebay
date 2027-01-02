@@ -77,13 +77,32 @@ Stories in Storybook
 
 ## My agents with no agents yet
 
-When spaces exist, a centered empty state shows the 112px seal, `"No agents
-yet"`, `"Connect the AI tool you already use."`, and primary `"Add an agent"`
-(omitted for viewers who see `"Your agents can only read in {namespace}."`).
-`setupCardLine` sits inside the empty state when provided, and
-`myAgentsSetupLine` replaces it when supplied by the server. While a request
-waits on the reader and no row here holds it, `"3 waiting on you · Open"` sits
-above.
+When no agents exist and a tool can connect (without an already-connected
+tool waiting on its next step or an open space to join), a centered sheet
+shows `"Which AI do you use?"`, `"It joins {namespace} as your agent."`, the
+app's tool list (`HarnessLogo` beside each tool name, two columns on a
+computer, stacked rows on a phone; `"Another tool"` full width without an
+icon), and `"Or create a space yourself"` below. Selecting a tool opens the
+full-page connect flow with that tool chosen. Spend, connected tools, and
+returned-and-failed cards are hidden while zero agents exist; `myAgentsBand`
+still renders when supplied by the server. Viewers and personal namespaces
+without space creation keep `"No agents yet"` with `"Your agents can only read
+in {namespace}."` or `"Your agent can join once you have a space."`.
+
+## My agents with one agent
+
+When one live agent exists with no filters, search, or disconnected history
+shown, My agents shows a centered 640px card with the agent's mark, name link
+to its page, and status dot. While the agent has an active task, `"Doing now"`
+stands above the Fraunces task title (never its key), muted space name, equal
+`"Copy prompt"` and `"Open task"` buttons, and `"Finished"` below listing the
+server-returned finished tasks with relative dates. When the agent has no
+active task, no failure, and no finished tasks, it shows `"Just joined"` (or
+`"Idle · no space yet"` when it has no space yet),
+`"Ask: “What should I work on next?”"` with primary `"Copy"` (`"Add an agent"`
+demotes to secondary), and `"Then try"` with two rows, each with `"Copy"`.
+When idle with finished tasks, it says `"No active task."` and shows
+only `"Finished"`. Waiting and failed attention cards stay visible above.
 
 Stories in Storybook
 

@@ -55,7 +55,7 @@ type HarnessLogoBaseProps = {
   /** How Lorebay knows the harness. Missing omits the logo. */
   provenance?: HarnessProvenance;
   variant?: "monochrome" | "brand";
-  size?: "row" | "header";
+  size?: "row" | "header" | "picker" | "title";
   className?: string;
 };
 
