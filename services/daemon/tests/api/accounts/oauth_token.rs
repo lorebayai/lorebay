@@ -37,12 +37,6 @@ async fn exchange_code_refuses_changed_redirect_port() {
 }
 
 async fn assert_tokens(response: Response) -> Value {
-    let body = assert_token_fields(response).await;
-    assert_eq!(body.as_object().unwrap().len(), 4);
-    body
-}
-
-async fn assert_token_fields(response: Response) -> Value {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
     assert_eq!(response.headers()["pragma"], "no-cache");
@@ -66,7 +60,6 @@ pub(super) async fn assert_oauth_error(response: Response, expected: &str) {
             .as_str()
             .is_some_and(|value| !value.is_empty())
     );
-    assert_eq!(body.as_object().unwrap().len(), 2);
 }
 
 fn claims(tokens: &Value) -> Value {

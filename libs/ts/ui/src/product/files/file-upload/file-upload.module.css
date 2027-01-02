@@ -8,6 +8,14 @@
   border-radius: var(--radius-md);
 }
 
+.dropRoot[data-fill],
+.dropzone[data-fill],
+.dropInner[data-fill] {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
 .dropInner {
   min-inline-size: 0;
   border-radius: var(--radius-md);

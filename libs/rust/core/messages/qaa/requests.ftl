@@ -71,6 +71,7 @@ request-passed-person-removed = [qaa] they were removed from the org
 request-passed-person-left = [qaa] they left the org
 
 core-validation-failed-gate-needs-goal = [qaa] Name the goal when naming a gate.
+core-validation-failed-check-needs-goal = [qaa] Name a goal or a task under a goal when naming a check.
 core-validation-failed-gate-task-goal = [qaa] The task belongs to another goal.
 core-validation-failed-gate-decider = [qaa] This gate waits on its designated person; omit to or name that person.
 core-validation-failed-goal-approval-no-gate = [qaa] { $goal } has no such gate. Its gates: { $gates }.
@@ -104,3 +105,8 @@ request-decision-noun = [qaa] { $operation ->
 # What a decision that carries no words of its own came to, quoted inside another sentence.
 request-relayed-acknowledgment = [qaa] Acknowledged
 request-form-words-removed = [qaa] Question removed · { $asker } needs to ask again
+core-request-allow-agent-join = [qaa] Allow { $agent } to join
+core-validation-failed-host-message-unregistered = [qaa] Message code isn't in any registered catalog, or its values don't match.
+request-words-removed =
+    .title = [qaa] Question removed
+request-agent-words-removed = [qaa] Nothing was recorded. { $request }'s words were removed, so { $asker } needs to ask again.

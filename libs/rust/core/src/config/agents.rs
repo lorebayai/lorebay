@@ -16,6 +16,8 @@ pub struct AgentsConfig {
     pub waiting_considered: Option<i64>,
     /// The characters of checkpoints a task read with its outline gives an agent, 2,000 to 100,000; 20,000 by default.
     pub checkpoint_preview: Option<i64>,
+    /// Recent finished tasks returned per agent row, 1 to 100; 3 by default.
+    pub finished_tasks_shown: Option<i64>,
 }
 
 /// How fast agents may write and how much they are shown, checked.
@@ -26,6 +28,7 @@ pub struct AgentSettings {
     pub start_tasks_considered: u64,
     pub waiting_considered: u64,
     pub checkpoint_preview: usize,
+    pub finished_tasks_shown: NonZeroU32,
 }
 
 impl AgentsConfig {
@@ -57,11 +60,19 @@ impl AgentsConfig {
             defaults.checkpoint_preview,
             CHECKPOINT_PREVIEW_RANGE,
         );
+        let finished = advanced.count(
+            "finished_tasks_shown",
+            self.finished_tasks_shown,
+            defaults.finished_tasks_shown.get(),
+            FINISHED_TASKS_SHOWN_RANGE,
+        );
         AgentSettings {
             writes_per_minute: NonZeroU32::new(writes.value).unwrap_or(defaults.writes_per_minute),
             start_tasks_considered: start_tasks.value,
             waiting_considered: waiting.value,
             checkpoint_preview: preview.value,
+            finished_tasks_shown: NonZeroU32::new(finished.value)
+                .unwrap_or(defaults.finished_tasks_shown),
         }
     }
 }
@@ -73,10 +84,13 @@ impl Default for AgentSettings {
             start_tasks_considered: 200,
             waiting_considered: 100,
             checkpoint_preview: 20_000,
+            finished_tasks_shown: DEFAULT_FINISHED_TASKS_SHOWN,
         }
     }
 }
 
 const DEFAULT_WRITES_PER_MINUTE: NonZeroU32 = NonZeroU32::MIN.saturating_add(59);
+const DEFAULT_FINISHED_TASKS_SHOWN: NonZeroU32 = NonZeroU32::MIN.saturating_add(2);
 const CONSIDERED_RANGE: RangeInclusive<u64> = 10..=1_000;
 const CHECKPOINT_PREVIEW_RANGE: RangeInclusive<usize> = 2_000..=100_000;
+const FINISHED_TASKS_SHOWN_RANGE: RangeInclusive<u32> = 1..=100;

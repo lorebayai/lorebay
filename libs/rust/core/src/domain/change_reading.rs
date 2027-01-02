@@ -8,7 +8,9 @@ use typed_builder::TypedBuilder;
 
 use super::control_operations::{self, ControlOperation, ControlRequest, Verdict};
 use super::person_request_input::PersonRequestError;
-use super::person_request_list::{DecisionBound, PersonRequestListItem, RequestWords};
+use super::person_request_list::{
+    ApprovalValueView, ApprovalWords, DecisionBound, PersonRequestListItem, RequestWords,
+};
 use super::person_request_withdraw::apply_withdrawal;
 use super::person_requests::PersonRequest;
 use super::request_ask::{ApprovalValue, clean_control_words};
@@ -168,17 +170,24 @@ pub(super) async fn read_change(
             decision.bound = DecisionBound::Reading { preview, version };
         }
     }
-    words.action = reading.action.unwrap_or_else(|| take(&mut words.action));
-    words.values = reading.lines.into_iter().map(|line| line.value).collect();
+    apply_reading_words(words, reading, spaceless && reader.is_agent());
+    Ok(())
+}
+
+fn apply_reading_words(words: &mut ApprovalWords, reading: ChangeReading, drop_work: bool) {
+    let mut action = reading.action.unwrap_or_else(|| take(&mut words.action));
+    let mut values: Vec<ApprovalValue> = reading.lines.into_iter().map(|line| line.value).collect();
     // An agent's inactive membership refuses its work reads, so it gets the counts alone.
-    if spaceless && reader.is_agent() {
-        drop_work_lines(&mut words.values);
+    if drop_work {
+        drop_work_lines(&mut values);
     }
     // Names read now never passed the cleaning the ask's words did.
     let mut removed = TextSanitizer::new();
-    let (action, values) = (&mut words.action, &mut words.values);
-    clean_control_words(&mut removed, action, values, "the approval");
-    Ok(())
+    clean_control_words(&mut removed, &mut action, &mut values, "the approval");
+    words.action = action;
+    words.action_code = None;
+    words.action_values = None;
+    words.values = values.into_iter().map(ApprovalValueView::from).collect();
 }
 
 /// Refuses approving a change that does more than `read` stands for, in the write that makes it.

@@ -4,11 +4,11 @@ use crate::domain::request_reads::waiting_notice_parts;
 use crate::{PersonRequestStatus, RequestRead, ServerWordsInput};
 
 use crate::domain::person_request_list::request_wire_kind;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::iter::once;
 use std::slice::from_ref;
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
@@ -22,9 +22,14 @@ use uuid::Uuid;
 use super::change::goal_key;
 use super::check_state::{Board, CLAIMED_PASS, PASSED};
 use super::words::{self, Names};
-use super::{GoalConfirmation, GoalError, GoalFinding, GoalNotYet, GoalRequest, GoalWaiting};
+use super::{
+    GoalConfirmation, GoalError, GoalFinding, GoalNotYet, GoalNotYetAction, GoalRequest,
+    GoalWaiting,
+};
 use crate::domain::agent_members::and_list;
-use crate::domain::agent_names::{qualified_agent_name, qualified_token_name};
+use crate::domain::agent_names::{
+    qualified_agent_name, qualified_token_name, qualifies_for_caller,
+};
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
@@ -35,11 +40,15 @@ use crate::domain::request_ask::next_identifiers;
 use crate::domain::request_decide::{HoldAction, event_parts, settle_or_take_back};
 use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::entity::{space_goal, space_goal_finding, space_person_request};
+use crate::entity::{
+    space_goal, space_goal_finding, space_goal_plan, space_goal_pursuit, space_goal_update,
+    space_person_request,
+};
 use crate::operation::object_refs;
 use crate::repository::{
-    CheckStanding, GoalCheckRepository, GoalFindingRepository, GoalRepository,
-    GoalTermCheckRepository, PersonRequestRepository,
+    CheckStanding, GoalCheckRepository, GoalFindingRepository, GoalPlanRepository,
+    GoalPursuitRepository, GoalRepository, GoalTermCheckRepository, GoalUpdateRepository,
+    PersonRequestRepository, unique_uuids,
 };
 use crate::{
     ACHIEVEMENT_REQUESTS_SURFACE, AchievementCheck, Caller, EventKind, GOAL_READY_TO_CONFIRM,
@@ -56,6 +65,10 @@ pub(in crate::domain) struct AchievementValues {
     pub head: String,
     /// How many checks only an agent says pass.
     pub claimed: usize,
+    /// Optional check ID selected when the owner answered Not yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub not_yet_check_id: Option<Uuid>,
 }
 
 impl AchievementValues {
@@ -94,7 +107,7 @@ pub fn achievement_head(
 pub fn achievement_label(head: &str, claimed: usize, waiting_for: Option<&str>) -> String {
     let them = if claimed == 1 { "it" } else { "them" };
     let rest = match (waiting_for, claimed) {
-        (None, 0) => "confirm it's achieved".into(),
+        (None, 0) => "confirm it's reached".into(),
         (None, _) => format!("review {them} to confirm"),
         (Some(owner), 0) => format!("waiting for {owner} to confirm"),
         (Some(owner), _) => format!("waiting for {owner} to review {them}"),
@@ -140,6 +153,7 @@ pub(super) struct ConfirmationColumns {
     pub version: Option<i64>,
     pub independent: bool,
     pub superseded_request_id: Option<Uuid>,
+    pub not_yet_check_id: Option<Uuid>,
 }
 
 impl ConfirmationColumns {
@@ -154,6 +168,7 @@ impl ConfirmationColumns {
         facts.confirmation_superseded_request_id = self
             .superseded_request_id
             .or(row.confirmation_superseded_request_id);
+        facts.not_yet_check_id = self.not_yet_check_id;
         let mut active = row.clone().into_active_model();
         active.confirmation_state = Set(facts.confirmation_state.clone());
         active.confirmation_head = Set(facts.confirmation_head.clone());
@@ -162,6 +177,7 @@ impl ConfirmationColumns {
         active.confirmation_version = Set(facts.confirmation_version);
         active.confirmation_independent = Set(facts.confirmation_independent);
         active.confirmation_superseded_request_id = Set(facts.confirmation_superseded_request_id);
+        active.not_yet_check_id = Set(facts.not_yet_check_id);
         (facts, active)
     }
 }
@@ -495,10 +511,11 @@ pub(super) fn view(
         return Ok(notice_view(request, words, slug));
     }
     let owner = words::person(names, goal.owner_person_id)?;
+    let values = AchievementValues::read(request)?;
     if request.status == "pending" {
         // The owner's own agents read what their person reads.
         let waiting_for = (owner.id.to_string() != reader).then_some(owner.name.as_str());
-        let label = AchievementValues::read(request)?.label(waiting_for);
+        let label = values.label(waiting_for);
         let waiting = GoalWaiting {
             request: GoalRequest {
                 id: request.id,
@@ -509,6 +526,7 @@ pub(super) fn view(
             },
             needs: None,
             seen: None,
+            check_id: None,
             kind: request_wire_kind(request).into(),
             waits_on: words::person(names, request.waits_on.unwrap_or(goal.owner_person_id))?,
             since: words::api_time(request.created_at),
@@ -526,7 +544,7 @@ pub(super) fn view(
         return Ok((None, Vec::new()));
     };
     let by = words::person(names, request.decided_by.unwrap_or(goal.owner_person_id))?;
-    let not_yet = not_yet_view(&by.name, at, reason);
+    let not_yet = not_yet_view(&by.name, at, reason, values.not_yet_check_id);
     Ok((Some(GoalConfirmation::NotYet { not_yet }), Vec::new()))
 }
 
@@ -563,6 +581,7 @@ fn goal_view(
                 head: goal.confirmation_head.clone().unwrap_or_default(),
                 claimed: usize::try_from(goal.confirmation_claimed.unwrap_or_default())
                     .unwrap_or_default(),
+                not_yet_check_id: None,
             };
             Some(GoalConfirmation::Label {
                 label: values.label(waiting_for),
@@ -573,7 +592,7 @@ fn goal_view(
             goal.not_yet_at
                 .zip(goal.not_yet_reason.clone())
                 .map(|(at, reason)| GoalConfirmation::NotYet {
-                    not_yet: not_yet_view(&by.name, at, reason),
+                    not_yet: not_yet_view(&by.name, at, reason, goal.not_yet_check_id),
                 })
         }
         _ => None,
@@ -581,12 +600,207 @@ fn goal_view(
     Ok((confirmation, Vec::new()))
 }
 
-fn not_yet_view(by: &str, at: chrono::DateTime<chrono::FixedOffset>, reason: String) -> GoalNotYet {
+fn not_yet_view(
+    by: &str,
+    at: chrono::DateTime<chrono::FixedOffset>,
+    reason: String,
+    check_id: Option<Uuid>,
+) -> GoalNotYet {
     GoalNotYet {
         words: format!("{by} said not yet: '{reason}' · {}", format_month_day(at)),
         reason,
         at: words::api_time(at),
+        check_id,
+        after_action: None,
     }
+}
+
+/// Earliest timestamp when an active Not yet applies to `goal`, matching [`view`].
+pub(super) fn active_not_yet_at(
+    goal: &space_goal::Model,
+    request: Option<&space_person_request::Model>,
+) -> Option<DateTime<Utc>> {
+    if goal.state != "active" {
+        return None;
+    }
+    if let Some(row) = request.filter(|row| {
+        row.status == "pending"
+            || (goal.confirmation_state.is_none()
+                && goal.confirmation_superseded_request_id != Some(row.id)
+                && goal
+                    .not_yet_at
+                    .is_none_or(|at| row.decided_at.is_some_and(|decided| decided >= at)))
+    }) {
+        return (row.status != "pending" && row.resolution_text.is_some())
+            .then_some(row.decided_at)
+            .flatten()
+            .map(|at| at.to_utc());
+    }
+    (goal.confirmation_state.as_deref() == Some("not_yet"))
+        .then(|| goal.not_yet_at.filter(|_| goal.not_yet_reason.is_some()))
+        .flatten()
+        .map(|at| at.to_utc())
+}
+
+pub(super) struct AfterNotYetHit {
+    pub(super) kind: &'static str,
+    pub(super) at: DateTime<FixedOffset>,
+    pub(super) agent_id: Uuid,
+}
+
+/// Earliest pursuing-agent report, plan revision, or finding recorded strictly after `not_yet_at`.
+pub(super) fn first_after_not_yet(
+    not_yet_at: DateTime<Utc>,
+    pursuits: &[space_goal_pursuit::Model],
+    updates: &[space_goal_update::Model],
+    plans: &[space_goal_plan::Model],
+    findings: &[space_goal_finding::Model],
+) -> Option<AfterNotYetHit> {
+    let update = updates
+        .iter()
+        .filter(|row| row.created_at.to_utc() > not_yet_at)
+        .filter(|row| agent_pursued_at(pursuits, row.agent_id, row.created_at))
+        .map(|row| ((row.created_at, 0_u8, row.id), "update", row.agent_id));
+    let plan = plans
+        .iter()
+        .filter(|row| row.created_at.to_utc() > not_yet_at)
+        .filter(|row| agent_pursued_at(pursuits, row.agent_id, row.created_at))
+        .map(|row| {
+            (
+                (row.created_at, 1_u8, row.id),
+                "plan_revision",
+                row.agent_id,
+            )
+        });
+    let finding = findings
+        .iter()
+        .filter(|row| row.created_at.to_utc() > not_yet_at)
+        .filter_map(|row| {
+            let agent_id = row.agent_id?;
+            agent_pursued_at(pursuits, agent_id, row.created_at).then_some((
+                (row.created_at, 2_u8, row.id),
+                "finding",
+                agent_id,
+            ))
+        });
+    update
+        .chain(plan)
+        .chain(finding)
+        .min_by_key(|(order, _, _)| *order)
+        .map(|((at, _, _), kind, agent_id)| AfterNotYetHit { kind, at, agent_id })
+}
+
+fn agent_pursued_at(
+    pursuits: &[space_goal_pursuit::Model],
+    agent_id: Uuid,
+    at: DateTime<FixedOffset>,
+) -> bool {
+    pursuits.iter().any(|p| {
+        p.agent_id == agent_id && p.started_at <= at && p.ended_at.is_none_or(|end| end >= at)
+    })
+}
+
+/// Bulk-computes [`GoalNotYet.after_action`] for a batch of `(goal_id, space_id, not_yet_at)`.
+pub(super) async fn not_yet_after_actions(
+    (tx, state, caller): (&DatabaseTransaction, &crate::LibraryState, &Caller),
+    items: &[(Uuid, Uuid, DateTime<Utc>)],
+) -> Result<HashMap<Uuid, GoalNotYetAction>, GoalError> {
+    if items.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let hits = collect_after_not_yet_hits(tx, &caller.tenant_id, items).await?;
+    if hits.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let spaces = unique_uuids(&hits.iter().map(|(_, space, _)| *space).collect::<Vec<_>>());
+    let agent_ids = unique_uuids(
+        &hits
+            .iter()
+            .map(|(_, _, hit)| hit.agent_id)
+            .collect::<Vec<_>>(),
+    );
+    let reader = qualifies_for_caller(caller).then_some(caller);
+    let agents =
+        super::pursuit::named_agents((tx, state), &caller.tenant_id, &spaces, &agent_ids, reader)
+            .await?;
+    hits.into_iter()
+        .map(|(goal_id, _, hit)| {
+            let by = agents
+                .get(&hit.agent_id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Missing Not yet follow-through agent"))?;
+            Ok((
+                goal_id,
+                GoalNotYetAction {
+                    kind: hit.kind.into(),
+                    at: words::api_time(hit.at),
+                    by,
+                },
+            ))
+        })
+        .collect()
+}
+
+async fn collect_after_not_yet_hits(
+    tx: &DatabaseTransaction,
+    tenant_id: &str,
+    items: &[(Uuid, Uuid, DateTime<Utc>)],
+) -> Result<Vec<(Uuid, Uuid, AfterNotYetHit)>, GoalError> {
+    let tenant = require_stored_id(tenant_id)?;
+    let goals: Vec<Uuid> = items.iter().map(|(id, _, _)| *id).collect();
+    let pursuits = group_by_goal(
+        GoalPursuitRepository::builder()
+            .connection(tx)
+            .build()
+            .for_goals_in_tenant(tenant, &goals)
+            .await?,
+        |row| row.goal_id,
+    );
+    let updates = group_by_goal(
+        GoalUpdateRepository::builder()
+            .connection(tx)
+            .build()
+            .for_goals(tenant, &goals)
+            .await?,
+        |row| row.goal_id,
+    );
+    let plans = group_by_goal(
+        GoalPlanRepository::builder()
+            .connection(tx)
+            .build()
+            .for_goals(tenant, &goals)
+            .await?,
+        |row| row.goal_id,
+    );
+    let findings = group_by_goal(
+        GoalFindingRepository::builder()
+            .connection(tx)
+            .build()
+            .for_goals(tenant, &goals)
+            .await?,
+        |row| row.goal_id,
+    );
+    Ok(items
+        .iter()
+        .filter_map(|&(goal_id, space_id, not_yet_at)| {
+            first_after_not_yet(
+                not_yet_at,
+                pursuits.get(&goal_id).map_or(&[], Vec::as_slice),
+                updates.get(&goal_id).map_or(&[], Vec::as_slice),
+                plans.get(&goal_id).map_or(&[], Vec::as_slice),
+                findings.get(&goal_id).map_or(&[], Vec::as_slice),
+            )
+            .map(|hit| (goal_id, space_id, hit))
+        })
+        .collect())
+}
+
+fn group_by_goal<T>(rows: Vec<T>, goal_id: impl Fn(&T) -> Uuid) -> HashMap<Uuid, Vec<T>> {
+    let mut grouped = HashMap::<Uuid, Vec<T>>::new();
+    for row in rows {
+        grouped.entry(goal_id(&row)).or_default().push(row);
+    }
+    grouped
 }
 
 /// Which of these goals wait for their owner's confirmation.
@@ -1075,6 +1289,7 @@ async fn sync_goal_wait(
             version: Some(version),
             independent,
             superseded_request_id: answered_request_id.or(goal.confirmation_superseded_request_id),
+            not_yet_check_id: None,
         }),
     })
 }
@@ -1197,6 +1412,7 @@ fn values(checks: &[StandingCheck]) -> AchievementValues {
         checks: checks.iter().map(StandingCheck::listed).collect(),
         head,
         claimed,
+        not_yet_check_id: None,
     }
 }
 
@@ -1400,6 +1616,7 @@ pub(super) fn new_request_model(
         host_kind: None,
         host_target: None,
         host_target_kind: None,
+        host_words: None,
     }
 }
 

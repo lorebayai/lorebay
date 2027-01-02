@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import type { GoalSummary } from "../../api/goals";
 import type { WebApiFieldError } from "../../server/caller";
 import {
@@ -161,10 +162,36 @@ export function fromGoalListAddress(address: GoalListAddress): GoalsQuery {
   };
 }
 
+const periodOutcome = {
+  held: "held",
+  failed: "failed",
+  update_missing: "missing",
+} as const;
+
+function standingFields(standing: GoalSummary["standing"], locale: string) {
+  if (!standing) return {};
+  const { current } = standing;
+  return {
+    period: standing.period,
+    // The server sends the newest first; the row draws the oldest first.
+    periods: standing.periods
+      .map(({ number, result }) => ({
+        id: String(number),
+        label: String(number),
+        outcome: periodOutcome[result],
+      }))
+      .reverse(),
+    periodEnds: current
+      ? formats(locale, current.zone).isoDay(current.due_at)
+      : undefined,
+  };
+}
+
 export function projectGoalSummary(
   summary: GoalSummary,
   scope: SceneNavigation,
   webBase: string,
+  locale: string,
 ): GoalListGoal {
   const finished =
     summary.state === "achieved"
@@ -189,6 +216,7 @@ export function projectGoalSummary(
     reason: summary.health.reason,
     checks: [],
     kind: summary.kind,
+    ...standingFields(summary.standing, locale),
     checksSummary: summary.checks_passed,
     awaitingConfirmation: Boolean(
       summary.confirmation && "label" in summary.confirmation,
@@ -238,13 +266,22 @@ export async function walkGoalsPage<
 const fieldKey: Readonly<
   Record<
     string,
-    Exclude<keyof GoalSetupServerErrors, "targets" | "check" | "checksGroup">
+    Exclude<
+      keyof GoalSetupServerErrors,
+      | "targets"
+      | "check"
+      | "checkErrors"
+      | "proofErrors"
+      | "deciderErrors"
+      | "checksGroup"
+    >
   >
 > = {
   title: "name",
   outcome: "outcome",
   constraints: "constraints",
   due: "due",
+  period: "period",
   cadence: "cadence",
   budget: "budget",
   "budget.amount": "budget",
@@ -255,6 +292,14 @@ const fieldKey: Readonly<
   "gates.person": "gateApprover",
   offer_to: "offer",
 };
+
+function appendIndexed(
+  map: Partial<Record<number, string>>,
+  idx: number,
+  detail: string,
+) {
+  map[idx] = map[idx] ? `${map[idx]} ${detail}` : detail;
+}
 
 export function mapGoalSetupRefusal(result: {
   code: string;
@@ -267,11 +312,26 @@ export function mapGoalSetupRefusal(result: {
   const serverErrors: GoalSetupServerErrors = {};
   const unmapped: string[] = [];
   const checkMessages: string[] = [];
+  const checkErrors: Partial<Record<number, string>> = {};
+  const proofErrors: Partial<Record<number, string>> = {};
+  const deciderErrors: Partial<Record<number, string>> = {};
+  const targets: Partial<Record<number, string>> = {};
   for (const error of result.fieldErrors ?? []) {
     const key = Object.hasOwn(fieldKey, error.field)
       ? fieldKey[error.field]
       : undefined;
-    if (error.field === "checks" || error.field.startsWith("checks."))
+    const indexedCheck = /^checks\.(\d+)(?:\.(.+))?$/u.exec(error.field);
+    if (indexedCheck) {
+      const idx = Number(indexedCheck[1]);
+      const sub = indexedCheck[2] ?? "";
+      if (sub === "evidence_needed")
+        appendIndexed(proofErrors, idx, error.detail);
+      else if (sub === "decider")
+        appendIndexed(deciderErrors, idx, error.detail);
+      else if (sub === "target" || sub.startsWith("target."))
+        appendIndexed(targets, idx, error.detail);
+      else appendIndexed(checkErrors, idx, error.detail);
+    } else if (error.field === "checks" || error.field.startsWith("checks."))
       checkMessages.push(error.detail);
     else if (key) serverErrors[key] = error.detail;
     else unmapped.push(error.detail);
@@ -284,6 +344,11 @@ export function mapGoalSetupRefusal(result: {
     checkMessages.push(result.detail);
   else if (result.code === "goal.offer_not_allowed" && result.detail)
     serverErrors.offer = result.detail;
+  if (Object.keys(checkErrors).length) serverErrors.checkErrors = checkErrors;
+  if (Object.keys(proofErrors).length) serverErrors.proofErrors = proofErrors;
+  if (Object.keys(deciderErrors).length)
+    serverErrors.deciderErrors = deciderErrors;
+  if (Object.keys(targets).length) serverErrors.targets = targets;
   if (checkMessages.length) serverErrors.checksGroup = checkMessages.join(" ");
   const hasFieldError = Object.values(serverErrors).some(Boolean);
   return {
@@ -293,5 +358,37 @@ export function mapGoalSetupRefusal(result: {
       : !hasFieldError
         ? result.detail
         : undefined,
+  };
+}
+
+export function remapCheckServerErrors(
+  errors: GoalSetupServerErrors,
+  draftIndices: readonly number[],
+  formKeys: readonly number[],
+): GoalSetupServerErrors {
+  const remapByDraft = (map?: Partial<Record<number, string>>) => {
+    if (!map) return undefined;
+    const out: Partial<Record<number, string>> = {};
+    for (const [k, v] of Object.entries(map)) {
+      const target = draftIndices[Number(k)];
+      if (target !== undefined && v) out[target] = v;
+    }
+    return Object.keys(out).length ? out : undefined;
+  };
+  const remapByKey = (map?: Partial<Record<number, string>>) => {
+    if (!map) return undefined;
+    const out: Partial<Record<number, string>> = {};
+    for (const [k, v] of Object.entries(map)) {
+      const target = formKeys[Number(k)];
+      if (target !== undefined && v) out[target] = v;
+    }
+    return Object.keys(out).length ? out : undefined;
+  };
+  return {
+    ...errors,
+    checkErrors: remapByDraft(errors.checkErrors),
+    proofErrors: remapByKey(errors.proofErrors),
+    deciderErrors: remapByKey(errors.deciderErrors),
+    targets: remapByKey(errors.targets),
   };
 }

@@ -12,7 +12,7 @@ use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -27,7 +27,9 @@ use super::control_knowledge::{
     EraseReceipt, EraseTarget, approved_erase_receipt, erase_entry_prompt, erase_target,
     erase_version,
 };
-use super::control_members::{LeaveProjectionData, load_leave_projection, pending_leave_words};
+use super::control_members::{
+    LeaveProjectionData, leave_handoffs, load_leave_projection, pending_leave_words,
+};
 use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
 use super::id::encode_task_id;
@@ -45,10 +47,8 @@ use super::person_requests::{
 };
 use super::previews::{file_kind, readable_versions};
 use super::request_arrivals_format::passed_reason_message;
-use super::request_ask::stored_approval_file;
-use super::request_decide::{
-    decision_outcome, live_database_now, option_label, own_words, relay_outcome,
-};
+use super::request_ask::{host_request_preview, request_check_id, stored_approval_file};
+use super::request_decide::{decision_outcome, live_database_now, own_words, relay_outcome};
 use super::request_not_me::{
     apply_due_void, apply_offer_void_meta, close_void, closing_voids, not_me_command,
     reopened_proposal,
@@ -61,13 +61,17 @@ use super::space_access::{
 use super::space_hold::EffectivePick;
 use super::space_state::HeldRequest;
 use super::spaces::SpaceIdentity;
+use super::stored_reason::{
+    DecodedText, HostWordsColumn, decode_approval_value_item, decode_host_target_parts,
+    decode_option_item, decode_request_option,
+};
 use super::task_verdicts::{
     TaskVerdict, VerdictRelayContext, readable_duplicates, verdict_from_row,
 };
 use super::tasks::ParentTask;
 use super::{
-    ApprovalValue, DeclineReason, DuplicateEntryRef, GoalText, IfNoAnswer, KnowledgeProposalVendor,
-    Page, PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
+    ApprovalValue, DeclineReason, DuplicateEntryRef, GoalText, KnowledgeProposalVendor, Page,
+    PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, TaskKeyword, agent_only,
 };
 use crate::domain::stored::{require_stored_id, stored_id, valid_wire_time, wire_time};
@@ -89,7 +93,7 @@ use crate::repository::{
     TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
-    ActorChannel, AgentVendorMark, CallTarget, Caller, CallerPolicy, GoalTextPart, HostTarget,
+    ActorChannel, AgentVendorMark, CallTarget, Caller, CallerPolicy, GoalTextPart, KindOperation,
     LibrarySettings, LibraryState, OperationHandle, RequestAudience, SpaceLimits, TargetKind,
     TenantKind, VendorStrength, WriteOperation,
 };
@@ -255,6 +259,59 @@ pub struct ApprovalFileRef {
     pub file_kind: Option<String>,
 }
 
+/// A rendered approval row, carrying catalog metadata when the Host supplied coded text.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ApprovalValueView {
+    pub name: String,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub name_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub name_values: Option<Map<String, Value>>,
+    pub value: String,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub value_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub value_values: Option<Map<String, Value>>,
+}
+
+impl From<ApprovalValue> for ApprovalValueView {
+    fn from(item: ApprovalValue) -> Self {
+        Self {
+            name: item.name,
+            name_code: None,
+            name_values: None,
+            value: item.value,
+            value_code: None,
+            value_values: None,
+        }
+    }
+}
+
+/// A rendered `if_no_answer` block, carrying catalog metadata when the Host supplied coded text.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RequestIfNoAnswer {
+    pub text: String,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub text_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub text_values: Option<Map<String, Value>>,
+    pub by: ApiTime,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ApprovalWords {
@@ -267,9 +324,25 @@ pub struct ApprovalWords {
     #[schema(nullable = false)]
     pub gate_wording: Option<String>,
     pub action: String,
-    pub values: Vec<ApprovalValue>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub action_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub action_values: Option<Map<String, Value>>,
+    pub values: Vec<ApprovalValueView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meanwhile: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub meanwhile_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub meanwhile_values: Option<Map<String, Value>>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -292,13 +365,37 @@ pub struct ApprovalWords {
 #[builder(field_defaults(setter(into)))]
 pub struct QuestionWords {
     pub question: String,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub question_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub question_values: Option<Map<String, Value>>,
     pub options: Vec<RequestOption>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub why_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub why_values: Option<Map<String, Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meanwhile: Option<String>,
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub if_no_answer: Option<IfNoAnswer>,
+    #[schema(nullable = false)]
+    pub meanwhile_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub meanwhile_values: Option<Map<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub if_no_answer: Option<RequestIfNoAnswer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub take_option_id: Option<String>,
 }
@@ -308,6 +405,14 @@ pub struct QuestionWords {
 pub struct RequestOption {
     pub id: String,
     pub label: String,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub label_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub label_values: Option<Map<String, Value>>,
     pub recommended: bool,
 }
 
@@ -325,6 +430,14 @@ pub struct RequestResolution {
     pub channel_values: Map<String, Value>,
     pub decision: String,
     pub outcome: String,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub outcome_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub outcome_values: Option<Map<String, Value>>,
     /// The outcome only names the decision.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -392,6 +505,14 @@ pub struct ProposalRelay {
 pub struct RelayOption {
     pub id: String,
     pub label: String,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub label_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub label_values: Option<Map<String, Value>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -430,6 +551,14 @@ pub struct RequestHold {
 pub struct HeldOption {
     pub id: String,
     pub label: String,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub label_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub label_values: Option<Map<String, Value>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -523,6 +652,12 @@ pub struct PersonRequestEntry {
     pub path: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_values: Option<Map<String, Value>>,
     pub version: Option<i64>,
 }
 
@@ -734,6 +869,14 @@ pub struct TakenBackRequestDecision {
     #[schema(value_type = String)]
     pub id: Uuid,
     pub outcome: String,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub outcome_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub outcome_values: Option<Map<String, Value>>,
     pub voided_by: PersonRequestPerson,
 }
 
@@ -757,6 +900,12 @@ pub struct PersonRequestListItem {
     /// Says why nothing is left to change, to the parties of a request still open.
     #[builder(default = None)]
     pub already_holds: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub already_holds_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub already_holds_values: Option<Map<String, Value>>,
     pub resolution: Option<RequestResolution>,
     pub receipts: Option<RequestReceipts>,
     pub hold: Option<RequestHold>,
@@ -771,6 +920,7 @@ pub struct PersonRequestListItem {
     pub held_space_detail: Option<String>,
     pub fold: Option<RequestFold>,
     pub agent_open_count: Option<i64>,
+    pub check_id: Option<Uuid>,
     pub task: Option<RequestTaskRef>,
     /// The title of the source task when the reader may open it.
     #[serde(skip)]
@@ -1933,9 +2083,11 @@ pub(super) async fn sponsor_only_views(
     Ok(role == Some(SpaceRole::Viewer))
 }
 
-pub(super) fn show_viewer_role(values: &mut [ApprovalValue]) {
+pub(super) fn show_viewer_role(values: &mut [ApprovalValueView]) {
     for value in values.iter_mut().filter(|value| value.name == "Role") {
         value.value = SpaceRole::Viewer.label().into();
+        value.value_code = None;
+        value.value_values = None;
     }
 }
 
@@ -2384,7 +2536,10 @@ pub(super) fn taken_back_decisions(
     relays: &HashMap<Uuid, relay::Model>,
     (holds, picks): (&[space_request_hold::Model], &HashMap<Uuid, EffectivePick>),
     proposal: Option<Uuid>,
-    person: impl Fn(Uuid) -> Option<PersonRequestPerson>,
+    (catalogs, person): (
+        &lorebay_messages::Catalogs,
+        impl Fn(Uuid) -> Option<PersonRequestPerson>,
+    ),
 ) -> Vec<TakenBackRequestDecision> {
     let mut decisions: Vec<_> = relays
         .values()
@@ -2396,11 +2551,17 @@ pub(super) fn taken_back_decisions(
                 return None;
             }
             let by = person(relay_voider(relay, holds, picks)?)?;
+            let option = (relay.operation == "answer_request")
+                .then_some(relay.mapped_option_id)
+                .flatten()
+                .and_then(|id| decode_request_option(row, &id.to_string(), catalogs));
             Some((
                 relay.created_at,
                 TakenBackRequestDecision {
                     id: relay.id,
-                    outcome: relay_outcome(row, relay),
+                    outcome: relay_outcome(row, relay, catalogs),
+                    outcome_code: option.as_ref().and_then(|decoded| decoded.code.clone()),
+                    outcome_values: option.and_then(|decoded| decoded.values),
                     voided_by: by,
                 },
             ))
@@ -2450,6 +2611,8 @@ impl RequestProjection<'_> {
             deciders,
             words: self.request_words(row, readable_goals)?,
             already_holds: None,
+            already_holds_code: None,
+            already_holds_values: None,
             resolution: self.resolution(row, &proposals)?,
             receipts: Some(request_receipts(row)),
             hold: self.hold(row)?,
@@ -2464,6 +2627,7 @@ impl RequestProjection<'_> {
             held_space_detail: self.held_space_detail(row),
             fold: None,
             agent_open_count: self.agent_open_count(row),
+            check_id: request_check_id(row),
             task: self.task(row),
             source_task_title: None,
             source_task_deleted: false,
@@ -2499,9 +2663,13 @@ impl RequestProjection<'_> {
         if row.kind == "knowledge" {
             return Vec::new();
         }
-        taken_back_decisions(row, self.relays, (self.holds, self.picks), None, |id| {
-            self.marked_person(id).ok()
-        })
+        taken_back_decisions(
+            row,
+            self.relays,
+            (self.holds, self.picks),
+            None,
+            (&self.settings.catalogs, |id| self.marked_person(id).ok()),
+        )
     }
 
     fn marked_person(&self, id: Uuid) -> Result<PersonRequestPerson, PersonRequestError> {
@@ -2846,16 +3014,30 @@ impl RequestProjection<'_> {
             .as_deref()
             .and_then(|name| self.settings.request_kinds.get(name))
         {
+            let preview = (row.kind == "approval")
+                .then(|| host_request_preview(row))
+                .flatten();
             return kind
                 .decisions()
                 .into_iter()
-                .map(|decision| RequestDecision {
-                    required_parts: decision.required_parts,
-                    ..request_decision(
+                .map(|decision| {
+                    let mut built = request_decision(
                         decision.operation.as_str(),
                         &decision.label.english(),
                         row.target_version,
-                    )
+                    );
+                    if decision.operation == KindOperation::Approve
+                        && let Some(preview) = preview.clone()
+                    {
+                        built.bound = DecisionBound::Reading {
+                            preview,
+                            version: row.target_version,
+                        };
+                    }
+                    RequestDecision {
+                        required_parts: decision.required_parts,
+                        ..built
+                    }
                 })
                 .collect();
         }
@@ -2984,21 +3166,25 @@ impl RequestProjection<'_> {
                 short_link: None,
                 path: String::new(),
                 title: goal.title.clone(),
+                title_code: None,
+                title_values: None,
                 version: Some(row.target_version),
             });
         }
         if row.host_kind.is_some() {
             return row
                 .host_target
-                .clone()
-                .and_then(|value| serde_json::from_value::<HostTarget>(value).ok())
-                .map(|target| PersonRequestEntry {
-                    kind: target.kind,
-                    id: target.id,
+                .as_ref()
+                .and_then(|value| decode_host_target_parts(value, &self.settings.catalogs))
+                .map(|(kind, id, title)| PersonRequestEntry {
+                    kind,
+                    id,
                     key: None,
                     short_link: None,
                     path: String::new(),
-                    title: target.title,
+                    title: title.text,
+                    title_code: title.code,
+                    title_values: title.values,
                     version: Some(1),
                 });
         }
@@ -3030,6 +3216,8 @@ impl RequestProjection<'_> {
                 .get(row.space_id, id)
                 .cloned()
                 .unwrap_or_default(),
+            title_code: None,
+            title_values: None,
             version: Some(1),
         })
     }
@@ -3052,6 +3240,8 @@ impl RequestProjection<'_> {
                         &task.link_token,
                     ),
                     title: task.title.clone(),
+                    title_code: None,
+                    title_values: None,
                     version: Some(if row.kind == "result" && row.status == "stale" {
                         row.target_version.max(task.result_version)
                     } else {
@@ -3081,6 +3271,8 @@ impl RequestProjection<'_> {
             } else {
                 space.name.clone()
             },
+            title_code: None,
+            title_values: None,
             version: Some(1),
         })
     }
@@ -3096,6 +3288,32 @@ impl RequestProjection<'_> {
             })
             .and_then(|agent| self.agent_counts.get(&(row.requested_by, *agent)).copied())
             .filter(|count| *count > i64::from(self.settings.core.requests.collapse_after))
+    }
+
+    fn resolution_outcome_words(
+        &self,
+        row: &space_person_request::Model,
+        resolution_relay: Option<&RequestRelay>,
+        knowledge: Option<(&'static str, String, bool)>,
+        web: bool,
+    ) -> Result<(String, bool, bool, Option<String>), PersonRequestError> {
+        let catalogs = &self.settings.catalogs;
+        if let Some(verdict) = self.resolution_verdict(row, resolution_relay)? {
+            let detail = web.then(|| verdict.decline_detail()).flatten();
+            return Ok((verdict.words, false, verdict.voided_by.is_some(), detail));
+        }
+        let (outcome, bare) = knowledge.map_or_else(
+            || {
+                (
+                    decision_outcome(row, catalogs),
+                    web && own_words(row, catalogs).is_none(),
+                )
+            },
+            |(_, outcome, bare)| (outcome, bare),
+        );
+        let (outcome, bare, names_take_back, detail) =
+            self.knowledge_resolution_words(row, (outcome, bare));
+        Ok((outcome, bare, names_take_back, detail))
     }
 
     fn resolution(
@@ -3120,19 +3338,9 @@ impl RequestProjection<'_> {
         let reader = self.mode.reader(self.caller);
         let web = reader.is_some_and(|r| !r.is_agent() && r.channel == Some(ActorChannel::Web));
         let (outcome, bare, names_take_back, detail) =
-            match self.resolution_verdict(row, resolution_relay.as_ref())? {
-                Some(verdict) => {
-                    let detail = web.then(|| verdict.decline_detail()).flatten();
-                    (verdict.words, false, verdict.voided_by.is_some(), detail)
-                }
-                None => {
-                    let (outcome, bare) = knowledge.map_or_else(
-                        || (decision_outcome(row), web && own_words(row).is_none()),
-                        |(_, outcome, bare)| (outcome, bare),
-                    );
-                    self.knowledge_resolution_words(row, (outcome, bare))
-                }
-            };
+            self.resolution_outcome_words(row, resolution_relay.as_ref(), knowledge, web)?;
+        let (outcome_code, outcome_values) =
+            resolution_outcome_code(row, resolution_relay.as_ref(), &self.settings.catalogs);
         let channel = self.resolution_channel(row)?;
         Ok(Some(RequestResolution {
             by: row
@@ -3151,6 +3359,8 @@ impl RequestProjection<'_> {
                 .unwrap_or_default(),
             decision: decision.to_owned(),
             outcome,
+            outcome_code,
+            outcome_values,
             outcome_bare: web.then_some(bare),
             outcome_names_take_back: web.then_some(names_take_back),
             result_decline_detail: detail,
@@ -3345,7 +3555,13 @@ impl RequestProjection<'_> {
             .require(Some(relay.space_id), relay.agent_id)?;
         let mapped_option = relay.mapped_option_id.and_then(|id| {
             let id = id.to_string();
-            option_label(row, &id).map(|label| RelayOption { id, label })
+            let decoded = decode_request_option(row, &id, &self.settings.catalogs)?;
+            Some(RelayOption {
+                id,
+                label: decoded.text,
+                label_code: decoded.code,
+                label_values: decoded.values,
+            })
         });
         let attribution = if relay.channel == "form" {
             None
@@ -3512,13 +3728,9 @@ impl RequestProjection<'_> {
                 })
             })
             .transpose()?;
-        let option = hold.option_id.map(|id| {
-            let id = id.to_string();
-            HeldOption {
-                label: option_label(row, &id).unwrap_or_default(),
-                id,
-            }
-        });
+        let option = hold
+            .option_id
+            .map(|id| held_option(row, id, &self.settings.catalogs));
         Ok(Some(RequestHold {
             id: hold.id.to_string(),
             kind: hold.kind.clone(),
@@ -3552,7 +3764,14 @@ impl RequestProjection<'_> {
             .get(&hold.id)
             .and_then(|pick| pick.expired_at())
             .is_some();
-        if row.host_kind.is_none() && hold.state == "held" && due {
+        if hold.kind == "pick"
+            && row.kind == "question"
+            && row.words_removed
+            && hold.state == "held"
+            && due
+        {
+            "taken_back".into()
+        } else if row.host_kind.is_none() && hold.state == "held" && due {
             "settled".into()
         } else {
             hold.state.clone()
@@ -3983,7 +4202,9 @@ impl RequestProjection<'_> {
         if row.space_id.is_none() {
             drop_work_lines(&mut values);
         }
-        words.values.append(&mut values);
+        words
+            .values
+            .extend(values.into_iter().map(ApprovalValueView::from));
         Ok(())
     }
 
@@ -4099,13 +4320,14 @@ impl RequestProjection<'_> {
                 {
                     return Ok(Some(RequestWords::Approval(words)));
                 }
-                return request_words(row, self.goal(row), None);
+                return request_words(row, self.goal(row), None, &self.settings.catalogs);
             }
             _ => {
                 return request_words(
                     row,
                     self.goal(row),
                     self.approval_files.get(&row.id).cloned(),
+                    &self.settings.catalogs,
                 );
             }
         };
@@ -4127,25 +4349,30 @@ impl RequestProjection<'_> {
             .unwrap_or_default();
         let sponsor_name = person_name(self.names, row.requested_by)?;
         let mut values = vec![
-            ApprovalValue {
+            ApprovalValueView::from(ApprovalValue {
                 name: "Agent".into(),
                 value: agent_name.clone(),
-            },
-            ApprovalValue {
+            }),
+            ApprovalValueView::from(ApprovalValue {
                 name: "Sponsor".into(),
                 value: sponsor_name,
-            },
+            }),
         ];
         if let Some(mark) = row
             .requester_agent_id
             .and_then(|id| self.vendor_marks.get(&id))
         {
-            values.push(ApprovalValue {
+            values.push(ApprovalValueView::from(ApprovalValue {
                 name: "Tool".into(),
                 value: format_vendor_mark(mark),
-            });
+            }));
         }
-        values.extend(approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?);
+        values.extend(
+            approval_values(row.values.as_ref())
+                .map_err(anyhow::Error::from)?
+                .into_iter()
+                .map(ApprovalValueView::from),
+        );
         if self.viewer_joins.contains(&row.id) {
             show_viewer_role(&mut values);
         }
@@ -4153,8 +4380,12 @@ impl RequestProjection<'_> {
             gate: None,
             gate_wording: None,
             action: join_approval_action(&self.join_asker(row, &agent_name)?, space_name),
+            action_code: None,
+            action_values: None,
             values,
             meanwhile: None,
+            meanwhile_code: None,
+            meanwhile_values: None,
             file: None,
             leave_handoffs: None,
             server_worded: false,
@@ -4783,6 +5014,48 @@ async fn decider_rosters(
     Ok(rosters)
 }
 
+fn resolution_outcome_code(
+    row: &space_person_request::Model,
+    relay: Option<&RequestRelay>,
+    catalogs: &lorebay_messages::Catalogs,
+) -> (Option<String>, Option<Map<String, Value>>) {
+    let found = relay
+        .and_then(|relay| relay.mapped_option.as_ref())
+        .and_then(|option| {
+            option
+                .label_code
+                .as_ref()
+                .map(|code| (code.clone(), option.label_values.clone()))
+        })
+        .or_else(|| {
+            row.resolution_option_id
+                .and_then(|id| decode_request_option(row, &id.to_string(), catalogs))
+                .and_then(|decoded| decoded.code.map(|code| (code, decoded.values)))
+        });
+    match found {
+        Some((code, values)) => (Some(code), values),
+        None => (None, None),
+    }
+}
+
+fn held_option(
+    row: &space_person_request::Model,
+    id: Uuid,
+    catalogs: &lorebay_messages::Catalogs,
+) -> HeldOption {
+    let id = id.to_string();
+    let decoded = decode_request_option(row, &id, catalogs);
+    HeldOption {
+        id,
+        label: decoded
+            .as_ref()
+            .map(|text| text.text.clone())
+            .unwrap_or_default(),
+        label_code: decoded.as_ref().and_then(|text| text.code.clone()),
+        label_values: decoded.and_then(|text| text.values),
+    }
+}
+
 fn result_decision(
     operation: &str,
     label: &str,
@@ -4803,7 +5076,9 @@ fn request_words(
     row: &space_person_request::Model,
     goal: Option<&space_goal::Model>,
     file: Option<ApprovalFileRef>,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> Result<Option<RequestWords>, PersonRequestError> {
+    let host_words = HostWordsColumn::from_row(row);
     let words = match row.kind.as_str() {
         "ownership" => return Ok(None),
         "blocked_goal" => RequestWords::BlockedGoal {
@@ -4812,36 +5087,10 @@ fn request_words(
         "achievement" => RequestWords::Achievement(AchievementWords {
             checks: AchievementValues::read(row)?.checks,
         }),
-        "question" => RequestWords::Question(QuestionWords {
-            question: row.prompt.clone().unwrap_or_default(),
-            options: serde_json::from_value(row.options.clone().unwrap_or_else(|| json!([])))
-                .map_err(anyhow::Error::from)?,
-            why: row.why.clone(),
-            meanwhile: row.meanwhile.clone(),
-            if_no_answer: row.if_no_answer_text.as_ref().zip(row.if_no_answer_at).map(
-                |(text, at)| IfNoAnswer {
-                    text: text.clone(),
-                    by: ApiTime(at.with_timezone(&Utc)),
-                },
-            ),
-            take_option_id: row.take_option_id.map(|id| id.to_string()),
-        }),
-        "approval" => RequestWords::Approval(ApprovalWords {
-            gate: goal
-                .map(|goal| approval_gate_words(row, goal))
-                .transpose()?,
-            gate_wording: goal
-                .map(|_| approval_gate_wording(row))
-                .transpose()?
-                .flatten(),
-            action: row.prompt.clone().unwrap_or_default(),
-            values: approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?,
-            meanwhile: row.meanwhile.clone(),
-            file,
-            leave_handoffs: super::control_members::leave_handoffs(row),
-            server_worded: false,
-            server_acted: row.host_kind.is_some() || row.operation.is_some(),
-        }),
+        "question" => RequestWords::Question(question_words(row, &host_words, catalogs)),
+        "approval" => {
+            RequestWords::Approval(approval_words(row, goal, file, &host_words, catalogs)?)
+        }
         "result" => RequestWords::Result(ResultWords {
             version: row.target_version,
             headline: row.prompt.clone().unwrap_or_default(),
@@ -4851,10 +5100,147 @@ fn request_words(
     Ok(Some(words))
 }
 
+fn question_words(
+    row: &space_person_request::Model,
+    host_words: &HostWordsColumn,
+    catalogs: &lorebay_messages::Catalogs,
+) -> QuestionWords {
+    let prompt =
+        DecodedText::from_pair(row.prompt.as_deref(), host_words.prompt.as_ref(), catalogs)
+            .unwrap_or_else(|| DecodedText::plain(String::new()));
+    let why = DecodedText::from_pair(row.why.as_deref(), host_words.why.as_ref(), catalogs);
+    let meanwhile = DecodedText::from_pair(
+        row.meanwhile.as_deref(),
+        host_words.meanwhile.as_ref(),
+        catalogs,
+    );
+    let if_no_answer = row.if_no_answer_at.and_then(|at| {
+        let text = DecodedText::from_pair(
+            row.if_no_answer_text.as_deref(),
+            host_words.if_no_answer_text.as_ref(),
+            catalogs,
+        )?;
+        Some(RequestIfNoAnswer {
+            text: text.text,
+            text_code: text.code,
+            text_values: text.values,
+            by: ApiTime(at.with_timezone(&Utc)),
+        })
+    });
+    let options = row
+        .options
+        .as_ref()
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let (id, label, recommended) = decode_option_item(item, catalogs)?;
+                    Some(RequestOption {
+                        id,
+                        label: label.text,
+                        label_code: label.code,
+                        label_values: label.values,
+                        recommended,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    QuestionWords {
+        question: prompt.text,
+        question_code: prompt.code,
+        question_values: prompt.values,
+        options,
+        why: why.as_ref().map(|decoded| decoded.text.clone()),
+        why_code: why.as_ref().and_then(|decoded| decoded.code.clone()),
+        why_values: why.and_then(|decoded| decoded.values),
+        meanwhile: meanwhile.as_ref().map(|decoded| decoded.text.clone()),
+        meanwhile_code: meanwhile.as_ref().and_then(|decoded| decoded.code.clone()),
+        meanwhile_values: meanwhile.and_then(|decoded| decoded.values),
+        if_no_answer,
+        take_option_id: row.take_option_id.map(|id| id.to_string()),
+    }
+}
+
+fn approval_words(
+    row: &space_person_request::Model,
+    goal: Option<&space_goal::Model>,
+    file: Option<ApprovalFileRef>,
+    host_words: &HostWordsColumn,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Result<ApprovalWords, PersonRequestError> {
+    let prompt =
+        DecodedText::from_pair(row.prompt.as_deref(), host_words.prompt.as_ref(), catalogs)
+            .unwrap_or_else(|| DecodedText::plain(String::new()));
+    let meanwhile = DecodedText::from_pair(
+        row.meanwhile.as_deref(),
+        host_words.meanwhile.as_ref(),
+        catalogs,
+    );
+    let values = decode_approval_values(row.values.as_ref(), catalogs);
+    Ok(ApprovalWords {
+        gate: goal
+            .filter(|_| row.gate.is_some() || request_check_id(row).is_none())
+            .map(|goal| approval_gate_words(row, goal))
+            .transpose()?,
+        gate_wording: goal
+            .map(|_| approval_gate_wording(row))
+            .transpose()?
+            .flatten(),
+        action: prompt.text,
+        action_code: prompt.code,
+        action_values: prompt.values,
+        values,
+        meanwhile: meanwhile.as_ref().map(|decoded| decoded.text.clone()),
+        meanwhile_code: meanwhile.as_ref().and_then(|decoded| decoded.code.clone()),
+        meanwhile_values: meanwhile.and_then(|decoded| decoded.values),
+        file,
+        leave_handoffs: leave_handoffs(row),
+        server_worded: false,
+        server_acted: row.host_kind.is_some() || row.operation.is_some(),
+    })
+}
+
+fn decode_approval_values(
+    values: Option<&Value>,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Vec<ApprovalValueView> {
+    values
+        .and_then(|value| {
+            value
+                .as_array()
+                .or_else(|| value.get("values").and_then(Value::as_array))
+        })
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let (name, value) = decode_approval_value_item(item, catalogs)?;
+                    Some(ApprovalValueView {
+                        name: name.text,
+                        name_code: name.code,
+                        name_values: name.values,
+                        value: value.text,
+                        value_code: value.code,
+                        value_values: value.values,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub(super) fn approval_values(
     values: Option<&Value>,
 ) -> Result<Vec<ApprovalValue>, serde_json::Error> {
-    serde_json::from_value(values.cloned().unwrap_or_else(|| json!([])))
+    let Some(values) = values else {
+        return Ok(Vec::new());
+    };
+    if let Some(items) = values.get("values") {
+        return serde_json::from_value(items.clone());
+    }
+    serde_json::from_value(values.clone())
 }
 
 pub(super) async fn effective_requests(
@@ -4904,7 +5290,10 @@ pub(super) async fn computed_requests(
                 if row.status == "pending" && row.kind == "approval" && row.gate.is_some() {
                     reopened_deadlines.push((row.id, deadline));
                 }
-            } else if row.host_kind.is_none() && row.status == "pending" {
+            } else if row.host_kind.is_none()
+                && row.status == "pending"
+                && !(row.kind == "question" && row.words_removed)
+            {
                 row.status = "resolved".into();
                 row.decided_by = Some(hold.holder_person_id);
                 row.decided_at = Some(deadline.fixed_offset());
@@ -5188,6 +5577,8 @@ fn proposal_target(
         short_link: entry_short_link(entry, settings, linkable_entries),
         path: entry.path.clone(),
         title: super::knowledge::resolved_display_name(entry),
+        title_code: None,
+        title_values: None,
         version: entry.latest_version.or(Some(1)),
     }
 }

@@ -8,13 +8,24 @@ use crate::knowledge::helpers::change as change_knowledge;
 use crate::tasks::helpers as tasks;
 
 use crate::helpers::{
-    Server, assert_problem, authorize_for, create_space, list_page, login, namespace_space_path,
-    request, request_key, two_people,
+    Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, create_space, list_page,
+    login, namespace_space_path, request, request_key,
 };
 
 /// Sam and Juno, and Dana's agent Harbor holding a task in their space.
 pub async fn setup_team() -> (Server, Value, Value, Value, Value) {
-    let server = two_people().await;
+    setup_team_configured(|_| {}).await
+}
+
+/// [`setup_team`] with extra daemon configuration for the test server.
+pub async fn setup_team_configured(
+    configure: impl FnOnce(&mut Value),
+) -> (Server, Value, Value, Value, Value) {
+    let server = Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        configure,
+    )
+    .await;
     let sam = server.tokens().await;
     create_space(&server, &sam, "Team").await;
     tasks::space_member(&server, &sam, Method::POST, "owner").await;

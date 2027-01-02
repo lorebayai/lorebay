@@ -249,13 +249,15 @@ export function overviewLive(
       readerRequestCount: waits.length,
       tally: {
         chapters:
-          scene?.chapters.map((chapter, index, chapters) => ({
-            number: index + 1,
-            label:
-              index === chapters.length - 1 && chapter.live
-                ? "now"
-                : `${String(chapter.tasksDone)} ended`,
-          })) ?? [],
+          scene?.chapters.flatMap((chapter, index, chapters) => {
+            const live = index === chapters.length - 1 && chapter.live;
+            if (!live && chapter.tasksDone === 0) return [];
+            const ended =
+              chapter.tasksDone === 1
+                ? "1 task ended"
+                : `${String(chapter.tasksDone)} tasks ended`;
+            return [{ number: index + 1, label: live ? "Now" : ended }];
+          }) ?? [],
         checks: goal.checks.map((check) => ({
           key: check.id,
           text: check.title,

@@ -1,8 +1,9 @@
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use lorebay_messages::{Value as MsgValue, message};
+use lorebay_messages::{Catalogs, Value as MsgValue, message};
 use lorebay_storage::ScopeKind;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::Expr;
@@ -19,6 +20,7 @@ use super::people::PeopleFlags;
 use super::person_request_list::effective_requests;
 use super::request_reads::RequestRead;
 use super::space_hold::HoldEpisodes;
+use super::stored_reason::decode_request_prompt;
 use super::task_leases::{agent_silent_flag, task_episodes_since};
 use super::task_links::load_task_links;
 use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, result_version};
@@ -462,6 +464,7 @@ struct TaskResults {
     latest_verdicts: HashMap<Uuid, verdict::Model>,
     requests: HashMap<Uuid, request::Model>,
     open: OpenExtras,
+    catalogs: Arc<Catalogs>,
 }
 
 async fn open_review_requests(
@@ -602,6 +605,7 @@ impl TaskResults {
             latest_verdicts,
             requests,
             open,
+            catalogs: state.settings().catalogs.clone(),
         })
     }
 
@@ -746,7 +750,7 @@ impl TaskResults {
         let open_question_ids: Vec<Uuid> = open_reqs.iter().map(|req| req.id).collect();
         let open_questions: Vec<_> = open_reqs
             .into_iter()
-            .map(|req| format_open_question(req, people))
+            .map(|req| format_open_question(req, people, &self.catalogs))
             .collect();
         TaskExtras::builder()
             .deliverable_scopes(deliverable_scopes)
@@ -944,11 +948,15 @@ fn collect_task_person_ids(
     ids
 }
 
-fn format_open_question(row: request::Model, people: &HashMap<String, (String, bool)>) -> String {
+fn format_open_question(
+    row: request::Model,
+    people: &HashMap<String, (String, bool)>,
+    catalogs: &lorebay_messages::Catalogs,
+) -> String {
     let key = row
         .number
         .map_or_else(|| row.id.to_string(), |n| format_key(KeyKind::Request, n));
-    let prompt = row.prompt.unwrap_or(row.kind);
+    let prompt = decode_request_prompt(&row, catalogs).map_or(row.kind, |decoded| decoded.text);
     match row.waits_on.and_then(|id| people.get(&id.to_string())) {
         Some((name, former)) => message!(
             messages,

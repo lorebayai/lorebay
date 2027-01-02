@@ -395,11 +395,13 @@ export function connectToolAddress(
   agents: string,
   namespace: string,
   spaceId: string,
+  tool?: string,
 ) {
   const url = new URL(agents, window.location.origin);
   url.searchParams.set("namespace", namespace);
   // Not `space`, which filters the Agents list.
   url.searchParams.set("connect", spaceId);
+  if (tool) url.searchParams.set("tool", tool);
   return url.href;
 }
 

@@ -106,7 +106,6 @@ import { requests, stressRequests } from "./home";
 import { catalogPinSeed, fileCatalog } from "./space-file-catalog";
 import {
   arranged,
-  gallery,
   goals,
   names,
   overviewDay,
@@ -181,14 +180,6 @@ const homeKinds: Partial<Record<WidgetKey, SpaceHomeWidgetKind>> = {
   changes: "changes",
   feed: "feed",
   returned: "returned",
-};
-const galleryQuestions: Record<string, string> = {
-  Attention: "What is waiting on me?",
-  Outcomes: "Are my goals getting done?",
-  Agents: "What are my agents doing?",
-  "Catch-up": "What changed while I was away?",
-  Knowledge: "Is the knowledge I rely on sound?",
-  Shortcuts: "Where do I go next?",
 };
 const goalKeys = ["G-1", "G-4", "G-5"];
 const crewDeadlines: readonly DeadlineRecord[] = [
@@ -403,19 +394,13 @@ function OverviewStory({
     else setSceneTemplate(value);
   }
   const [editState, setEditState] = useState(
-    ["editing", "gallery", "conflict", "edit-pinned"].includes(state)
-      ? "edit"
-      : "saved",
+    ["editing", "conflict", "edit-pinned"].includes(state) ? "edit" : "saved",
   );
-  const [galleryOpen, setGalleryOpen] = useState(
-    state === "gallery" ? "open" : "closed",
-  );
-  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [chosen, openRecord] = useState(
     state === "live-tasks-panel" ? "live-tasks" : "",
   );
   const [streamGroup, setStreamGroup] = useState<"Kind" | "Person" | "Goal">(
-    "Kind",
+    "Person",
   );
   const [streamFilters, setStreamFilters] = useState<
     Readonly<Record<string, readonly string[]>>
@@ -1003,8 +988,6 @@ function OverviewStory({
   function closeEdit() {
     setConflict(false);
     setEditState("saved");
-    setGalleryOpen("closed");
-    setTemplatesOpen(false);
   }
   const canEdit = mayEdit && addressState(state) === "ready";
   const saveLayout = (next: readonly PageWidget[], chosen?: string) => {
@@ -1066,33 +1049,11 @@ function OverviewStory({
             else saveLayout(next, choice);
           },
           catalog: {
-            widgetOrder: gallery.map((widget) => widget.kind),
-            groups: Object.entries(
-              Object.groupBy(gallery, (entry) => entry.group),
-            ).map(([group, records]) => ({
-              id: group,
-              title: group,
-              question: galleryQuestions[group] ?? group,
-              widgets: records.map((entry) => ({
-                id: entry.kind,
-                title: entry.title,
-                description: entry.description,
-                defaultSize: "S",
-              })),
+            widgets: Object.entries(widgets).map(([id, [title]]) => ({
+              id,
+              title,
             })),
             templates: templates.map((t) => ({ ...t, description: t.job })),
-            galleryOpen: galleryOpen === "open",
-            onGallery: (open) => {
-              setGalleryOpen(open ? "open" : "closed");
-            },
-            templatesOpen,
-            onTemplates: (open) => {
-              setTemplatesOpen(open);
-            },
-            onAdded: (kind) => {
-              setReceipt(widgets[kind as WidgetKey][0] + " added");
-              setSuggestion(false);
-            },
           },
           conflict: conflict
             ? {

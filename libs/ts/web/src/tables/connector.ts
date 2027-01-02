@@ -1,5 +1,25 @@
-import type { ConnectorDiagramCopy } from "@lorebay/ui/connector-diagrams";
 import type { Translate } from "@lorebay/ui/messages";
+import type { ReactNode } from "react";
+
+export type ConnectorDiagramCopy = {
+  app: string;
+  settings?: string;
+  connectors: string;
+  open: string;
+  dialog: string;
+  nameLabel: string;
+  addressLabel: string;
+  dialogAddressLabel?: string;
+  confirm?: string;
+  add: string;
+  openCaption: ReactNode;
+  addCaption: ReactNode;
+  addWithoutAddressCaption?: ReactNode;
+  note?: ReactNode;
+  openAlt: string;
+  addAlt: string;
+  addWithoutAddressAlt: string;
+};
 
 export const connectorTools = ["claude-app"] as const;
 export type ConnectorTool = (typeof connectorTools)[number];

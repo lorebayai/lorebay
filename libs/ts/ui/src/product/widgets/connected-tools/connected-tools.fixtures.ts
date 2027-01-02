@@ -8,9 +8,4 @@ export const storyConnectedToolsHome = { records } satisfies Pick<
   ConnectedToolsProps,
   "records"
 >;
-export const storyConnectedToolsGallery = { records, size: "M" } satisfies Pick<
-  ConnectedToolsProps,
-  "records" | "size"
->;
-
 export const storyConnectedToolsWorstCase = worstConnectionSamples;

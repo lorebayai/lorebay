@@ -31,6 +31,7 @@ use super::context::confirm_or_preview;
 use super::knowledge_health::space_by_ids;
 use super::pages::{parse_date, person_name};
 use super::records::{self, RecordKind};
+use super::uploads::{check_upload_path, complete_upload, file_start_body, prepare_upload};
 use super::{Listing, api_path, content, display_time, display_value, page_outcome, read_page};
 use super::{person_requests, space_members};
 
@@ -491,7 +492,7 @@ async fn run_existing(
             change(store, *options, goal_matches(matches, "change")?).await
         }
         GoalCommand::Bind { target, goal_mode } => bind_mode(store, &target, &goal_mode).await,
-        GoalCommand::Check(options) => check(store, options, mode).await,
+        GoalCommand::Check(options) => check(store, options).await,
         command @ (GoalCommand::Confirm { .. }
         | GoalCommand::NotYet { .. }
         | GoalCommand::Drop { .. }) => run_decision(command, store, mode).await,
@@ -551,9 +552,17 @@ async fn run_decision(command: GoalCommand, store: &Store, mode: OutputMode) -> 
         GoalCommand::NotYet {
             target,
             reason,
+            check,
             quote,
             revision,
-        } => not_yet_named(store, &target, (&reason, quote.as_deref(), revision)).await,
+        } => {
+            not_yet_named(
+                store,
+                &target,
+                (&reason, check.as_deref(), quote.as_deref(), revision),
+            )
+            .await
+        }
         GoalCommand::Drop {
             target,
             reason,
@@ -576,7 +585,7 @@ async fn drop_named(
 async fn not_yet_named(
     store: &Store,
     target: &GoalReference,
-    choice: (&str, Option<&str>, Option<i64>),
+    choice: (&str, Option<&str>, Option<&str>, Option<i64>),
 ) -> Result<Outcome> {
     let (space, goal) = goal_named(store, target).await?;
     not_yet((&space, &goal), None, choice).await
@@ -1157,7 +1166,7 @@ enum Previewed {
     Waiting(Value),
 }
 
-/// Previews what confirming a goal achieved does, asks, then confirms it.
+/// Previews what confirming a goal reached does, asks, then confirms it.
 pub(super) async fn confirm(
     (space, goal): (&Space, &str),
     request: Option<&str>,
@@ -1361,11 +1370,11 @@ fn print_confirm_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result
     Ok(())
 }
 
-/// Answers that a goal isn't achieved yet.
+/// Answers that a goal isn't reached yet.
 pub(super) async fn not_yet(
     (space, goal): (&Space, &str),
     request: Option<&str>,
-    (reason, quote, revision): (&str, Option<&str>, Option<i64>),
+    (reason, check, quote, revision): (&str, Option<&str>, Option<&str>, Option<i64>),
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let http = Http::for_session(&space.session)?;
@@ -1373,14 +1382,14 @@ pub(super) async fn not_yet(
         Some(target) => (space.clone(), target),
         None => observe_goal_revision(&http, space, (goal, "not-yet"), (revision, request)).await?,
     };
-    send_not_yet(&http, &space, (target, request), (reason, quote)).await
+    send_not_yet(&http, &space, (target, request), (reason, check, quote)).await
 }
 
 /// Resends a saved Not yet write using its bound path and request ID.
 pub(super) async fn not_yet_saved(
     session: &Session,
     target: WriteTarget,
-    (reason, quote): (&str, Option<&str>),
+    (reason, check, quote): (&str, Option<&str>, Option<&str>),
 ) -> Result<Outcome> {
     let http = Http::for_session(session)?;
     let space = Space {
@@ -1388,14 +1397,14 @@ pub(super) async fn not_yet_saved(
         slug: String::new(),
         id: None,
     };
-    send_not_yet(&http, &space, (target, None), (reason, quote)).await
+    send_not_yet(&http, &space, (target, None), (reason, check, quote)).await
 }
 
 async fn send_not_yet(
     http: &Http,
     space: &Space,
     (target, request): (WriteTarget, Option<&str>),
-    (reason, quote): (&str, Option<&str>),
+    (reason, check, quote): (&str, Option<&str>, Option<&str>),
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
@@ -1410,6 +1419,9 @@ async fn send_not_yet(
             json!({"request": request, "reason": reason}),
             target.version,
         );
+        if let Some(check) = check {
+            input["check"] = json!(check);
+        }
         if let Some(quote) = quote {
             input["quote"] = json!(quote);
         }
@@ -1487,7 +1499,7 @@ async fn pursuit_write(
     ))
 }
 
-async fn check(store: &Store, options: GoalCheck, mode: OutputMode) -> Result<Outcome> {
+async fn check(store: &Store, options: GoalCheck) -> Result<Outcome> {
     let (space, goal) = goal_named(store, &options.target).await?;
     let reading = match &options.reading {
         Some(text) => {
@@ -1514,14 +1526,7 @@ async fn check(store: &Store, options: GoalCheck, mode: OutputMode) -> Result<Ou
                 "exit_code": USAGE_EXIT,
             })));
         }
-        check_with_file(
-            store,
-            &space,
-            (&goal, &options.check),
-            (&file_path, mode),
-            request,
-        )
-        .await?
+        check_with_file(&space, (&goal, &options.check), &file_path, request).await?
     } else {
         Http::for_session(&space.session)?
             .authorized(&space.session, Method::POST, &path, Some(&request))
@@ -1538,24 +1543,31 @@ async fn check(store: &Store, options: GoalCheck, mode: OutputMode) -> Result<Ou
 }
 
 async fn check_with_file(
-    store: &Store,
     space: &Space,
     (goal, check): (&str, &str),
-    (file_path, mode): (&Path, OutputMode),
+    file_path: &Path,
     mut request: Value,
 ) -> Result<Value> {
-    let upload = super::uploads::read_inline_upload(file_path)?;
-    request["file"] = upload.body;
+    check_upload_path(file_path)?;
+    let store = &space.session.store;
+    space.session.sign_in.ensure_limits(store).await?;
+    let inline_limit = space.session.sign_in.limits().inline_upload;
+    let prepared = prepare_upload(file_path, inline_limit)?;
+    request["file"] = file_start_body(&prepared);
     let http = Http::for_session(&space.session)?;
-    let write =
-        WriteKey::begin_with_target_and_digest(store, &space.session.sign_in, Some(&upload.digest))
-            .await?;
+    let write = WriteKey::begin_with_target_and_digest(
+        store,
+        &space.session.sign_in,
+        Some(&prepared.digest),
+    )
+    .await?;
     let result = async {
         let target = resolve_check_target(&http, space, store, &write, (goal, check)).await?;
         let path = target.path.as_deref().ok_or_else(invalid_response)?;
-        http.authorized_write(&space.session, (Method::POST, path), &request, &write)
-            .await
-            .map_err(|error| super::uploads::inline_refusal(error, mode))
+        let start_answer = http
+            .authorized_write(&space.session, (Method::POST, path), &request, &write)
+            .await?;
+        complete_upload(space, &http, &prepared, file_path, start_answer).await
     }
     .await;
     write

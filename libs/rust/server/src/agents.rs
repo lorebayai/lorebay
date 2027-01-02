@@ -49,6 +49,8 @@ pub struct AgentsAdvanced {
     pub waiting_considered: Option<i64>,
     /// The characters of checkpoints a task read with its outline gives an agent, 2,000 to 100,000; 20,000 by default.
     pub checkpoint_preview: Option<i64>,
+    /// Recent finished tasks returned per agent row, 1 to 100; 3 by default.
+    pub finished_tasks_shown: Option<i64>,
     pub feed: FeedToolConfig,
     pub hook: HookConfig,
 }
@@ -160,6 +162,7 @@ impl Agents {
             .start_tasks_considered(advanced.start_tasks_considered)
             .waiting_considered(advanced.waiting_considered)
             .checkpoint_preview(advanced.checkpoint_preview)
+            .finished_tasks_shown(advanced.finished_tasks_shown)
             .build()
     }
 

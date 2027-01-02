@@ -2,6 +2,7 @@ mod confirmation;
 
 use std::time::Duration;
 
+use chrono::Utc;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -9,13 +10,13 @@ use uuid::Uuid;
 
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    call, call_error, create_password_session_ok, grant_org_admin, list_page, mcp_call,
+    call, call_error, create_password_session_ok, grant_org_admin, list_page, login, mcp_call,
     namespace_space_path, request,
 };
 use crate::idempotency::send;
 use crate::live::events;
 
-use crate::tasks::helpers::{create, setup, setup_on};
+use crate::tasks::helpers::{create, setup, setup_on, space_member};
 
 const GOALS: &str = "/v1/namespaces/team/spaces/team/goals";
 
@@ -33,6 +34,7 @@ async fn standing_goals_repeat_and_convert_through_web_api() {
     let mut repeating = input();
     repeating.as_object_mut().unwrap().remove("due");
     repeating["period"] = json!("week");
+    repeating["budget"] = json!({"amount": 100, "unit": "usd"});
     let response = request(&server, &person, Method::POST, GOALS, repeating).await;
     let status = response.status();
     let created: Value = response.json().await.unwrap();
@@ -40,6 +42,7 @@ async fn standing_goals_repeat_and_convert_through_web_api() {
     assert_eq!(created["kind"], "standing");
     let listed = list_page(&server, &agent, GOALS, &[("view", "repeating")]).await;
     assert_eq!(listed["items"][0]["id"], created["id"]);
+    assert_standing_parity_and_access(&server, &person, &agent, &created).await;
     request(&server, &person, Method::POST, GOALS, input())
         .await
         .error_for_status()
@@ -76,6 +79,82 @@ async fn standing_goals_repeat_and_convert_through_web_api() {
         Some(5.0)
     );
     server.stop().await;
+}
+
+fn assert_burn_rate_matches_sentence(goal: &Value) {
+    let standing = &goal["standing"];
+    assert_eq!(standing["held_count"], 0);
+    assert_eq!(standing["settled_count"], 0);
+    let percent = standing["burn_rate_percent"].as_i64().unwrap();
+    let sentence = standing["burn_rate"].as_str().unwrap();
+    assert!(
+        sentence.contains(&format!("spend {percent}% of")),
+        "{sentence}"
+    );
+}
+
+async fn assert_standing_parity_and_access(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    created: &Value,
+) {
+    let goal_id = created["id"].as_str().unwrap();
+    call(server, agent, "pursue_goal", json!({"goal_id": goal_id})).await;
+    call(
+        server,
+        agent,
+        "add_spend_report",
+        json!({"goal_id": goal_id, "amount": 20, "unit": "usd", "basis": "estimated", "as_of": Utc::now().to_rfc3339(), "period": 1, "period_amount": 20}),
+    )
+    .await;
+    let web_goal = list_page(server, agent, &format!("{GOALS}/G-1"), &[]).await;
+    let mcp_goal = call(server, agent, "get_goal", json!({"goal_id": goal_id})).await;
+    for field in ["held_count", "settled_count", "periods"] {
+        assert_eq!(web_goal["standing"][field], mcp_goal["standing"][field]);
+    }
+    assert_eq!(web_goal["spend"]["total"], mcp_goal["spend"]["total"]);
+    assert_eq!(web_goal["spend"]["budget"], mcp_goal["spend"]["budget"]);
+    assert_burn_rate_matches_sentence(&web_goal);
+    assert_burn_rate_matches_sentence(&mcp_goal);
+
+    let bob = login(server, "bob").await;
+    let bob_agent = authorize_for(server, &bob, "Bob reader").await;
+    let denied = request(
+        server,
+        &bob,
+        Method::GET,
+        &format!("{GOALS}/G-1"),
+        Value::Null,
+    )
+    .await;
+    assert_problem(denied, StatusCode::NOT_FOUND, "not_found.generic").await;
+    let denied_outline = request(
+        server,
+        &bob,
+        Method::GET,
+        &format!("{GOALS}/G-1/outline"),
+        Value::Null,
+    )
+    .await;
+    assert_problem(denied_outline, StatusCode::NOT_FOUND, "not_found.generic").await;
+    assert_eq!(
+        call_error(server, &bob_agent, "get_goal", json!({"goal_id": goal_id})).await["code"],
+        "not_found.generic"
+    );
+
+    space_member(server, person, Method::POST, "viewer").await;
+    let viewer_goal = list_page(server, &bob, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(viewer_goal["standing"]["held_count"], 0);
+    assert_eq!(viewer_goal["standing"]["settled_count"], 0);
+    assert_eq!(viewer_goal["spend"]["total"], web_goal["spend"]["total"]);
+    assert_burn_rate_matches_sentence(&viewer_goal);
+    let viewer_outline = list_page(server, &bob, &format!("{GOALS}/G-1/outline"), &[]).await;
+    assert_eq!(viewer_outline["chapters"][0]["over_budget"], json!(false));
+    assert_eq!(
+        viewer_outline["chapters"][0]["spend"][0]["amount"],
+        json!(20.0)
+    );
 }
 
 /// G-1 with its one check passed by the pursuing agent; the address and body of that finding.
@@ -537,7 +616,50 @@ async fn goal_outline_text_matches_mcp_and_defers_arguments() {
     )
     .await;
     assert_eq!(error["code"], "not_found.generic");
+    assert_standing_outline_parity(&server, &person, &agent).await;
     server.stop().await;
+}
+
+async fn assert_standing_outline_parity(server: &Server, person: &Value, agent: &Value) {
+    let mut repeating = input();
+    repeating.as_object_mut().unwrap().remove("due");
+    repeating["period"] = json!("week");
+    repeating["budget"] = json!({"amount": 100, "unit": "usd"});
+    let g2: Value = request(server, person, Method::POST, GOALS, repeating)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let g2_id = g2["id"].as_str().unwrap();
+    call(server, agent, "pursue_goal", json!({"goal_id": g2_id})).await;
+    call(
+        server,
+        agent,
+        "add_spend_report",
+        json!({"goal_id": g2_id, "amount": 25, "unit": "usd", "basis": "estimated", "as_of": Utc::now().to_rfc3339(), "period": 1, "period_amount": 25}),
+    )
+    .await;
+    let web_text = list_page(
+        server,
+        agent,
+        &format!("{GOALS}/G-2/outline"),
+        &[("text", "true")],
+    )
+    .await;
+    let mcp_text = call(server, agent, "get_goal_outline", json!({"goal_id": g2_id})).await;
+    assert_eq!(web_text, mcp_text);
+    assert_eq!(
+        web_text["chapters"][0]["spend_amounts"],
+        json!([{"amount": 25.0, "unit": "usd"}])
+    );
+    assert_eq!(web_text["chapters"][0]["over_budget"], json!(false));
+    assert!(web_text["chapters"][0].get("period_result").is_none());
+    let web_typed = list_page(server, agent, &format!("{GOALS}/G-2/outline"), &[]).await;
+    assert_eq!(
+        web_typed["chapters"][0]["spend"],
+        web_text["chapters"][0]["spend_amounts"]
+    );
+    assert_eq!(web_typed["chapters"][0]["over_budget"], json!(false));
 }
 
 #[tokio::test]
@@ -882,4 +1004,291 @@ async fn assert_daemon_goal_suggestion_cycle(
         .as_str()
         .unwrap();
     assert!(label.starts_with("Plan changed:"), "{label}");
+}
+
+#[tokio::test]
+async fn check_linked_questions_and_approvals_appear_on_requests_and_goal_waits() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(
+        &server,
+        &person,
+        Method::POST,
+        GOALS,
+        json!({
+            "title": "Launch plan",
+            "outcome": "The team can use the release",
+            "checks": [{"wording": "The release is usable"}],
+            "gates": [{"wording": "Approve deploy", "person": TEST_USERNAME}],
+            "due": "2099-12-31"
+        }),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let goal_id = goal["id"].as_str().unwrap();
+    let check_id = goal["terms"]["checks"][0]["id"].as_str().unwrap();
+    call(&server, &agent, "pursue_goal", json!({"goal_id": goal_id})).await;
+    assert_question_check_requires_goal_task(&server, &agent, check_id).await;
+    let (q, a) = ask_check_linked_requests(&server, &agent, goal_id, check_id).await;
+    assert_check_linked_reads(&server, &person, (&q["id"], &a["id"]), check_id).await;
+    server.stop().await;
+}
+
+async fn assert_question_check_requires_goal_task(server: &Server, agent: &Value, check_id: &str) {
+    let standalone = create(server, agent, "team", "Standalone task").await;
+    for extra in [json!({}), json!({"task_id": standalone["task_id"]})] {
+        let mut args =
+            json!({"space_id": server.space_id(), "question": "Which host?", "check_id": check_id});
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        let err = call_error(server, agent, "ask_question", args).await;
+        assert_eq!(err["code"], "validation.failed", "{err}");
+    }
+}
+
+async fn ask_check_linked_requests(
+    server: &Server,
+    agent: &Value,
+    goal_id: &str,
+    check_id: &str,
+) -> (Value, Value) {
+    let task = call(
+        server,
+        agent,
+        "start_task",
+        json!({"space_id": server.space_id(), "title": "Verify release", "goal_id": goal_id}),
+    )
+    .await;
+    let q = call(
+        server,
+        agent,
+        "ask_question",
+        json!({"task_id": task["task_id"], "question": "Which deploy window?", "check_id": check_id}),
+    )
+    .await;
+    let a = call(
+        server,
+        agent,
+        "ask_approval",
+        json!({
+            "goal_id": goal_id,
+            "gate": "1",
+            "check_id": check_id,
+            "action": "Deploy release",
+            "values": [{"name": "Env", "value": "prod"}]
+        }),
+    )
+    .await;
+    (q, a)
+}
+
+async fn assert_check_linked_reads(
+    server: &Server,
+    person: &Value,
+    (q_id, a_id): (&Value, &Value),
+    check_id: &str,
+) {
+    for id in [q_id, a_id] {
+        let path = format!(
+            "/v1/namespaces/team/spaces/team/requests/{}",
+            id.as_str().unwrap()
+        );
+        let full = list_page(server, person, &path, &[]).await;
+        assert_eq!(full["check_id"], check_id, "{full}");
+    }
+    for read in [
+        list_page(server, person, &format!("{GOALS}/G-1"), &[]).await["waiting"].clone(),
+        list_page(server, person, GOALS, &[]).await["items"][0]["waiting"].clone(),
+    ] {
+        let waits = read.as_array().unwrap();
+        assert_eq!(waits.len(), 2, "{waits:?}");
+        assert!(
+            waits
+                .iter()
+                .any(|w| w["request"]["id"] == *q_id && w["check_id"] == check_id)
+        );
+        assert!(
+            waits
+                .iter()
+                .any(|w| w["request"]["id"] == *a_id && w["check_id"] == check_id)
+        );
+    }
+}
+
+#[tokio::test]
+async fn historical_update_counts_and_not_yet_follow_through() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(
+        &server,
+        &person,
+        Method::POST,
+        GOALS,
+        json!({
+            "title": "Launch plan",
+            "outcome": "The release is verified",
+            "checks": [{"wording": "C1 works"}, {"wording": "C2 works"}],
+            "due": "2099-12-31"
+        }),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let goal_id = goal["id"].as_str().unwrap();
+    let c2_id = goal["terms"]["checks"][1]["id"].as_str().unwrap();
+    let pursued = call(&server, &agent, "pursue_goal", json!({"goal_id": goal_id})).await;
+    let agent_id = pursued["pursuer"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    record_two_historical_updates(&server, &person, &agent, goal_id).await;
+    assert_historical_update_counts(&server, &person).await;
+    assert_not_yet_follow_through_flow(&server, &person, &agent, (goal_id, c2_id, &agent_id)).await;
+    server.stop().await;
+}
+
+async fn post_check_pass(server: &Server, person: &Value, key: &str, wording: i64, ev: &str) {
+    request(
+        server,
+        person,
+        Method::POST,
+        &format!("{GOALS}/G-1/checks/{key}/findings"),
+        json!({"verdict": "pass", "evidence": ev, "wording_version": wording}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+}
+
+async fn record_two_historical_updates(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    goal_id: &str,
+) {
+    post_check_pass(server, person, "C-1", 1, "https://ci.example.com/runs/1").await;
+    call(
+        server,
+        agent,
+        "add_goal_update",
+        json!({"goal_id": goal_id, "headline": "First check passes", "health": "on_track"}),
+    )
+    .await;
+    let r1 = list_page(server, person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(r1["latest_update"]["checks_passed"], 1);
+    assert_eq!(r1["latest_update"]["checks_total"], 2);
+    request(
+        server,
+        person,
+        Method::PATCH,
+        &format!("{GOALS}/G-1"),
+        json!({"version": 1, "checks": [{"wording": "C3 works"}]}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    post_check_pass(server, person, "C-2", 1, "https://ci.example.com/runs/2").await;
+    call(
+        server,
+        agent,
+        "add_goal_update",
+        json!({"goal_id": goal_id, "headline": "Second check passes", "health": "on_track"}),
+    )
+    .await;
+    let r2 = list_page(server, person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(r2["latest_update"]["checks_passed"], 2);
+    assert_eq!(r2["latest_update"]["checks_total"], 3);
+    post_check_pass(server, person, "C-3", 2, "https://ci.example.com/runs/3").await;
+}
+
+async fn assert_historical_update_counts(server: &Server, person: &Value) {
+    let read = list_page(server, person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read["latest_update"]["checks_passed"], 2);
+    assert_eq!(read["latest_update"]["checks_total"], 3);
+    let history = list_page(server, person, &format!("{GOALS}/G-1/history"), &[]).await;
+    let events: Vec<&Value> = history["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|chapter| chapter["events"].as_array().unwrap())
+        .collect();
+    let mut updates: Vec<_> = events
+        .iter()
+        .filter(|e| e["kind"] == "update")
+        .copied()
+        .collect();
+    updates.sort_by_key(|e| e["at"].as_str().unwrap().to_owned());
+    assert_eq!(updates.len(), 2, "{events:?}");
+    assert_eq!(
+        (&updates[0]["checks_passed"], &updates[0]["checks_total"]),
+        (&json!(1), &json!(2))
+    );
+    assert_eq!(
+        (&updates[1]["checks_passed"], &updates[1]["checks_total"]),
+        (&json!(2), &json!(3))
+    );
+    assert!(
+        events
+            .iter()
+            .filter(|e| e["kind"] != "update")
+            .all(|e| e.get("checks_passed").is_none() && e.get("checks_total").is_none())
+    );
+}
+
+async fn assert_not_yet_follow_through_flow(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    (goal_id, c2_id, agent_id): (&str, &str, &str),
+) {
+    request(
+        server,
+        person,
+        Method::POST,
+        &format!("{GOALS}/G-1/not-yet"),
+        json!({"reason": "Double check C2"}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    for read in [
+        list_page(server, person, &format!("{GOALS}/G-1"), &[]).await,
+        list_page(server, person, GOALS, &[]).await["items"][0].clone(),
+    ] {
+        assert!(
+            read["confirmation"]["not_yet"]["after_action"].is_null(),
+            "{read}"
+        );
+    }
+    let verifier = authorize_for(server, person, "Verifier").await;
+    call(server, &verifier, "join_goal", json!({"goal_id": goal_id})).await;
+    call(
+        server,
+        &verifier,
+        "add_finding",
+        json!({"goal_id": goal_id, "check_id": c2_id, "verdict": "fail"}),
+    )
+    .await;
+    assert!(
+        list_page(server, person, &format!("{GOALS}/G-1"), &[]).await["confirmation"]["not_yet"]
+            ["after_action"]
+            .is_null()
+    );
+    call(
+        server,
+        agent,
+        "add_goal_update",
+        json!({"goal_id": goal_id, "headline": "Re-checking C2", "health": "on_track"}),
+    )
+    .await;
+    for read in [
+        list_page(server, person, &format!("{GOALS}/G-1"), &[]).await,
+        list_page(server, person, GOALS, &[]).await["items"][0].clone(),
+    ] {
+        let action = &read["confirmation"]["not_yet"]["after_action"];
+        assert_eq!(action["kind"], "update", "{read}");
+        assert_eq!(action["by"]["id"], agent_id, "{read}");
+    }
 }

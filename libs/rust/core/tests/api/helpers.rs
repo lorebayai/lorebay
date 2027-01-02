@@ -375,7 +375,14 @@ pub async fn notification_reads(
     requests: &[Uuid],
 ) -> Result<HashMap<Uuid, RequestNotificationRead>> {
     let tx = begin_read(&fixture.database).await?;
-    let reads = request_notifications_in(&tx, reader, "https://lorebay.example", requests).await?;
+    let catalogs = lorebay_messages::Catalogs::new(&[&lorebay_core::MESSAGES, &messages::MESSAGES]);
+    let reads = request_notifications_in(
+        &tx,
+        reader,
+        ("https://lorebay.example", &catalogs),
+        requests,
+    )
+    .await?;
     tx.commit().await?;
     Ok(reads)
 }
@@ -560,6 +567,7 @@ pub struct Gates {
     pub renderer_kinds: Vec<PreviewKind>,
     pub hash_key: Option<lorebay_types::HashKey>,
     pub request_kinds: lorebay_core::RequestKinds,
+    pub catalogs: Option<Arc<Catalogs>>,
     pub decision_pages: lorebay_core::DecisionPages,
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
     pub person_time_zones: Option<Arc<dyn lorebay_core::PersonTimeZones>>,
@@ -1471,6 +1479,7 @@ pub async fn delete(
                     version,
                     reason: "No longer needed".into(),
                     confirm: true,
+                    confirmation: None,
                 },
             )
             .await
@@ -1664,23 +1673,7 @@ pub fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
     LibraryState::new(settings, test_interfaces(database, gates)).unwrap()
 }
 
-fn test_settings(gates: &mut Gates) -> LibrarySettings {
-    let request_kinds = take(&mut gates.request_kinds);
-    let mut core = gates.core.take().unwrap_or_default();
-    if let Some(tasks) = gates.task_timers.take() {
-        core.tasks = tasks;
-    }
-    if let Some(texts) = gates.texts.take() {
-        core.texts = texts;
-    }
-    core.paces = gates.paces.take().unwrap_or(core.paces);
-    if let Some(reminder) = gates.request_reminder.take() {
-        core.requests.remind_after = reminder;
-    }
-    if let Some(kept) = gates.changes_kept.take() {
-        core.changes_kept = kept;
-    }
-    core.report_wait = gates.report_wait.take().unwrap_or(core.report_wait);
+fn test_surfaces(gates: &mut Gates) -> HashSet<lorebay_types::Surface> {
     let mut surfaces = HashSet::from([
         lorebay_core::SHORT_LINKS_SURFACE,
         lorebay_core::COMMENTS_SURFACE,
@@ -1700,13 +1693,37 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         surfaces.insert(lorebay_core::SEEN_STATE_SURFACE);
     }
     surfaces.extend(take(&mut gates.surfaces));
-    LibrarySettings::builder()
-        .catalogs(Arc::new(Catalogs::new(&[
+    surfaces
+}
+
+fn test_settings(gates: &mut Gates) -> LibrarySettings {
+    let request_kinds = take(&mut gates.request_kinds);
+    let mut core = gates.core.take().unwrap_or_default();
+    if let Some(tasks) = gates.task_timers.take() {
+        core.tasks = tasks;
+    }
+    if let Some(texts) = gates.texts.take() {
+        core.texts = texts;
+    }
+    core.paces = gates.paces.take().unwrap_or(core.paces);
+    if let Some(reminder) = gates.request_reminder.take() {
+        core.requests.remind_after = reminder;
+    }
+    if let Some(kept) = gates.changes_kept.take() {
+        core.changes_kept = kept;
+    }
+    core.report_wait = gates.report_wait.take().unwrap_or(core.report_wait);
+    let surfaces = test_surfaces(gates);
+    let catalogs = gates.catalogs.take().unwrap_or_else(|| {
+        Arc::new(Catalogs::new(&[
             &lorebay_problem::MESSAGES,
             &lorebay_http::MESSAGES,
             &lorebay_core::MESSAGES,
             &messages::MESSAGES,
-        ])))
+        ]))
+    });
+    LibrarySettings::builder()
+        .catalogs(catalogs)
         .released(
             lorebay_types::Released::builder()
                 .surfaces(surfaces)
@@ -2053,6 +2070,7 @@ pub async fn delete_file_version(
             version: 1,
             reason: "No longer needed".into(),
             confirm: true,
+            confirmation: None,
         },
     )
     .await
@@ -2075,8 +2093,9 @@ pub async fn preview_delete(
                 },
                 lorebay_core::FileVersionDeletion {
                     version,
-                    reason: "No longer needed".into(),
+                    reason: String::new(),
                     confirm: false,
+                    confirmation: None,
                 },
             )
             .await

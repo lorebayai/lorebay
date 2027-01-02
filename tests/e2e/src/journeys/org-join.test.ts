@@ -162,9 +162,10 @@ async function checkOfflineAndConnectOffer(page: Page) {
   await page.context().setOffline(false);
   await codex.click();
   await expect(
-    page
-      .getByRole("dialog", { name: "Connect Codex", exact: true })
-      .getByRole("button", { name: "Copy message", exact: true }),
+    page.getByRole("heading", { name: /Connect .*your first space/u }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Copy", exact: true }),
   ).toBeVisible();
 }
 

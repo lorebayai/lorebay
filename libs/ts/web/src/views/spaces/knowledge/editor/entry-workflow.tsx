@@ -81,6 +81,7 @@ import {
   type Draft,
 } from "./entry-draft";
 import { EntryEditor, type EntryConflict } from "./entry-editor";
+import type { InlineUploadState } from "../../tasks/task-page/add-file";
 import css from "./entry-workflow.module.css";
 
 export interface EntryVersion {
@@ -894,6 +895,9 @@ export type EntryEditorPageProps = SceneNavigation & {
   hasSavedDraft?: boolean;
   onDeleteDraft?: () => void;
   waitingBand?: ReactNode;
+  attachmentUpload?: InlineUploadState;
+  onRetryAttachment?: () => void;
+  onAttachmentChange?: (file?: File) => void;
 };
 
 export function EditorWaitingBand({
@@ -994,6 +998,9 @@ export function EntryEditorPage({
   hasSavedDraft = false,
   onDeleteDraft,
   waitingBand,
+  attachmentUpload,
+  onRetryAttachment,
+  onAttachmentChange,
   ...scope
 }: EntryEditorPageProps) {
   const t = useTranslations();
@@ -1066,6 +1073,9 @@ export function EntryEditorPage({
       hasSavedDraft={hasSavedDraft}
       onDeleteDraft={onDeleteDraft}
       waitingBand={waitingBand}
+      attachmentUpload={attachmentUpload}
+      onRetryAttachment={onRetryAttachment}
+      onAttachmentChange={onAttachmentChange}
       folderHue={hue}
       removedSecrets={removedSecrets}
       conflict={conflict}
@@ -1141,6 +1151,7 @@ export type EntryEditorActionsProps = {
   restriction?: string;
   conflict?: boolean;
   removed?: boolean;
+  busy?: boolean;
   submitLabel?: string;
   allowUnchanged?: boolean;
   onClose: (dirty: boolean) => void;
@@ -1193,6 +1204,7 @@ export function EntryEditorActions({
   restriction,
   conflict,
   removed,
+  busy = false,
   submitLabel,
   allowUnchanged = false,
   onClose,
@@ -1206,6 +1218,7 @@ export function EntryEditorActions({
       icon={X}
       className={css.editorClose}
       label={t("web.library.history.closeEditor")}
+      disabled={busy}
       onClick={() => {
         onClose(dirty);
       }}
@@ -1220,6 +1233,7 @@ export function EntryEditorActions({
       form={formId}
       data-confirm="publish"
       disabled={
+        busy ||
         !(dirty || allowUnchanged) ||
         !draft.name.trim() ||
         !draft.summary.trim() ||

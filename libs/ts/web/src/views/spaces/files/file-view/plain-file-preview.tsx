@@ -252,6 +252,7 @@ export function PlainPreviewViewer({
   data,
   actions,
   file,
+  onLoadFailed,
 }: {
   data: PlainFilePreview;
   actions?: PlainPreviewActions;
@@ -262,6 +263,7 @@ export function PlainPreviewViewer({
     description?: string;
     hiddenRuns?: number;
   };
+  onLoadFailed?: (failed: boolean) => void;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -318,13 +320,18 @@ export function PlainPreviewViewer({
         strip={strip}
         renew={actions?.renew}
         onFailure={() => {
-          if (!strip) setFailedImage({ address, path });
+          if (!strip) {
+            setFailedImage({ address, path });
+            if (part === "display" || part === "still") onLoadFailed?.(true);
+          }
         }}
         onLoad={
           strip
             ? undefined
             : () => {
                 setFailedImage(undefined);
+                if (part === "display" || part === "still")
+                  onLoadFailed?.(false);
               }
         }
       />

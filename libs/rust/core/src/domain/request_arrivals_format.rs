@@ -31,6 +31,7 @@ use super::request_decide::decision_outcome;
 use super::request_not_me::decision_noun;
 use super::short_links::{LinkKind, request_short_link, short_link};
 use super::spaces::space_address;
+use super::stored_reason::decode_request_prompt;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
 /// A finding that changed its check's state, with the check's number.
@@ -196,7 +197,7 @@ pub(super) fn format_handoff(
         .map(|number| format_key(KeyKind::Request, number));
     let address = request_web_address(lookups, request, key.as_deref());
     let shared = lookups.audience == RequestAudience::SharedChannel;
-    let label = request_name(request);
+    let label = request_name(request, &lookups.settings.catalogs);
     let waits_on = person_if_private(shared, assignment.to_person_id, lookups.names)?;
     let from = person_if_private(shared, assignment.from_person_id, lookups.names)?;
     let by = person_if_private(shared, assignment.by_person_id, lookups.names)?;
@@ -238,12 +239,15 @@ pub(super) fn format_handoff(
 }
 
 /// What words call a request: its key, else a server request's own words in quotation marks.
-pub(super) fn request_name(request: &space_person_request::Model) -> Option<String> {
+pub(super) fn request_name(
+    request: &space_person_request::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Option<String> {
     if let Some(number) = request.number {
         return Some(format_key(KeyKind::Request, number));
     }
     request.host_kind.as_ref()?;
-    let words = request.prompt.as_deref()?;
+    let words = decode_request_prompt(request, catalogs)?.text;
     Some(format!("\u{201c}{words}\u{201d}"))
 }
 
@@ -273,7 +277,7 @@ pub(super) fn format_withdrawal(
             |address| format!("A request was withdrawn · open in Lorebay: {address}"),
         )
     } else {
-        let label = request_name(request);
+        let label = request_name(request, &lookups.settings.catalogs);
         let label = label.as_deref().unwrap_or("The request");
         let reason = withdrawal_reason(request, &lookups.settings.catalogs)
             .map(|reason| reason.english())
@@ -324,7 +328,7 @@ pub(super) fn format_taken_back(
             |address| format!("A decision was taken back · open in Lorebay: {address}"),
         )
     } else {
-        let label = request_name(request);
+        let label = request_name(request, &lookups.settings.catalogs);
         let label = label.as_deref().unwrap_or("The request");
         let label = relay_change_label(label, relay);
         let noun = decision_noun(
@@ -502,6 +506,39 @@ pub(super) fn format_cancellation(
         ArrivalItem::builder()
             .id(row.id.to_string())
             .kind("cancellation")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .short_link(private_task_short_link(lookups, task))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+pub(super) fn format_blocker_removed(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let blocker = lookups.tasks.get(&row.source_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A task's canceled blocker was removed · open in Lorebay: {address}")
+    } else {
+        let actor = row
+            .actor_person_id
+            .and_then(|id| lookups.names.get(&id.to_string()))
+            .map_or("Someone", String::as_str);
+        let blocker_key = format_key(KeyKind::Task, blocker.number);
+        format!("{actor} took {blocker_key} out of what {key} waits for.")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("blocker_removed")
             .task_id(Some(encode_task_id(task.random_id)))
             .key((!shared).then_some(key))
             .address(Some(address))
@@ -903,10 +940,10 @@ pub(super) fn format_goal_notice(
     let words = if lookups.audience == RequestAudience::SharedChannel {
         let what = match kind {
             "goal_returned" => "A goal returned to Proposed",
-            "goal_achieved" => "A goal was achieved",
+            "goal_achieved" => "A goal was reached",
             "goal_changed" => "A goal changed",
             "goal_reopened" => "A goal was reopened",
-            "goal_not_yet" => "A goal isn't achieved yet",
+            "goal_not_yet" => "A goal isn't reached yet",
             "goal_acknowledged" => "A blocked goal was acknowledged",
             "goal_answered" => "A blocked goal received a reply",
             "goal_ready" => "A goal is ready to confirm",
@@ -1041,7 +1078,7 @@ fn achieved_words(goal_key: &str, task_key: Option<&str>, actor: &str) -> String
         || "Stop working on it".to_owned(),
         |task| format!("Finish or cancel {task}"),
     );
-    format!("{actor} confirmed {goal_key} achieved. {next}; nothing new is filed under {goal_key}.")
+    format!("{actor} confirmed {goal_key} reached. {next}; nothing new is filed under {goal_key}.")
 }
 
 fn not_yet_words(goal_key: &str, reason: &str, actor: &str) -> String {
@@ -1056,7 +1093,7 @@ fn ready_words(goal_key: &str, count: usize, owner: &str, link: &str) -> String 
     } else {
         format!("All {count} checks of {goal_key} pass independently.")
     };
-    format!("{lead} {owner} confirms it's achieved, or answers Not yet, at {link}.")
+    format!("{lead} {owner} confirms it's reached, or answers Not yet, at {link}.")
 }
 
 fn dropped_words(
@@ -1224,7 +1261,7 @@ fn answer_words(
     request: &space_person_request::Model,
     lookups: &ArrivalLookups<'_>,
 ) -> String {
-    let name = request_name(request);
+    let name = request_name(request, &lookups.settings.catalogs);
     let label = name.as_deref().unwrap_or("The request");
     match request.kind.as_str() {
         "knowledge" => knowledge_answer_words(row, request, label, lookups),
@@ -1257,7 +1294,7 @@ fn answer_words(
                     None => format!("{label} dismissed by {decider} {channel} at {time}"),
                 }
             } else {
-                let outcome = decision_outcome(request);
+                let outcome = decision_outcome(request, &lookups.settings.catalogs);
                 format!("{label} answered by {decider} {channel} at {time}: '{outcome}'")
             }
         }),
@@ -1670,6 +1707,7 @@ mod tests {
             not_yet_reason: None,
             not_yet_at: None,
             not_yet_by: None,
+            not_yet_check_id: None,
             health: None,
             health_rules: None,
             health_due_at: None,

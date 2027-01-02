@@ -300,7 +300,11 @@ impl GoalExportBatch {
     }
 
     fn write_not_yet(&self, md: &mut String, row: &goal::Model) -> Result<()> {
-        if row.not_yet_reason.is_none() && row.not_yet_at.is_none() && row.not_yet_by.is_none() {
+        if row.not_yet_reason.is_none()
+            && row.not_yet_at.is_none()
+            && row.not_yet_by.is_none()
+            && row.not_yet_check_id.is_none()
+        {
             return Ok(());
         }
         let line = match (row.not_yet_at, row.not_yet_by) {
@@ -612,6 +616,7 @@ fn goal_data(row: &goal::Model, key: &str) -> Value {
         "not_yet_reason": row.not_yet_reason,
         "not_yet_at": row.not_yet_at,
         "not_yet_by": row.not_yet_by,
+        "not_yet_check_id": row.not_yet_check_id,
     })
 }
 

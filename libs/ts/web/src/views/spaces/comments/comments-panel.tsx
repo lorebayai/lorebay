@@ -161,6 +161,7 @@ export function scrollResultComments(heading: HTMLElement, phone: boolean) {
 function DraftComposer({
   record,
   layout,
+  overlay,
   phone,
   replyTo,
   onCancelReply,
@@ -170,6 +171,7 @@ function DraftComposer({
 }: CommentThreadComposerProps & {
   record: RecordComments;
   layout: Layout;
+  overlay: boolean;
   phone: boolean;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -213,7 +215,7 @@ function DraftComposer({
         onSend
           ? async ({ text, ...metadata }) => {
               await submit(() => onSend(text, metadata));
-              if (layout === "result" && !phone) {
+              if (layout === "result" && !overlay && !phone) {
                 requestAnimationFrame(() => {
                   const form = field.current?.form;
                   if (form?.contains(form.ownerDocument.activeElement))
@@ -233,10 +235,12 @@ function DraftComposer({
 function CommentsBody({
   record,
   layout,
+  overlay,
   phone,
 }: {
   record: RecordComments;
   layout: Layout;
+  overlay: boolean;
   phone: boolean;
 }) {
   const t = useTranslations();
@@ -273,7 +277,7 @@ function CommentsBody({
   return (
     <CommentThread
       key={`${record.namespaceId}:${record.recordId}:${record.viewerId ?? ""}`}
-      className={layout === "result" ? css.resultThread : undefined}
+      className={layout === "result" && !overlay ? css.resultThread : undefined}
       variant={phone ? "phone" : "embedded"}
       comments={record.comments}
       totalCount={commentCount(record)}
@@ -330,7 +334,7 @@ function CommentsBody({
         <DraftComposer
           key={props.replyTo?.id ?? "root"}
           {...props}
-          {...{ record, layout, phone }}
+          {...{ record, layout, overlay, phone }}
         />
       )}
     />
@@ -340,6 +344,7 @@ function CommentsBody({
 export function CommentsPanel({
   record,
   layout,
+  overlay: overlayProp,
   phone,
   labelId,
   autoFocus,
@@ -351,6 +356,8 @@ export function CommentsPanel({
 }: {
   record: RecordComments;
   layout: Layout;
+  /** Renders in a drawer/sheet even for result comments. */
+  overlay?: boolean;
   phone: boolean;
   labelId?: string;
   autoFocus?: boolean;
@@ -366,7 +373,7 @@ export function CommentsPanel({
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const overlay = layout !== "result";
+  const overlay = overlayProp ?? layout !== "result";
   useLayoutEffect(() => {
     if (autoFocus && !overlay && !record.linkedCommentId) {
       heading.current?.focus({ preventScroll: true });
@@ -386,7 +393,7 @@ export function CommentsPanel({
           />
         </div>
       )}
-      <CommentsBody {...{ record, layout, phone }} />
+      <CommentsBody {...{ record, layout, overlay, phone }} />
     </div>
   );
   const dismissAndClose = onClose

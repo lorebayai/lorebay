@@ -49,9 +49,15 @@ function PhotoStage(props: PhotoExampleProps) {
 
 function Organization({
   uploaded = false,
+  uploading = false,
+  error,
+  retryable = false,
   worst = false,
 }: {
   uploaded?: boolean;
+  uploading?: boolean;
+  error?: string;
+  retryable?: boolean;
   worst?: boolean;
 }) {
   return (
@@ -64,7 +70,12 @@ function Organization({
             defaultValue={worst ? longOrganization.name : world.org.name}
           />
         </Field>
-        <LogoExample state={uploaded ? "uploaded" : undefined} worst={worst} />
+        <LogoExample
+          state={uploading ? "uploading" : uploaded ? "uploaded" : undefined}
+          initialError={error}
+          retryable={retryable}
+          worst={worst}
+        />
       </div>
     </Stage>
   );
@@ -87,6 +98,14 @@ export const ProfileError: Story = {
 };
 
 export const OrganizationEmpty: Story = { render: () => <Organization /> };
+
+export const OrganizationUploading: Story = {
+  render: () => <Organization uploading />,
+};
+
+export const OrganizationNoConnection: Story = {
+  render: () => <Organization uploaded error="No connection" retryable />,
+};
 
 export const OrganizationUploaded: Story = {
   render: () => <Organization uploaded />,

@@ -29,6 +29,13 @@
         --editor-gutter
       );
   }
+
+  .editor > header {
+    --knowledge-pane-gutter: var(--space-2xl);
+    --knowledge-pane-width: calc(
+      var(--knowledge-pane-reading-width) + 2 * var(--space-2xl)
+    );
+  }
 }
 
 .editorIdentity {

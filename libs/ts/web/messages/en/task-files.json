@@ -1,5 +1,6 @@
 {
   "add": "Add a file",
+  "empty": "No files yet",
   "dropEmpty": "Drop a file here, or choose one",
   "sendingProgress": "Sending {name}",
   "renamed": "{original} was added as {name}",

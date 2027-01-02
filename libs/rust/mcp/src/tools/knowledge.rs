@@ -473,7 +473,7 @@ impl Ask {
             return arguments.ask_input().map(Self::Offer);
         }
         if name == ToolName::AskQuestion {
-            return arguments.ask_input().map(Self::Question);
+            return arguments.question_input().map(Self::Question);
         }
         if arguments.optional_string("operation").is_some() {
             return arguments.ask_input_with_goal().map(Self::Control);

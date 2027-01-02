@@ -45,6 +45,26 @@
   height: var(--space-icon-sm);
 }
 
+.mark[data-size="picker"] {
+  padding: 0;
+  vertical-align: middle;
+}
+
+.mark[data-size="picker"] > .glyph {
+  width: var(--harness-logo-picker-size);
+  height: var(--harness-logo-picker-size);
+}
+
+.mark[data-size="title"] {
+  padding: 0;
+  vertical-align: -0.06em;
+}
+
+.mark[data-size="title"] > .glyph {
+  width: var(--harness-logo-title-size);
+  height: var(--harness-logo-title-size);
+}
+
 .mark.trigger {
   position: relative;
   appearance: none;

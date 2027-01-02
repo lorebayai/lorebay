@@ -65,6 +65,7 @@ import type {
   FileAction,
   FileAddress,
   FileCopy,
+  FileDeletePreviewState,
   FileViewRecord,
 } from "../views/spaces/files/file-view/file-record";
 import { useFileSession, type FileSession } from "./space-file-session";
@@ -117,6 +118,28 @@ function comparisonFiles(state: string): FileViewRecord[] {
           first.title,
           ...world.tasks.slice(0, 5).map((task) => task.title),
         ].join(" · "),
+      },
+      ...files.slice(1),
+    ];
+  }
+  if (state === "deleted-version-gone") {
+    return [
+      {
+        ...first,
+        versions: first.versions.map((copy) =>
+          copy.number === 2
+            ? {
+                ...copy,
+                source: undefined,
+                picture: undefined,
+                deleted: {
+                  by: sharedFrame.viewer.name,
+                  date: "Nov 25",
+                  reason: "Wrong prices",
+                },
+              }
+            : copy,
+        ),
       },
       ...files.slice(1),
     ];
@@ -480,7 +503,7 @@ function FileRecordStory({
     const suffix =
       state === "older-version"
         ? "?v=1"
-        : state === "restore-deleted-latest"
+        : state === "restore-deleted-latest" || state === "deleted-version-gone"
           ? "?v=2"
           : state.startsWith("compare")
             ? "?compare=1..2"
@@ -511,10 +534,28 @@ function FileRecordStory({
     status === "no-access" ||
     !address.record ||
     commentStory?.comments?.record.unavailableLink;
-  const readOnly = context?.readOnly ?? state === "read-only";
+  const readOnly =
+    context?.readOnly ??
+    (state === "read-only" ||
+      state === "delete-version-held" ||
+      state === "delete-version-archived-owner" ||
+      state === "delete-version-archived-admin");
+  const archived =
+    state === "delete-version-archived-owner" ||
+    state === "delete-version-archived-admin";
   const originAuthority: TaskAuthority = context?.authority ?? {
-    name: world.me.name,
-    role: "Owner",
+    name:
+      state === "delete-version-archived-admin"
+        ? (world.people[1]?.name ?? world.me.name)
+        : state === "delete-version-contributor"
+          ? (world.people[2]?.name ?? world.me.name)
+          : world.me.name,
+    role:
+      state === "delete-version-archived-admin"
+        ? "Admin"
+        : state === "delete-version-contributor"
+          ? "Contributor"
+          : "Owner",
     writable: !readOnly,
   };
   const viewer = commentStory?.viewer.name ?? originAuthority.name;
@@ -547,7 +588,8 @@ function FileRecordStory({
   const authority = { ...originAuthority, role: access.role };
   const canContribute = authority.role !== "Viewer";
   const lead = authority.role === "Owner" || authority.role === "Admin";
-  const canAlterVersions = lead && !context?.entryAttachment;
+  const canAlterVersions =
+    !context?.entryAttachment && (archived ? authority.role === "Owner" : lead);
   const canReport = !readOnly && status === "ready";
   const canWrite =
     authority.writable && canContribute && !readOnly && status === "ready";
@@ -558,7 +600,11 @@ function FileRecordStory({
   const [dialog, setDialog] = useState<FileViewProps["dialog"]>(() => {
     const file = sourceFiles.find(({ id }) => id === address.record);
     const action =
-      state === "delete-version"
+      state === "delete-version" ||
+      state === "delete-version-empty" ||
+      state === "delete-version-full" ||
+      state === "delete-version-held" ||
+      state === "delete-version-archived-owner"
         ? ({ kind: "delete", version: 2 } as const)
         : state === "remove-attachment"
           ? ({ kind: "remove" } as const)
@@ -869,7 +915,7 @@ function FileRecordStory({
       subject.spaceId !== spaceId ||
       subject.recordId !== file.id ||
       ("version" in action && subject.version !== action.version) ||
-      !canWrite ||
+      (!canWrite && action.kind !== "delete") ||
       file.removed ||
       (action.kind === "delete" && (!canAlterVersions || !words.trim())) ||
       (action.kind === "restore" && !canRestore(file)) ||
@@ -1213,12 +1259,67 @@ function FileRecordStory({
       );
   }
 
+  const deleteVersion =
+    dialog?.action.kind === "delete" ? dialog.action.version : undefined;
+  const storyDeletePreview: FileDeletePreviewState | undefined =
+    deleteVersion !== undefined
+      ? {
+          status: "ready",
+          confirmation: "sample-confirmation",
+          preview: {
+            number: deleteVersion,
+            size: 148_000,
+            createdAt: "2026-11-18T14:00:00Z",
+            checks:
+              state === "delete-version-empty"
+                ? []
+                : (record?.checks ?? []).slice(0, 1).map((check, idx) => ({
+                    id: check.id,
+                    goal: `G-${String(idx + 1)}`,
+                    check: `C-${String(idx + 1)}`,
+                    goalTitle: record?.goal?.title ?? world.goals[0]?.name,
+                    checkWording: check.title,
+                  })),
+            results:
+              state === "delete-version-empty" || !record?.task
+                ? []
+                : [
+                    {
+                      taskId: record.task.key,
+                      task: record.task.key,
+                      taskTitle: record.task.title,
+                      version: 1,
+                    },
+                  ],
+            pins:
+              state === "delete-version-empty"
+                ? []
+                : state === "delete-version-full"
+                  ? [
+                      {
+                        id: "pin-1",
+                        place: 1,
+                        byName: world.me.name,
+                      },
+                    ]
+                  : (record?.pins ?? [])
+                      .filter((pin) => pin.version === deleteVersion)
+                      .map((pin, idx) => ({
+                        id: `pin-${String(idx + 1)}`,
+                        place: idx + 1,
+                        byName: pin.by,
+                      })),
+          },
+        }
+      : undefined;
   const view = (
     <FileView
       navigation={fileNavigation}
       namespace={world.org.slug}
       spaceId={spaceId}
       spaceSlug={matchRoute(spaceHref)?.params.space ?? spaceId}
+      spaceName={spaceName}
+      deletePreview={storyDeletePreview}
       fileComments={commentStory?.comments}
 
       phone={phone}

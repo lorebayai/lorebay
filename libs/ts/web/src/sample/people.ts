@@ -459,7 +459,8 @@ export function rosterSample(mode: string): AgentRecord[] {
         };
       return record;
     });
-  if (mode === "no-agents" || mode === "empty-account") return [];
+  if (mode === "no-agents" || mode === "none-yet" || mode === "empty-account")
+    return [];
   if (mode === "first-agent") return [moss];
   if (mode === "roster-threshold" || mode === "no-match")
     return [
@@ -692,3 +693,116 @@ export const stressAgents: readonly HomeAgent[] = [
     state: index % 3 ? "Working" : "Idle",
   })),
 ];
+
+export const singleWorkingAgent: AgentRecord = {
+  id: cedar.id,
+  name: cedar.name,
+  harness: "codex",
+  vendor: "Codex",
+  tone: "tint-1",
+  spaces: agentSpaces.slice(0, 1),
+  connection: "live",
+  status: "Working",
+  statusLabel: "Working",
+  line: "",
+  task: {
+    key: "T-19",
+    title: "Write the launch mail for 1,200 crew",
+    spaceId: agentSpaces[0].id,
+    spaceName: agentSpaces[0].name,
+    href: routePath("task", {
+      namespace: world.org.slug,
+      space: "crew",
+      key: "T-19",
+    }),
+  },
+  finishedTasks: [
+    {
+      id: "fin-1",
+      key: "T-18",
+      title: "Launch FAQ",
+      spaceId: agentSpaces[0].id,
+      spaceName: agentSpaces[0].name,
+      href: routePath("task", {
+        namespace: world.org.slug,
+        space: "crew",
+        key: "T-18",
+      }),
+      endedAt: "2027-01-02T09:00:00Z",
+    },
+    {
+      id: "fin-2",
+      key: "T-17",
+      title: "Press note",
+      spaceId: agentSpaces[0].id,
+      spaceName: agentSpaces[0].name,
+      href: routePath("task", {
+        namespace: world.org.slug,
+        space: "crew",
+        key: "T-17",
+      }),
+      endedAt: "2027-01-01T14:00:00Z",
+    },
+    {
+      id: "fin-3",
+      key: "T-16",
+      title: "Test results",
+      spaceId: agentSpaces[0].id,
+      spaceName: agentSpaces[0].name,
+      href: routePath("task", {
+        namespace: world.org.slug,
+        space: "crew",
+        key: "T-16",
+      }),
+      endedAt: "2026-12-28T11:00:00Z",
+    },
+  ],
+  signsIn: [],
+};
+
+export const singleNewAgent: AgentRecord = {
+  id: cedar.id,
+  name: cedar.name,
+  harness: "codex",
+  vendor: "Codex",
+  tone: "tint-1",
+  spaces: agentSpaces.slice(0, 1),
+  connection: "live",
+  status: "Idle",
+  statusLabel: "Idle",
+  line: "",
+  finishedTasks: [],
+  signsIn: [],
+};
+
+export const singleIdleAgent: AgentRecord = {
+  ...singleWorkingAgent,
+  status: "Idle",
+  statusLabel: "Idle",
+  task: undefined,
+};
+
+export const singleLongAgent: AgentRecord = {
+  ...singleWorkingAgent,
+  name: stressNames[0],
+  task: {
+    key: "T-42",
+    title:
+      "Coordinate regional launch readiness updates across all partner teams before Tuesday’s briefing",
+    spaceId: agentSpaces[0].id,
+    spaceName: stressNames[0],
+    href: routePath("task", {
+      namespace: world.org.slug,
+      space: "crew",
+      key: "T-42",
+    }),
+  },
+};
+
+export const singleNeedsSignInAgent: AgentRecord = {
+  ...singleNewAgent,
+  connection: "expired",
+  connectionLabel: "Needs sign-in",
+  status: "Idle",
+  statusLabel: "Idle",
+};

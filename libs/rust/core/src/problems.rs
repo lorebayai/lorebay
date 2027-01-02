@@ -766,7 +766,9 @@ impl crate::GoalError {
             Self::NotFound | Self::Tenant(TenantError::NotFound) => {
                 refusal("not_found.generic", 404, "Not found", 4, self.message())
             }
-            Self::DropPreview { preview, .. } => {
+            Self::DropPreview {
+                preview, effects, ..
+            } => {
                 let mut problem = lorebay_http::validation_failed(vec![
                     InvalidField::builder()
                         .field("confirm")
@@ -776,6 +778,14 @@ impl crate::GoalError {
                 ]);
                 let lines = preview.iter().cloned().map(PreviewItem::Line);
                 problem.preview = Some(lines.collect());
+                if let Ok(value) = serde_json::to_value(effects)
+                    && let Ok(members) = ProblemMembers::try_from(serde_json::Map::from_iter([(
+                        "effects".into(),
+                        value,
+                    )]))
+                {
+                    problem.members = members;
+                }
                 problem
             }
             Self::File(_) => return None,
@@ -894,6 +904,13 @@ impl crate::PersonRequestError {
                 proposal,
                 difference,
             } => proposal_changed_problem(proposal, difference),
+            Self::WordsRemoved(_) => Some(refusal(
+                "request.words_removed",
+                409,
+                "Question removed",
+                1,
+                self.message(),
+            )),
             _ => None,
         }
     }

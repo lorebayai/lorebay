@@ -350,9 +350,11 @@ function resolvedTaskTitle(
 ): string | undefined {
   if (!item.current_task) return undefined;
   return (
+    item.current_task.title ||
     facts?.taskTitles[
       taskTitleKey(item.current_task.space.id, item.current_task.key)
-    ] ?? item.current_task.key
+    ] ||
+    item.current_task.key
   );
 }
 
@@ -894,6 +896,7 @@ export function agentRow(
           key: item.current_task.key,
           title: resolvedTaskTitle(item, facts) ?? item.current_task.key,
           spaceId: item.current_task.space.id,
+          spaceName: item.current_task.space.name,
           href: basedRouteHref(webBase, "task", {
             namespace: namespaceSlug,
             space: item.current_task.space.slug,
@@ -901,6 +904,23 @@ export function agentRow(
           }),
         }
       : undefined,
+    finishedTasks: item.finished_tasks.map((finished) => ({
+      id: finished.task_id,
+      key: finished.key,
+      title:
+        finished.title ||
+        facts?.taskTitles[taskTitleKey(finished.space.id, finished.key)] ||
+        finished.key,
+      spaceId: finished.space.id,
+      spaceName: finished.space.name,
+      href: basedRouteHref(webBase, "task", {
+        namespace: namespaceSlug,
+        space: finished.space.slug,
+        key: finished.key,
+      }),
+      endedAt: finished.ended_at,
+    })),
+    awaitingFirstSpace: item.awaiting_first_space,
     signsIn: item.sign_ins.map((signIn) => ({
       id: signIn.id,
       tool: oauthToolLabel(signIn.tool, t),
@@ -1313,11 +1333,8 @@ export function defaultJoinSpace(
     const b = one.joined_at ?? "";
     return a === b ? 0 : a < b ? -1 : 1;
   });
-  return (
-    (connectSpaceId
-      ? writable.find(({ id }) => id === connectSpaceId)
-      : undefined) ??
-    joinedLast ??
-    memberSpaces[0]
-  );
+  const requested = connectSpaceId
+    ? memberSpaces.find(({ id }) => id === connectSpaceId)
+    : undefined;
+  return requested ?? joinedLast ?? memberSpaces[0];
 }

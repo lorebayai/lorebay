@@ -448,6 +448,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::DeleteTenant
             | WriteOperation::DeleteUnusedClients
             | WriteOperation::CancelTask
+            | WriteOperation::RemoveTaskBlocker
             | WriteOperation::ChangeAccountStop
             | WriteOperation::ChangeLapsedClaims
             | WriteOperation::ChangeQuietFlags

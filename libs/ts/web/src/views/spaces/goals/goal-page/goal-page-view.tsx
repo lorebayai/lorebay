@@ -36,7 +36,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Ellipsis,
   MessageSquare,
 } from "lucide-react";
@@ -92,7 +91,10 @@ export interface GoalPageViewProps extends SceneNavigation {
   spaceName?: string;
   backHref?: string;
   dateLabel?: string;
+  /** The day an open period's successor starts, as shown. */
+  repeatsOn?: string;
   periods?: readonly StandingPeriod[];
+  periodUnit?: string;
   tasksCount?: number;
   readyInfo?: GoalReadyInfo;
   liveSpendLines?: readonly string[];
@@ -115,7 +117,15 @@ export interface GoalPageViewProps extends SceneNavigation {
   commentCount?: number;
   onComments?: () => void;
   menu?: readonly {
-    id?: "copy_link" | "copy_done_condition" | "open_live_view";
+    id?:
+      | "copy_link"
+      | "copy_done_condition"
+      | "open_live_view"
+      | "edit"
+      | "drop"
+      | "reopen"
+      | "history"
+      | "make_repeat";
     label: string;
     run: () => void;
   }[];
@@ -220,7 +230,9 @@ function GoalPage(input: GoalPageViewProps) {
           ? isReleased("live_view", navigation.released)
           : id === "copy_done_condition"
             ? isReleased("copy_done_condition", navigation.released)
-            : canWrite),
+            : id === "history"
+              ? Boolean(sceneRouteHref(webBase, input, "goal_history", goalKey))
+              : canWrite),
     ),
     pin: readerPin(
       isReleased("pins", navigation.released) ? input.pin : undefined,
@@ -491,9 +503,10 @@ function GoalPage(input: GoalPageViewProps) {
     });
   };
 
-  const hasHistory = Boolean(details.history?.length);
+  const hasHistory =
+    Boolean(details.history?.length) &&
+    !menu?.some(({ id }) => id === "history");
   const pin = props.pin;
-  const copyLink = menu?.find(({ id }) => id === "copy_link");
   const openHistory = () => {
     setOpenFolds((current) => ({ ...current, details: true }));
     onTab("details");
@@ -516,10 +529,44 @@ function GoalPage(input: GoalPageViewProps) {
       data-goal-actions=""
     />
   );
+  const hasMenuHistory = Boolean(
+    menu?.some(
+      (item) =>
+        item.id === "history" ||
+        item.label === t("web.goalPages.page.historyMenu"),
+    ),
+  );
+  const rawMenu = (menu ?? []).flatMap((item) => {
+    if (item.id === "copy_link" && hasHistory && !hasMenuHistory) {
+      return [
+        {
+          id: "history" as const,
+          label: t("web.goalPages.page.historyMenu"),
+          run: openHistory,
+        },
+        item,
+      ];
+    }
+    return [item];
+  });
+  const withHistory =
+    hasHistory && !hasMenuHistory && !menu?.some(({ id }) => id === "copy_link")
+      ? [
+          ...rawMenu,
+          {
+            id: "history" as const,
+            label: t("web.goalPages.page.historyMenu"),
+            run: openHistory,
+          },
+        ]
+      : rawMenu;
+  const menuItems = [
+    ...withHistory.filter(({ id }) => id !== "drop"),
+    ...withHistory.filter(({ id }) => id === "drop"),
+  ];
   const tools = (onComments ||
-    Boolean(menu?.length) ||
+    Boolean(menuItems.length) ||
     Boolean(pin) ||
-    hasHistory ||
     phone) && (
     <div className={css.tools}>
       {!phone && onComments && (
@@ -557,34 +604,34 @@ function GoalPage(input: GoalPageViewProps) {
                     : t("web.goalPages.page.openComments")}
                 </PhoneSheetAction>
               )}
-              {copyLink && (
-                <PhoneSheetAction icon={Copy} onClick={copyLink.run}>
-                  {copyLink.label}
-                </PhoneSheetAction>
-              )}
-              {menu?.map((item) =>
-                item === copyLink ? null : (
+              {menuItems
+                .filter(({ id }) => id !== "drop")
+                .map((item) => (
                   <PhoneSheetAction
                     key={item.id ?? item.label}
                     onClick={item.run}
                   >
                     {item.label}
                   </PhoneSheetAction>
-                ),
-              )}
-              {hasHistory && (
-                <PhoneSheetAction onClick={openHistory}>
-                  {t("web.goalPages.page.historyMenu")}
-                </PhoneSheetAction>
-              )}
+                ))}
               <PhoneSheetAction onClick={openDetailsSheet}>
                 {t("web.goalPages.page.seeDetails")}
               </PhoneSheetAction>
+              {menuItems
+                .filter(({ id }) => id === "drop")
+                .map((item) => (
+                  <PhoneSheetAction
+                    key={item.id ?? item.label}
+                    onClick={item.run}
+                  >
+                    {item.label}
+                  </PhoneSheetAction>
+                ))}
             </>
           }
         />
       ) : (
-        (Boolean(menu?.length) || hasHistory || phone) && (
+        (Boolean(menuItems.length) || phone) && (
           <Menu presentation={phone ? "sheet" : "popover"}>
             <MenuTrigger render={moreTrigger} />
             <MenuContent>
@@ -597,21 +644,25 @@ function GoalPage(input: GoalPageViewProps) {
                     : t("web.goalPages.page.openComments")}
                 </MenuItem>
               )}
-              {menu?.map(({ id, label, run }) => (
-                <MenuItem key={id ?? label} onClick={run}>
-                  {label}
-                </MenuItem>
-              ))}
-              {hasHistory && (
-                <MenuItem onClick={openHistory}>
-                  {t("web.goalPages.page.historyMenu")}
-                </MenuItem>
-              )}
+              {menuItems
+                .filter(({ id }) => id !== "drop")
+                .map(({ id, label, run }) => (
+                  <MenuItem key={id ?? label} onClick={run}>
+                    {label}
+                  </MenuItem>
+                ))}
               {phone && (
                 <MenuItem onClick={openDetailsSheet}>
                   {t("web.goalPages.page.seeDetails")}
                 </MenuItem>
               )}
+              {menuItems
+                .filter(({ id }) => id === "drop")
+                .map(({ id, label, run }) => (
+                  <MenuItem key={id ?? label} onClick={run}>
+                    {label}
+                  </MenuItem>
+                ))}
             </MenuContent>
           </Menu>
         )
@@ -626,6 +677,7 @@ function GoalPage(input: GoalPageViewProps) {
           date: dueFormat.monthDay(due.date),
         })
       : undefined);
+  const periodUnit = props.periodUnit ?? "week";
   const recentPeriods = periods?.slice(-8) ?? [];
   const periodsHeld = recentPeriods.filter(
     ({ outcome }) => outcome === "held",
@@ -652,7 +704,7 @@ function GoalPage(input: GoalPageViewProps) {
 
   const earlierWeeksFold = hasPeriods && periods && (
     <GoalFold
-      title={t("web.goalPages.page.earlierWeeksFold")}
+      title={t("web.goalPages.page.earlierWeeksFold", { unit: periodUnit })}
       count={periods.length}
       open={openFolds.periods}
       onOpenChange={(open) => {
@@ -781,6 +833,23 @@ function GoalPage(input: GoalPageViewProps) {
   const phoneDateText = dateText?.replace(/^(Due|Every) /u, (match) =>
     match.toLowerCase(),
   );
+  const phoneStatus = !props.repeatsOn ? (
+    <>
+      {status.word}
+      {phoneDateText ? `, ${phoneDateText}` : ""}
+    </>
+  ) : hasPeriods ? (
+    t.rich("web.goalPages.page.statusAgain", {
+      status: () => status.word,
+      date: props.repeatsOn,
+    })
+  ) : (
+    t.rich("web.goalPages.page.statusRepeats", {
+      status: () => status.word,
+      code: periodUnit,
+      date: props.repeatsOn,
+    })
+  );
   const statusAdditionalBlock = status.additional && (
     <div className={css.additionalReasons}>
       <Disclosure>
@@ -845,6 +914,13 @@ function GoalPage(input: GoalPageViewProps) {
         const anchor = event.target.closest("a");
         if (anchor?.target || anchor?.hasAttribute("download")) return;
         const href = link(anchor?.getAttribute("href") ?? undefined);
+        // The check-file redirect needs document navigation to bypass the Files drawer.
+        if (
+          allowedRouteHref(webBase, navigation, href, "goal_check_file", {
+            spaceId,
+          })
+        )
+          return;
         if (href) followRouteLink(event, href, onNavigate);
       }}
     >
@@ -893,6 +969,7 @@ function GoalPage(input: GoalPageViewProps) {
           )}
           {opened ? (
             <CheckSubView
+              showTargetReadings={canCheck}
               key={opened.id}
               check={opened}
               headingLevel={1}
@@ -903,7 +980,13 @@ function GoalPage(input: GoalPageViewProps) {
             />
           ) : checksOpenPhone ? (
             <div className={css.phoneChecksBody}>
-              <ChecksTab {...checks} phone inlineMode onCheck={checkThis} />
+              <ChecksTab
+                {...checks}
+                phone
+                inlineMode
+                showTargetReadings={canCheck}
+                onCheck={checkThis}
+              />
             </div>
           ) : showPhoneWaiting && waiting ? (
             <div className={css.phoneScreen}>
@@ -974,13 +1057,13 @@ function GoalPage(input: GoalPageViewProps) {
                     <GoalPeriods periods={periods} phone />
                     <h2>
                       {t("web.goalPages.page.periodsPhoneSummary", {
+                        unit: periodUnit,
                         held: periodsHeld,
                         total: periodsTotal,
                       })}
                     </h2>
                     <p data-tone={status.tone === "off" ? "off" : undefined}>
-                      {status.word}
-                      {phoneDateText ? `, ${phoneDateText}` : ""}
+                      {phoneStatus}
                     </p>
                     {isWarningTone && status.reason && <p>{status.reason}</p>}
                     {statusAdditionalBlock}
@@ -994,19 +1077,11 @@ function GoalPage(input: GoalPageViewProps) {
                   <>
                     <GoalProgressRing states={pipStates} />
                     <h2 data-long={title.length > 40 || undefined}>
-                      {title.length > 40 ? (
-                        title
-                      ) : (
-                        <>
-                          {status.word}
-                          {phoneDateText ? `, ${phoneDateText}` : ""}
-                        </>
-                      )}
+                      {title.length > 40 ? title : phoneStatus}
                     </h2>
                     {title.length > 40 && (
                       <p data-tone={status.tone === "off" ? "off" : undefined}>
-                        {status.word}
-                        {phoneDateText ? `, ${phoneDateText}` : ""}
+                        {phoneStatus}
                       </p>
                     )}
                     {status.reason && (
@@ -1148,14 +1223,13 @@ function GoalPage(input: GoalPageViewProps) {
               {receiptBlock}
               {hasPeriods && periods && (
                 <>
-                  {!status.reason && (
-                    <p className={css.statusReason}>
-                      {t("web.goalPages.page.periodsGoodSummary", {
-                        held: periodsHeld,
-                        total: periodsTotal,
-                      })}
-                    </p>
-                  )}
+                  <p className={css.statusReason}>
+                    {t("web.goalPages.page.periodsGoodSummary", {
+                      unit: periodUnit,
+                      held: periodsHeld,
+                      total: periodsTotal,
+                    })}
+                  </p>
                   <GoalPeriods periods={periods} phone={false} />
                 </>
               )}
@@ -1171,6 +1245,7 @@ function GoalPage(input: GoalPageViewProps) {
                     phone={false}
                     onCheck={checkThis}
                     inlineMode
+                    showTargetReadings={canCheck}
                   />
                 </>
               )}

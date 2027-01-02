@@ -28,7 +28,12 @@ import type { SpaceLayoutAnswer } from "../../api/layouts";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppRefresh } from "../../shell/navigation";
 import { OverlayPresence } from "../../shell/overlay-presence";
-import type { RouteNavigation } from "../../shell/route-navigation";
+import {
+  basedRouteHref,
+  connectToolAddress,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../shell/route-navigation";
 import { JoinFlow } from "../../views/agents/join-prompt/join-view";
 import { dismissFailed } from "../../views/spaces/spaces/space-overview/model";
 import type { SpaceOverviewViewProps } from "../../views/spaces/spaces/space-overview/space-overview-view";
@@ -262,6 +267,20 @@ export function useSetupCard(
     onSelectTool: (id) => {
       const tool = joinPromptTool.safeParse(id);
       if (!tool.success || offline) return;
+      if (routeIsVisible(navigation, "my_agents") && navigation.onNavigate) {
+        const agentsHref = basedRouteHref(webBase, "my_agents");
+        if (agentsHref) {
+          navigation.onNavigate(
+            connectToolAddress(
+              agentsHref,
+              namespaceSlug,
+              shown.target.id,
+              tool.data,
+            ),
+          );
+          return;
+        }
+      }
       opener.current = document.activeElement;
       open("connect", shown.target.id, tool.data);
       setStepsOpen(true);

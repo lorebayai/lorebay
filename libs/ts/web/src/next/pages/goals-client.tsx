@@ -26,6 +26,7 @@ import {
   fromGoalListAddress,
   goalsSearch,
   mapGoalSetupRefusal,
+  remapCheckServerErrors,
   toGoalListAddress,
   type GoalsQuery,
 } from "./goals-data";
@@ -52,6 +53,7 @@ export interface GoalsClientProps {
   goals: readonly GoalListGoal[];
   members: readonly { id: string; name: string }[];
   today: string;
+  periodToday: string;
   query: GoalsQuery;
   canSet: boolean;
   openNew: boolean;
@@ -72,7 +74,7 @@ function buildPayload(
     idempotencyKey,
     title: draft.name,
     outcome: draft.outcome,
-    due: draft.due ?? "",
+    ...(draft.period ? { period: draft.period } : { due: draft.due ?? "" }),
     ...(draft.constraints ? { constraints: draft.constraints } : {}),
     ...(cadence ? { cadence } : {}),
     checks: draft.checks.map((c) => ({
@@ -99,6 +101,7 @@ export function GoalsClient({
   goals,
   members,
   today,
+  periodToday,
   query,
   canSet,
   openNew,
@@ -131,7 +134,12 @@ export function GoalsClient({
     if (!next && shown.new === "1") change({ new: undefined });
   }
 
-  async function handleCreate(draft: GoalSetupDraft) {
+  async function handleCreate(
+    draft: GoalSetupDraft,
+    fields?: {
+      checks: readonly { formKey?: number; draftIndex?: number }[];
+    },
+  ) {
     if (submittingRef.current || !canSet) return;
     submittingRef.current = true;
     setPending(true);
@@ -166,11 +174,20 @@ export function GoalsClient({
         detail: refusalText(t, result),
         fieldErrors: "fieldErrors" in result ? result.fieldErrors : undefined,
       });
-      setServerErrors(mapped.serverErrors);
+      const draftIndices =
+        fields?.checks.map((check, i) => check.draftIndex ?? i) ?? [];
+      const formKeys =
+        fields?.checks.map((check, i) => check.formKey ?? i + 1) ?? [];
+      const remapped = remapCheckServerErrors(
+        mapped.serverErrors,
+        draftIndices,
+        formKeys,
+      );
+      setServerErrors(remapped);
       setServerErrorsVersion((v) => v + 1);
       setSubmitError(
         mapped.submitError ??
-          (!Object.values(mapped.serverErrors).some(Boolean)
+          (!Object.values(remapped).some(Boolean)
             ? t("web.goalPages.list.createUnavailable", { brand: t("brand") })
             : undefined),
       );
@@ -211,8 +228,8 @@ export function GoalsClient({
           ? {
               ownerId: readerId,
               today,
+              periodToday,
               members,
-              allowRepeating: false,
               allowCheckKinds: false,
               showBudgetUnit: true,
               pending,
@@ -235,8 +252,8 @@ export function GoalsClient({
         const href = sceneRouteHref(webBase, scene, "goal", goal.key);
         if (href) router.push(href);
       }}
-      onCreate={(draft) => {
-        void handleCreate(draft);
+      onCreate={(draft, fields) => {
+        void handleCreate(draft, fields);
       }}
       onRetry={refresh}
       onBack={() => {

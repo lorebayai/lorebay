@@ -37,8 +37,10 @@ use super::person_requests::{
 use super::record_deletion::DeletedOfferOutcome;
 use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::request_name as quoted_name;
-use super::request_ask::{approval_page, clean_optional, invalid, person_in_cli, unapprovable};
-use super::request_forms::{FormAnswer, FormOutcome, words_removed_line};
+use super::request_ask::{
+    approval_page, clean_optional, host_request_preview, invalid, person_in_cli, unapprovable,
+};
+use super::request_forms::{FormAnswer, FormOutcome, asker_name, words_removed_line};
 use super::request_not_me::{record_hold, settle_void};
 use super::request_reads::conceals_request_details;
 use super::request_relays::{
@@ -54,6 +56,7 @@ use super::space_access::{
 };
 use super::space_state::{HeldRequest, carry_request, open_spaces, open_spaces_for};
 use super::stored::{require_stored_id, stored_id, stored_time};
+use super::stored_reason::{decode_host_target, decode_request_option};
 use super::{
     PersonRequest, PersonRequestError, PersonRequestStatus, agent_only, lock_tenant_for_write,
 };
@@ -795,7 +798,7 @@ async fn decided_receipt(
         decider = decision_name(write, row.decided_by).await?,
         channel = Value::Message(channel.message()),
         time = decided_time(write, row).await?,
-        words = outcome_words(row)
+        words = outcome_words(row, &write.state().settings().catalogs)
     ))
 }
 
@@ -822,8 +825,11 @@ async fn decided_time(
 }
 
 /// The decision's own words, or what a decision without any came to.
-fn outcome_words(row: &space_person_request::Model) -> Value {
-    own_words(row).map_or_else(
+fn outcome_words(
+    row: &space_person_request::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Value {
+    own_words(row, catalogs).map_or_else(
         || {
             let decision =
                 receipt_decision(row, row.resolution_decision.as_deref().unwrap_or_default());
@@ -837,9 +843,12 @@ fn outcome_words(row: &space_person_request::Model) -> Value {
     )
 }
 
-pub(super) fn own_words(row: &space_person_request::Model) -> Option<String> {
+pub(super) fn own_words(
+    row: &space_person_request::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Option<String> {
     row.resolution_option_id
-        .and_then(|id| option_label(row, &id.to_string()))
+        .and_then(|id| option_label(row, &id.to_string(), catalogs))
         .or_else(|| row.resolution_text.clone())
 }
 
@@ -1160,6 +1169,7 @@ async fn record_hold_taken_back(
         return record_hold(write, row, ids, crate::REQUEST_HOLD_TAKEN_BACK).await;
     }
     if hold.kind == "pick"
+        && !(matches!(action, HoldAction::Keep) && is_erased_question(row))
         && let Some(reason) = action.pick_reason()
     {
         return record_pick_not_sent(write, row, (hold, accounts), reason).await;
@@ -2232,7 +2242,7 @@ async fn lock_outside_space(
         && !caller.is_agent()
     {
         let decider = kind_decider(caller)?;
-        let target = host_target(observed)?;
+        let target = host_target(observed, &write.state().settings().catalogs)?;
         let input = RequestAnswer::default();
         let ask = host_ask(observed, &decider, (operation, &input), target.as_ref());
         kind.lock(write.transaction(), &ask).await?;
@@ -2365,9 +2375,7 @@ async fn decide_locked(
     carry_request(write, &row);
     refuse_before_settle(write, caller, &row, (operation, entry)).await?;
     let form = matches!(source, AnswerSource::Form { .. });
-    if form && row.status == "pending" && row.words_removed {
-        return Err(words_removed_error(write, caller, &row).await?);
-    }
+    check_words_removed(write, caller, &row, (operation, &input, form)).await?;
     if form {
         open_form_spaces(write, caller, &row, entry).await?;
     }
@@ -2387,6 +2395,8 @@ async fn decide_locked(
     let settled = hold.as_ref().is_some_and(|hold| hold.state != "held") || reconciled.is_some();
     if form {
         check_form_after_settle(write, caller, &row, settled).await?;
+    } else {
+        check_words_removed(write, caller, &row, (operation, &input, false)).await?;
     }
     if row.status == "pending" {
         validate_decider(write, caller, &row, operation).await?;
@@ -2434,11 +2444,33 @@ async fn check_form_after_settle(
         }
         return Err(error);
     }
-    if row.status == "pending" && row.words_removed {
+    if is_erased_question(row) && row.status == "pending" {
         if settled {
             super::goals::refresh_request_goals(write, from_ref(row)).await?;
         }
-        return Err(words_removed_error(write, caller, row).await?);
+        return Err(words_removed_error(write, caller, row, true).await?);
+    }
+    Ok(())
+}
+
+fn is_erased_question(row: &space_person_request::Model) -> bool {
+    row.kind == "question" && row.words_removed
+}
+
+async fn check_words_removed(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    (operation, input, form): (WriteOperation, &RequestAnswer, bool),
+) -> Result<(), PersonRequestError> {
+    if matches!(
+        operation,
+        WriteOperation::AnswerRequest | WriteOperation::DeclineRequest
+    ) && input.undo != Some(true)
+        && row.status == "pending"
+        && is_erased_question(row)
+    {
+        return Err(words_removed_error(write, caller, row, form).await?);
     }
     Ok(())
 }
@@ -2447,6 +2479,7 @@ async fn words_removed_error(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
+    form: bool,
 ) -> Result<PersonRequestError, PersonRequestError> {
     let request = Box::pin(project_request_result(
         &caller.tenant_id,
@@ -2456,9 +2489,17 @@ async fn words_removed_error(
         write.pick_now().await?,
     ))
     .await?;
-    Ok(PersonRequestError::WordsRemoved(words_removed_line(
-        &request,
-    )))
+    let line = if !form && caller.is_agent() {
+        message!(
+            messages,
+            "request-agent-words-removed",
+            request = named_request(row, "the-start"),
+            asker = Value::Text(asker_name(&request).to_owned())
+        )
+    } else {
+        words_removed_line(&request)
+    };
+    Ok(PersonRequestError::WordsRemoved(line))
 }
 
 async fn open_form_spaces(
@@ -2496,7 +2537,13 @@ async fn apply_first_decision(
     ),
 ) -> Result<(), PersonRequestError> {
     validate_host_parts(write, row, operation, &input)?;
-    check_held(caller, row, hold.as_ref(), &input)?;
+    check_held(
+        caller,
+        row,
+        hold.as_ref(),
+        &input,
+        &write.state().settings().catalogs,
+    )?;
     check_version(write, row, input.version).await?;
     if approves(row, operation)
         && super::step_ups::approval_requires_step_up(write.state().settings(), row)
@@ -2913,7 +2960,7 @@ fn clean_decision(
     };
     clean_optional(cleaner, &mut input.text, &location, field, limit)?;
     if let Some(option) = &input.option
-        && (option_label(row, option).is_none())
+        && !has_option(row, option)
     {
         return Err(invalid(
             "option",
@@ -3040,8 +3087,9 @@ async fn check_active_pick_before_settle(
             message!(messages, "core-validation-failed-held-id"),
         ));
     }
+    let catalogs = &write.state().settings().catalogs;
     if sent != Some(active.id) {
-        return Err(held_changed_pick(row, &active));
+        return Err(held_changed_pick(row, &active, catalogs));
     }
     Ok(())
 }
@@ -3051,6 +3099,7 @@ fn check_held(
     row: &space_person_request::Model,
     hold: Option<&space_request_hold::Model>,
     input: &RequestAnswer,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> Result<(), PersonRequestError> {
     if caller.is_agent() {
         return Ok(());
@@ -3069,7 +3118,7 @@ fn check_held(
         return match own {
             Some(hold) if hold.id == id && hold.state == "taken_back" => Ok(()),
             Some(hold) if hold.id != id && matches!(hold.state.as_str(), "held" | "taken_back") => {
-                Err(held_changed_pick(row, hold))
+                Err(held_changed_pick(row, hold, catalogs))
             }
             _ => Err(held_changed_none(row)),
         };
@@ -3079,7 +3128,7 @@ fn check_held(
         return Ok(());
     }
     Err(match current {
-        Some(hold) => held_changed_pick(row, hold),
+        Some(hold) => held_changed_pick(row, hold, catalogs),
         None => held_changed_none(row),
     })
 }
@@ -3087,10 +3136,11 @@ fn check_held(
 fn held_changed_pick(
     row: &space_person_request::Model,
     hold: &space_request_hold::Model,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> PersonRequestError {
     let option = hold
         .option_id
-        .and_then(|id| option_label(row, &id.to_string()))
+        .and_then(|id| option_label(row, &id.to_string(), catalogs))
         .unwrap_or_default();
     PersonRequestError::HeldChanged(message!(
         messages,
@@ -3189,7 +3239,7 @@ pub(super) async fn check_closed_request(
         withhold_change_words(&mut read, is_party(caller, row));
         if row.decided_by.is_none() {
             let time = decided_time(write, &read).await?;
-            let detail = server_approved_words(&read, time);
+            let detail = server_approved_words(&read, time, &write.state().settings().catalogs);
             return Err(PersonRequestError::AlreadyDecided(detail));
         }
         let decision = row.resolution_decision.as_deref().unwrap_or_default();
@@ -3201,8 +3251,12 @@ pub(super) async fn check_closed_request(
 }
 
 /// A server's approval has no person or channel to name.
-fn server_approved_words(row: &space_person_request::Model, time: Value) -> Message {
-    let request = quoted_name(row).map_or_else(
+fn server_approved_words(
+    row: &space_person_request::Model,
+    time: Value,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Message {
+    let request = quoted_name(row, catalogs).map_or_else(
         || {
             Value::Message(message!(
                 messages,
@@ -3217,7 +3271,7 @@ fn server_approved_words(row: &space_person_request::Model, time: Value) -> Mess
         "core-request-approved-without-decider",
         request = request,
         time = time,
-        words = outcome_words(row)
+        words = outcome_words(row, catalogs)
     )
 }
 
@@ -3253,8 +3307,11 @@ fn relay_act(operation: WriteOperation) -> RelayAct {
     }
 }
 
-pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
-    own_words(row).unwrap_or_else(|| decision_label(row).to_owned())
+pub(super) fn decision_outcome(
+    row: &space_person_request::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> String {
+    own_words(row, catalogs).unwrap_or_else(|| decision_label(row).to_owned())
 }
 
 pub(super) fn decision_label(row: &space_person_request::Model) -> &'static str {
@@ -3275,6 +3332,7 @@ pub(super) fn decision_label(row: &space_person_request::Model) -> &'static str 
 pub(super) fn relay_outcome(
     request: &space_person_request::Model,
     relay: &space_request_relay::Model,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> String {
     match relay.operation.as_str() {
         "accept_goal" | "accept_task" => "Accepted".into(),
@@ -3295,7 +3353,7 @@ pub(super) fn relay_outcome(
         }
         "answer_request" => relay
             .mapped_option_id
-            .and_then(|id| option_label(request, &id.to_string()))
+            .and_then(|id| option_label(request, &id.to_string(), catalogs))
             .unwrap_or_else(|| "Answered".into()),
         "approve_knowledge" => knowledge_decision_outcome("approved", None).1,
         "approve_request" | "approve_goal" => "Approved".into(),
@@ -3310,14 +3368,23 @@ pub(super) fn relay_outcome(
     }
 }
 
-pub(super) fn option_label(row: &space_person_request::Model, option: &str) -> Option<String> {
+fn has_option(row: &space_person_request::Model, option: &str) -> bool {
     row.options
-        .as_ref()?
-        .as_array()?
-        .iter()
-        .find(|value| value["id"].as_str() == Some(option))?["label"]
-        .as_str()
-        .map(str::to_owned)
+        .as_ref()
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|items| {
+            items
+                .iter()
+                .any(|value| value["id"].as_str() == Some(option))
+        })
+}
+
+pub(super) fn option_label(
+    row: &space_person_request::Model,
+    option: &str,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Option<String> {
+    decode_request_option(row, option, catalogs).map(|decoded| decoded.text)
 }
 
 /// The decider's name, or what stands for one this workspace can't name.
@@ -3371,6 +3438,41 @@ async fn act(
     resolve_immediate(write, caller, row, (operation, now), (input, hold, relay)).await
 }
 
+fn check_host_preview(
+    row: &space_person_request::Model,
+    preview: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    if row.host_kind.is_some()
+        && let Some(preview) = preview
+        && host_request_preview(row).as_deref() != Some(preview)
+    {
+        return Err(PersonRequestError::LeavePreviewChanged {
+            detail: message!(messages, "core-preview-changed"),
+            preview: Vec::new(),
+        });
+    }
+    Ok(())
+}
+
+fn apply_resolved_fields(
+    row: &mut space_person_request::Model,
+    (caller, operation, now, decision): (&Caller, WriteOperation, DateTime<Utc>, Uuid),
+    (channel, device, tool): (&str, Option<String>, Option<String>),
+    input: &RequestAnswer,
+) {
+    row.status = "resolved".into();
+    row.decided_by = stored_id(caller.person_id());
+    row.decided_at = Some(now.fixed_offset());
+    row.decided_channel = Some(channel.into());
+    row.decided_device = device;
+    row.decided_tool = tool;
+    row.decision_id = Some(decision);
+    row.resolution_decision = Some(decision_operation(operation).into());
+    row.resolution_option_id = input.option.as_deref().and_then(stored_id);
+    row.resolution_text = input.text.clone();
+    row.open_task_id = None;
+}
+
 async fn resolve_immediate(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -3380,6 +3482,7 @@ async fn resolve_immediate(
 ) -> Result<(), PersonRequestError> {
     let change = if operation == WriteOperation::ApproveRequest {
         ask_policy_about_kind(write, caller, row).await?;
+        check_host_preview(row, input.preview.as_deref())?;
         control_operations::prepare_change(write, caller, row, input.preview.as_deref()).await?
     } else {
         Prepared::Nothing
@@ -3410,17 +3513,12 @@ async fn resolve_immediate(
         (decision, decided_channel, relay.is_some(), now),
     )
     .await?;
-    row.status = "resolved".into();
-    row.decided_by = stored_id(caller.person_id());
-    row.decided_at = Some(now.fixed_offset());
-    row.decided_channel = Some(decided_channel.into());
-    row.decided_device = decided_device;
-    row.decided_tool = decided_tool;
-    row.decision_id = Some(decision);
-    row.resolution_decision = Some(decision_operation(operation).into());
-    row.resolution_option_id = input.option.as_deref().and_then(stored_id);
-    row.resolution_text = input.text.clone();
-    row.open_task_id = None;
+    apply_resolved_fields(
+        row,
+        (caller, operation, now, decision),
+        (decided_channel, decided_device, decided_tool),
+        &input,
+    );
     apply_resolution_change(
         (write, caller, row),
         (change, relay, &decider),
@@ -3947,13 +4045,16 @@ async fn can_settle_hold_read(
     let Some(deadline) = pick.effective.expired_at() else {
         return Ok(None);
     };
+    if pick.hold.kind == "pick" && is_erased_question(row) {
+        return Ok(None);
+    }
     let kind = match host_kind(state, row) {
         Ok(Some(kind)) if !pick.scope_held => kind,
         Ok(None) => return Ok(Some(deadline)),
         _ => return Ok(None),
     };
     let (decider, input) = held_decision(&pick.hold);
-    let target = host_target(row)?;
+    let target = host_target(row, &state.settings().catalogs)?;
     let ask = host_ask(
         row,
         &decider,
@@ -4315,7 +4416,7 @@ async fn host_fresh_sign_in(
     let Some(kind) = host_kind(write.state(), row)? else {
         return Ok(());
     };
-    let target = host_target(row)?;
+    let target = host_target(row, &write.state().settings().catalogs)?;
     let Some(fresh) = kind
         .approval_fresh_sign_in(
             write.transaction(),
@@ -4359,7 +4460,7 @@ async fn host_check(
     let Some(kind) = host_kind(write.state(), row)? else {
         return Ok(None);
     };
-    let target = host_target(row)?;
+    let target = host_target(row, &write.state().settings().catalogs)?;
     Ok(kind
         .check(
             write.transaction(),
@@ -4377,7 +4478,7 @@ async fn host_effect(
     let Some(kind) = host_kind(write.state(), row)? else {
         return Ok(());
     };
-    let target = host_target(row)?;
+    let target = host_target(row, &write.state().settings().catalogs)?;
     let ask = host_ask(row, decider, decision, target.as_ref());
     let before = write.record_count();
     let adds_people = kind.changes_people() && decision.0 == WriteOperation::ApproveRequest;
@@ -4409,13 +4510,12 @@ pub(super) fn approval_metadata(
 
 pub(super) fn host_target(
     row: &space_person_request::Model,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> Result<Option<HostTarget>, PersonRequestError> {
     Ok(row
         .host_target
-        .clone()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(anyhow::Error::from)?)
+        .as_ref()
+        .and_then(|value| decode_host_target(value, catalogs)))
 }
 
 async fn settle_org_joins(

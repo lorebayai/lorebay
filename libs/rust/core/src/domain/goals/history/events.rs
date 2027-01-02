@@ -15,20 +15,22 @@ use super::super::chapters::Chapter;
 use super::super::check_state::NOT_CHECKED;
 use super::super::periods::StandingClock;
 use super::super::spend::period_reports;
-use super::super::standing_reads::unsplit_words;
+use super::super::standing_reads::{
+    period_over_budget, period_spend_amounts, sum_amounts, unsplit_words,
+};
 use super::super::{GoalAmount, GoalError, compute_diff};
 use super::{GoalChapterEvent, Names, api_time};
 use crate::domain::request_reads::waiting_notice_parts;
 use crate::domain::stored::stored_id;
 use crate::entity::{
     space_goal, space_goal_finding, space_goal_period, space_goal_plan, space_goal_plan_item,
-    space_goal_pursuit, space_goal_round, space_goal_spend_report, space_goal_terms,
-    space_goal_update, space_person_request, space_task, space_task_result,
+    space_goal_pursuit, space_goal_round, space_goal_spend_report, space_goal_term_check,
+    space_goal_terms, space_goal_update, space_person_request, space_task, space_task_result,
 };
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPlanItemRepository, GoalPlanRepository,
-    GoalPursuitRepository, GoalRoundRepository, GoalSpendReportRepository, GoalUpdateRepository,
-    PersonRequestRepository,
+    GoalPursuitRepository, GoalRoundRepository, GoalSpendReportRepository, GoalTermCheckRepository,
+    GoalUpdateRepository, PersonRequestRepository,
 };
 use crate::{PersonRequestStatus, ServerWordsInput, StoredReason, messages};
 
@@ -38,6 +40,7 @@ pub(in crate::domain::goals) struct Records {
     pub(in crate::domain::goals) plans: Vec<space_goal_plan::Model>,
     pub(in crate::domain::goals) items: Vec<space_goal_plan_item::Model>,
     pub(in crate::domain::goals) terms: Vec<space_goal_terms::Model>,
+    pub(in crate::domain::goals) term_checks: Vec<space_goal_term_check::Model>,
     pub(in crate::domain::goals) findings: Vec<space_goal_finding::Model>,
     pub(in crate::domain::goals) pursuits: Vec<space_goal_pursuit::Model>,
     pub(in crate::domain::goals) updates: Vec<space_goal_update::Model>,
@@ -86,6 +89,11 @@ impl Records {
             .await?;
         let updates = history_updates(tx, goal, chapters).await?;
         let (spend, standing) = load_spend(tx, goal, through).await?;
+        let term_checks = GoalTermCheckRepository::builder()
+            .connection(tx)
+            .build()
+            .for_goals(goal.tenant_id, &[goal.id])
+            .await?;
         let checks = check_numbers(tx, goal.id).await?;
         let requests = PersonRequestRepository::builder()
             .connection(tx)
@@ -98,6 +106,7 @@ impl Records {
             plans,
             items,
             terms,
+            term_checks,
             findings,
             pursuits,
             updates,
@@ -142,6 +151,7 @@ impl Records {
             plans,
             items,
             terms: cache.terms.clone(),
+            term_checks: cache.term_checks.clone(),
             findings: cached_until(&cache.findings, through, |f| f.created_at),
             pursuits: cached_until(&cache.pursuits, through, |p| p.started_at),
             updates: cache
@@ -235,7 +245,7 @@ impl Records {
         self.check_events(chapter, names, &mut events);
         self.terms_events(chapter, names, &mut events);
         self.pursuit_events(chapter, goal, names, &mut events);
-        self.update_events(chapter, names, &mut events);
+        self.update_events(chapter, goal, names, &mut events);
         self.spend_events(chapter, names, &mut events);
         period_result_events(chapter, &mut events);
         self.block_events(chapter, names, presentation.0, &mut events);
@@ -406,13 +416,30 @@ impl Records {
         }
     }
 
-    fn update_events(&self, chapter: &Chapter, names: &Names, events: &mut Vec<GoalChapterEvent>) {
+    fn update_events(
+        &self,
+        chapter: &Chapter,
+        goal: &space_goal::Model,
+        names: &Names,
+        events: &mut Vec<GoalChapterEvent>,
+    ) {
         for row in &self.updates {
             let Some(period) = chapter.periods.iter().find(|p| p.id == row.period_id) else {
                 continue;
             };
             let late = period.ended_at.is_some_and(|end| row.created_at > end);
-            events.push(event(
+            let from = self
+                .standing
+                .as_ref()
+                .is_some_and(|s| period.number >= s.first_number)
+                .then_some(period.starts_at);
+            let (checks_passed, checks_total) = super::super::check_state::counts_at(
+                (goal, row.created_at, from),
+                &self.terms,
+                &self.term_checks,
+                &self.findings,
+            );
+            let mut item = event(
                 "update",
                 (row.id, row.created_at),
                 names.actor(row.sponsor_person_id, Some(row.agent_id)),
@@ -425,7 +452,10 @@ impl Records {
                     late = text(if late { "late" } else { "on_time" })
                 )
                 .english(),
-            ));
+            );
+            item.checks_passed = Some(checks_passed);
+            item.checks_total = Some(checks_total);
+            events.push(item);
         }
     }
 
@@ -524,22 +554,62 @@ impl Records {
         .words
     }
 
-    pub fn spend(&self, chapter: &Chapter) -> Vec<GoalAmount> {
-        let mut totals: BTreeMap<String, GoalAmount> = BTreeMap::new();
-        for row in self
-            .chapter_spend(chapter)
+    pub fn standing_start(&self, chapter: &Chapter) -> Option<DateTime<FixedOffset>> {
+        let period = chapter.periods.first()?;
+        self.terms
             .iter()
-            .filter(|r| r.unsplit_amount.is_none())
-        {
-            totals
-                .entry(row.unit_key.clone())
-                .or_insert_with(|| GoalAmount {
-                    amount: 0.0,
-                    unit: row.unit.clone(),
-                })
-                .amount += row.amount;
+            .any(|terms| {
+                terms.period.is_some()
+                    && if terms.version == 1 {
+                        period.starts_at >= terms.made_at
+                    } else {
+                        period.starts_at > terms.made_at
+                    }
+            })
+            .then_some(period.starts_at)
+    }
+
+    pub fn standing_period<'a>(
+        &self,
+        chapter: &'a Chapter,
+    ) -> Option<&'a space_goal_period::Model> {
+        let end = chapter.end?;
+        self.standing_start(chapter)?;
+        chapter
+            .periods
+            .iter()
+            .find(|p| standing_period_end(p) == end)
+    }
+
+    pub fn standing_terms(&self, chapter: &Chapter) -> Option<&space_goal_terms::Model> {
+        self.terms
+            .iter()
+            .filter(|t| chapter.end.is_none_or(|at| t.made_at <= at))
+            .max_by_key(|t| t.version)
+    }
+
+    pub fn period_result(&self, chapter: &Chapter) -> Option<String> {
+        let period = self.standing_period(chapter)?;
+        period.result.as_deref().map(|result| {
+            if period.outcome.as_deref() == Some("skipped") {
+                "skipped".to_owned()
+            } else {
+                result.to_owned()
+            }
+        })
+    }
+
+    pub fn over_budget(&self, chapter: &Chapter, spend: &[GoalAmount]) -> Option<bool> {
+        self.standing_start(chapter)?;
+        period_over_budget(spend, self.standing_terms(chapter))
+    }
+
+    pub fn spend(&self, chapter: &Chapter) -> Vec<GoalAmount> {
+        let reports = self.chapter_spend(chapter);
+        if self.standing_start(chapter).is_some() {
+            return period_spend_amounts(&reports);
         }
-        totals.into_values().collect()
+        sum_amounts(reports.iter().filter(|r| r.unsplit_amount.is_none()))
     }
 
     fn chapter_spend(&self, chapter: &Chapter) -> Vec<space_goal_spend_report::Model> {
@@ -589,6 +659,13 @@ impl Records {
             ));
         }
     }
+}
+
+fn standing_period_end(period: &space_goal_period::Model) -> DateTime<FixedOffset> {
+    period
+        .ended_at
+        .filter(|_| period.outcome.as_deref() == Some("ended"))
+        .map_or(period.due_at, |end| Ord::min(period.due_at, end))
 }
 
 async fn history_updates(
@@ -713,6 +790,8 @@ fn event(
         at: api_time(at),
         by,
         words,
+        checks_passed: None,
+        checks_total: None,
     }
 }
 

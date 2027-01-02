@@ -10,6 +10,10 @@ const sourceRequest = requiredFixture(
   requests.find((request) => request.id === "R-33"),
   "R-33",
 );
+const otherPerson = requiredFixture(
+  world.people.find((person) => person.id === "miles"),
+  "miles person",
+);
 
 export const sampleApprovalStepUp: ApprovalStepUpModel = {
   ...sampleRuleStepUp.oneChange,
@@ -33,11 +37,15 @@ export const sampleApprovalStepUp: ApprovalStepUpModel = {
   target: {
     ...gateRequest.target,
     space: requiredFixture(gateRequest.target.space, "gate space"),
+    title: "Launch print materials",
   },
   action: sourceRequest.question,
   gate: `G-3 · Ask before: '${octoberPrintGate}'`,
+  gateWording: octoberPrintGate,
   values: sourceRequest.approval.values,
   meanwhile: sourceRequest.meanwhile,
+  recoveryHref: "/forgot-password",
+  frequencyNote: "Asked at most once an hour",
   canApprove: true,
   canDecline: true,
   readOnly: false,
@@ -54,6 +62,7 @@ export function approvalStepUpReceipt(declined: boolean): ApprovalStepUpModel {
     status: "resolved",
     hears: null,
     waitsOnReader: false,
+    resolvedByViewer: true,
     canApprove: false,
     canDecline: false,
     decidedAt: "2026-11-25T10:42:00.000Z",
@@ -77,6 +86,102 @@ export function approvalStepUpReceipt(declined: boolean): ApprovalStepUpModel {
   };
 }
 
+export const sampleAnsweredElsewhereApprovalStepUp: ApprovalStepUpModel = {
+  ...sampleApprovalStepUp,
+  status: "resolved",
+  hears: null,
+  waitsOnReader: false,
+  resolvedByViewer: false,
+  canApprove: false,
+  canDecline: false,
+  decidedAt: "2026-11-25T10:42:00.000Z",
+  time: "November 25",
+  resolution: {
+    decision: "approve_request",
+    outcome: "Approved",
+    version: 1,
+    bound: {},
+    relay: null,
+    not_me: null,
+    channel: "in Lorebay",
+    channel_code: "web",
+    channel_values: {},
+    resolved_at: "2026-11-25T10:42:00.000Z",
+    by: {
+      id: "person-miles",
+      name: otherPerson.name,
+    },
+  },
+};
+
+export const sampleWithdrawnApprovalStepUp: ApprovalStepUpModel = {
+  ...sampleApprovalStepUp,
+  status: "withdrawn",
+  hears: null,
+  waitsOnReader: false,
+  canApprove: false,
+  canDecline: false,
+  reason: "Tide withdrew this request after updating the print order.",
+  resolution: null,
+  decidedAt: "2026-11-25T10:42:00.000Z",
+  time: "November 25",
+};
+
+export const sampleNoAmountApprovalStepUp: ApprovalStepUpModel = {
+  ...sampleApprovalStepUp,
+  token: "no-amount-approval-token",
+  requestId: "01950000-0000-7000-8000-000000000040",
+  action: "Publish the updated refund policy?",
+  gate: `G-4 · Ask before: 'ask me before publishing external policies'`,
+  gateWording: "ask me before publishing external policies",
+  values: [
+    { name: "Page", value: "Help center · Refunds" },
+    { name: "Audience", value: "All customers" },
+  ],
+  meanwhile: "Keeping the current page live.",
+};
+
+export const sampleLongApprovalStepUp: ApprovalStepUpModel = {
+  ...sampleApprovalStepUp,
+  token: "long-approval-token",
+  requestId: "01950000-0000-7000-8000-000000000041",
+  asker: {
+    kind: "agent",
+    name: world.worstCase.agent.name,
+    sponsorName: world.worstCase.long.name,
+    bareName: world.worstCase.agent.name,
+    harness: world.worstCase.agent.harness,
+    tone: "tint-2",
+  },
+  target: {
+    ...sampleApprovalStepUp.target,
+    space: world.worstCase.spaceName,
+    title: "October print invoice reconciliation",
+  },
+  action:
+    "Approve the October print production invoice, rush courier dispatch, and regional warehouse intake fee?",
+  values: [
+    { name: "Amount", value: "$14,820.50" },
+    {
+      name: "Payee",
+      value: "Tidewater Commercial Printing & Regional Logistics",
+    },
+    { name: "Period", value: "October 2026" },
+    { name: "Cost center", value: "Onboarding & Field Operations" },
+    { name: "Invoice reference", value: "INV-2026-10-004891-WEST" },
+    { name: "Delivery window", value: "Friday before noon local time" },
+    { name: "Receiving depot", value: "Northwestern Fulfillment Annex" },
+    { name: "Payment terms", value: "Net 30 upon signed delivery receipt" },
+    { name: "Purchase order", value: "PO-77412-R2" },
+    { name: "Approver backup", value: world.worstCase.long.name },
+    {
+      name: "Notes",
+      value:
+        "Covers revised matte cover stock, extra proof sets for two launch cohorts, and palletized delivery.",
+    },
+  ],
+};
+
 export const sampleControlApprovalStepUp: ApprovalStepUpModel = {
   ...sampleApprovalStepUp,
   token: "control-approval-token",
@@ -84,6 +189,7 @@ export const sampleControlApprovalStepUp: ApprovalStepUpModel = {
   requestKey: "R-38",
   action: "Make Ana a Viewer of Annual plans",
   gate: "",
+  gateWording: undefined,
   meanwhile: null,
   serverActed: true,
   approvePreview: "role-preview-digest",

@@ -1454,7 +1454,7 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         NamedAgentError::Validation { field, detail } => {
             return field_problem(*field, "invalid", detail.clone()).into();
         }
-        NamedAgentError::VendorMismatch => ("agent.name_other_vendor", 409, 1),
+        NamedAgentError::VendorMismatch(_) => ("agent.name_other_vendor", 409, 1),
         NamedAgentError::Ended => ("agent_sign_in.ended", 401, 3),
         _ => return internal_problem(&error, "agent operation failed").into(),
     };

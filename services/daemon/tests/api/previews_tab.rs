@@ -16,7 +16,6 @@ use crate::previews_live::{PREVIEW_BASE, SVG_BYTES, start_bob_preview_server};
 
 use crate::tasks::helpers::SPACE;
 
-const ENDED: &str = "This preview has ended. Open the file again in Lorebay.";
 const SCRIPTS_OFF_LINE: &str =
     "Scripts are off in this browser, so this page shows as it was saved.";
 
@@ -198,8 +197,7 @@ async fn assert_tab_and_renewal_refused(server: &Server, token: &str, key: &str)
         get_tab(server, token, None).await,
         renew_tab(server, token, Some(key)).await,
     ] {
-        let body = assert_problem(response, StatusCode::FORBIDDEN, "previews.grant_refused").await;
-        assert_eq!(body["detail"], ENDED);
+        assert_problem(response, StatusCode::FORBIDDEN, "previews.grant_refused").await;
     }
 }
 

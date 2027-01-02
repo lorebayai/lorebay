@@ -6,12 +6,24 @@ import {
   type GoalConfirmation,
 } from "../../api/goal-confirmation";
 import {
+  changeGoal,
+  changeGoalInput,
+  dropGoal,
+  dropPreviewEffects,
+  getGoalDoneCondition,
+  getGoalHistory,
   getGoalPage,
+  goalCheckChangeInput,
+  makeGoalStanding,
   recordFinding,
+  reopenGoal,
   reportFindingUpload,
   setGoal,
   setGoalInput,
+  type DropPreviewEffects,
+  type GoalDoneCondition,
   type GoalRead,
+  type GoalWriteAnswer,
   type SetGoalAnswer,
 } from "../../api/goals";
 import { targetWrites } from "../../api/inbox-decisions";
@@ -31,6 +43,33 @@ import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
 
 const id = z.uuidv7();
+const historyInput = z.strictObject({
+  namespace: z.uuid(),
+  space: z.uuid(),
+  goal: z.uuid(),
+  cursor: z.string().min(1),
+});
+
+export async function readGoalHistoryPageAction(
+  input: z.input<typeof historyInput>,
+) {
+  return answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("goal_page", await readReleasedSurfaces()))
+        throw new WebApiError(404, "not_found.generic", "problem");
+      const query = historyInput.safeParse(input);
+      if (!query.success)
+        throw new WebApiError(422, "validation.failed", "problem");
+      return call(getGoalHistory, {
+        ...query.data,
+        limit: String(getConfig().lists.rows),
+      });
+    },
+    { messageKey: "web.goalPages.history.loadFailed" },
+  );
+}
+
 const rev = z.number().int().positive();
 const goalBase = z.object({
   namespace: z.string().min(1),
@@ -259,13 +298,33 @@ export async function notYetGoalAction(
   });
 }
 
+const makeStandingSchema = target.extend({
+  period: makeGoalStanding.input.shape.period,
+  idempotencyKey: id,
+});
+
+export async function makeGoalStandingAction(
+  input: z.input<typeof makeStandingSchema>,
+): Promise<ActionResult<{ done: true }>> {
+  const parsed = makeStandingSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...body } = parsed.data;
+  return runGoalAction(async () => {
+    await call(makeGoalStanding, body, { idempotencyKey });
+    return { done: true as const };
+  });
+}
+
 const setGoalActionSchema = setGoalInput.extend({
   namespace: z.uuid(),
   space: z.uuid(),
   idempotencyKey: z.uuidv7(),
   title: z.string().trim().min(1),
   outcome: z.string().trim().min(1),
-  due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
+  due: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/u)
+    .optional(),
 });
 
 export type SetGoalActionInput = z.input<typeof setGoalActionSchema>;
@@ -344,4 +403,146 @@ export async function reportFindingUploadAction(
       timeoutMs: getConfig().api.uploadReportTimeoutMs,
     }),
   );
+}
+
+const strictId = z.uuid();
+const checkChangeActionInput = goalCheckChangeInput.extend({
+  check: strictId.optional(),
+  decider: strictId.optional(),
+});
+const changeGoalActionSchema = changeGoalInput.extend({
+  namespace: strictId,
+  space: strictId,
+  goal: strictId,
+  checks: z.array(checkChangeActionInput).optional(),
+  remove: z.array(strictId).optional(),
+  idempotencyKey: id,
+});
+const previewDropGoalSchema = z.strictObject({
+  namespace: strictId,
+  space: strictId,
+  goal: strictId,
+  revision: rev.optional(),
+});
+const dropGoalActionSchema = z.strictObject({
+  namespace: strictId,
+  space: strictId,
+  goal: strictId,
+  reason: z.string().trim().min(1),
+  revision: rev.optional(),
+  idempotencyKey: id,
+});
+const reopenGoalActionSchema = z.strictObject({
+  namespace: strictId,
+  space: strictId,
+  goal: strictId,
+  idempotencyKey: id,
+});
+const doneConditionSchema = z.strictObject({
+  namespace: strictId,
+  space: strictId,
+  goal: strictId,
+});
+
+export type ChangeGoalActionInput = z.input<typeof changeGoalActionSchema>;
+export type PreviewDropGoalActionInput = z.input<typeof previewDropGoalSchema>;
+export type DropGoalActionInput = z.input<typeof dropGoalActionSchema>;
+export type ReopenGoalActionInput = z.input<typeof reopenGoalActionSchema>;
+export type GoalDoneConditionActionInput = z.input<typeof doneConditionSchema>;
+
+export async function changeGoalAction(
+  input: ChangeGoalActionInput,
+): Promise<
+  ActionResult<GoalWriteAnswer> & { fieldErrors?: WebApiFieldError[] }
+> {
+  const parsed = changeGoalActionSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...body } = parsed.data;
+  return runGoalAction(() => call(changeGoal, body, { idempotencyKey }));
+}
+
+export async function previewDropGoalAction(
+  input: PreviewDropGoalActionInput,
+): Promise<ActionResult<{ lines: string[]; effects: DropPreviewEffects }>> {
+  const parsed = previewDropGoalSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, code: "rejected" };
+  return runGoalAction(async () => {
+    try {
+      await call(
+        dropGoal,
+        { ...parsed.data, confirm: false },
+        { idempotencyKey: newIdempotencyKey() },
+      );
+      throw problem(
+        409,
+        "goal.state_invalid",
+        "web.goalPages.page.decisionChanged",
+      );
+    } catch (error) {
+      if (
+        error instanceof WebApiError &&
+        error.kind === "problem" &&
+        error.status === 422 &&
+        error.code === "validation.failed"
+      ) {
+        const preview = z.array(z.string()).safeParse(error.preview);
+        const effects = dropPreviewEffects.safeParse(error.members?.effects);
+        if (!preview.success || !effects.success)
+          throw new WebApiError(
+            422,
+            "server.invalid_answer",
+            "invalid_answer",
+            error.detail,
+          );
+        return { lines: preview.data, effects: effects.data };
+      }
+      throw error;
+    }
+  });
+}
+
+export async function dropGoalAction(
+  input: DropGoalActionInput,
+): Promise<
+  ActionResult<GoalWriteAnswer> & { fieldErrors?: WebApiFieldError[] }
+> {
+  const parsed = dropGoalActionSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...body } = parsed.data;
+  return runGoalAction(() =>
+    call(dropGoal, { ...body, confirm: true }, { idempotencyKey }),
+  );
+}
+
+export async function reopenGoalAction(
+  input: ReopenGoalActionInput,
+): Promise<ActionResult<GoalWriteAnswer>> {
+  const parsed = reopenGoalActionSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...body } = parsed.data;
+  return runGoalAction(() => call(reopenGoal, body, { idempotencyKey }));
+}
+
+export async function getGoalDoneConditionAction(
+  input: GoalDoneConditionActionInput,
+): Promise<
+  ActionResult<Pick<GoalDoneCondition, "id" | "key" | "terms_version" | "text">>
+> {
+  const parsed = doneConditionSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, code: "rejected" };
+  return runGoalAction(async () => {
+    if (!isReleased("copy_done_condition", await readReleasedSurfaces()))
+      throw problem(
+        403,
+        "access.denied",
+        "web.goalPages.page.decisionUnavailable",
+      );
+    const answer = await call(getGoalDoneCondition, parsed.data);
+    return {
+      id: answer.id,
+      key: answer.key,
+      terms_version: answer.terms_version,
+      text: answer.text,
+    };
+  });
 }

@@ -25,7 +25,7 @@ use super::control_operations::{
 };
 use super::key::{KeyKind, format_key};
 use super::person_request_input::PersonRequestError;
-use super::person_request_list::{ApprovalWords, LeaveHandoffs};
+use super::person_request_list::{ApprovalValueView, ApprovalWords, LeaveHandoffs};
 use super::request_ask::{ApprovalValue, clean_control_words, invalid};
 use super::request_routing::lock_control_caller;
 use super::space_access::{
@@ -172,8 +172,12 @@ pub(super) fn pending_leave_words(
         gate: None,
         gate_wording: None,
         action,
-        values,
+        action_code: None,
+        action_values: None,
+        values: values.into_iter().map(ApprovalValueView::from).collect(),
         meanwhile: row.meanwhile.clone(),
+        meanwhile_code: None,
+        meanwhile_values: None,
         file: None,
         leave_handoffs: leave_handoffs(row),
         server_worded: true,
@@ -692,6 +696,8 @@ impl ControlOperation for MemberChange {
                 short_link: None,
                 path: String::new(),
                 title: member_name(transaction, row, reader).await?,
+                title_code: None,
+                title_values: None,
                 version: Some(1),
             }))
         }
@@ -1225,9 +1231,15 @@ async fn lowered_agent_line(
         .build();
     let tenant = &ask.approver.tenant_id;
     let now = write.pick_now().await?;
-    let effects = preview_departure(write.transaction(), tenant, &input, (approval, now))
-        .await
-        .map_err(anyhow::Error::from)?;
+    let effects = preview_departure(
+        write.transaction(),
+        tenant,
+        &input,
+        (approval, now),
+        &write.state().settings().catalogs,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
     let preview = AgentRemovalPreview {
         agent_id: input.agent_id,
         agent_name: name.to_owned(),

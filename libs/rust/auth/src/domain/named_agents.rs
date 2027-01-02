@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 use std::slice::from_ref;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use lorebay_core::{
     SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError, TenantKind,
     VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, agent_no_space_message,
     agent_rename_space, and_list, create_space_for_agent_in, deliver_join_session,
-    host_reason_values, is_admitted_agent, namespace_name, own_space_named,
+    host_reason_values, is_admitted_agent, namespace_name, own_space_named, person_by_id,
     read_departure_notice_in, read_space, rename_agent_memberships, reserve_link_token,
     space_address, space_for_join, tool_base_name, valid_link_token,
 };
@@ -47,6 +47,7 @@ use super::authorization::{
     wrong_account,
 };
 use super::caller::VerifiedCaller;
+use super::oauth_client::oauth_tool_name;
 use super::personal_context::is_personal_tool;
 use super::plugin_offer;
 use super::stored::{millis, require_stored_id, stored_id, stored_time, wire_time};
@@ -115,8 +116,8 @@ pub enum NamedAgentError {
         field: &'static str,
         detail: Message,
     },
-    #[error("{}", self.message().english())]
-    VendorMismatch,
+    #[error("{}", .0.english())]
+    VendorMismatch(Message),
 }
 
 impl NamedAgentError {
@@ -136,7 +137,8 @@ impl NamedAgentError {
             | Self::NotNamed(detail)
             | Self::Required { detail, .. }
             | Self::SignInHasAgent(detail)
-            | Self::Validation { detail, .. } => detail.clone(),
+            | Self::Validation { detail, .. }
+            | Self::VendorMismatch(detail) => detail.clone(),
             Self::InvalidSession => CallerError::InvalidSession.message(),
             Self::Knowledge(error) => error.message(),
             Self::Membership(error) => error.message(),
@@ -146,7 +148,6 @@ impl NamedAgentError {
             Self::Space(error) => error.message(),
             Self::SpaceFailure(error) => error.message(),
             Self::SponsorRequired => CallerError::PersonRequired.message(),
-            Self::VendorMismatch => message!(messages, "agent-name-other-vendor"),
         }
     }
 }
@@ -1954,15 +1955,16 @@ async fn name_default_agent(
     let fallback = message!(messages, "auth-default-agent-name")
         .render(&locale)
         .unwrap_or_else(|| "Agent".to_owned());
-    let other_vendor_keys: HashSet<String> = AgentRepository::builder()
+    let other_vendor_agents: HashMap<String, agent::Model> = AgentRepository::builder()
         .connection(transaction)
         .build()
         .in_sponsor(tenant, sponsor)
         .await?
         .into_iter()
         .filter(|agent| !same_vendor(agent, sign_in))
-        .map(|agent| agent.name_key)
+        .map(|agent| (agent.name_key.clone(), agent))
         .collect();
+    let other_vendor_keys: HashSet<String> = other_vendor_agents.keys().cloned().collect();
     let name_limit = state.library.settings().core.texts.name;
     let chosen = match choose_default_agent_name(
         transaction,
@@ -1975,18 +1977,73 @@ async fn name_default_agent(
         Ok(chosen) => chosen,
         Err(collided) if collided.is_empty() => return Err(no_creator(&[], None)),
         Err(collided) => {
-            let verb = if collided.len() == 1 {
-                "belongs"
-            } else {
-                "belong"
-            };
-            return Err(NamedAgentError::NotNamed(agent_only(format!(
-                "Couldn't pick a default agent name because {} {verb} to another tool. Create the space again with a different agent_name.",
-                collided.join(" and ")
-            ))));
+            return Err(default_name_conflict_error(
+                transaction,
+                (tenant, sponsor),
+                sign_in,
+                &collided,
+                &other_vendor_agents,
+            )
+            .await?);
         }
     };
     name_first_agent(transaction, connection, rows, (&chosen, now), name_limit).await
+}
+
+async fn sponsor_display_name(
+    transaction: &DatabaseTransaction,
+    tenant: Uuid,
+    sponsor: Uuid,
+) -> Result<String, NamedAgentError> {
+    let person = person_by_id(transaction, &tenant.to_string(), &sponsor.to_string())
+        .await?
+        .ok_or(NamedAgentError::NotFound)?;
+    Ok(person.name)
+}
+
+async fn vendor_mismatch_error(
+    transaction: &DatabaseTransaction,
+    held: &agent::Model,
+    incoming: &agent_sign_in::Model,
+) -> Result<NamedAgentError, NamedAgentError> {
+    let sponsor = sponsor_display_name(transaction, held.tenant_id, held.sponsor_person_id).await?;
+    Ok(NamedAgentError::VendorMismatch(message!(
+        messages,
+        "agent-name-other-vendor",
+        agent = MessageValue::Text(held.name.clone()),
+        sponsor = MessageValue::Text(sponsor),
+        held_vendor = MessageValue::Text(oauth_tool_name(&held.vendor_name).to_owned()),
+        incoming_vendor = MessageValue::Text(oauth_tool_name(&incoming.vendor_name).to_owned()),
+    )))
+}
+
+async fn default_name_conflict_error(
+    transaction: &DatabaseTransaction,
+    (tenant, sponsor): (Uuid, Uuid),
+    sign_in: &agent_sign_in::Model,
+    collided: &[String],
+    other_vendor_agents: &HashMap<String, agent::Model>,
+) -> Result<NamedAgentError, NamedAgentError> {
+    let sponsor_name = sponsor_display_name(transaction, tenant, sponsor).await?;
+    let clauses: Vec<String> = collided
+        .iter()
+        .filter_map(|candidate| other_vendor_agents.get(&candidate.to_lowercase()))
+        .map(|agent| {
+            format!(
+                "{} is {sponsor_name}'s {} agent",
+                agent.name,
+                oauth_tool_name(&agent.vendor_name)
+            )
+        })
+        .collect();
+    if clauses.is_empty() {
+        return Ok(no_creator(&[], None));
+    }
+    let incoming_vendor = oauth_tool_name(&sign_in.vendor_name);
+    Ok(NamedAgentError::NotNamed(agent_only(format!(
+        "{}; create the space again with another agent_name for this {incoming_vendor} agent.",
+        and_list(&clauses)
+    ))))
 }
 
 /// The agent a sign-in with none takes by `name`: a new one, one refused before any sign-in
@@ -2024,7 +2081,7 @@ async fn name_first_agent(
                     return Err(NamedAgentError::NameTaken);
                 };
                 if !same_vendor(&existing, sign_in) {
-                    return Err(NamedAgentError::VendorMismatch);
+                    return Err(vendor_mismatch_error(transaction, &existing, sign_in).await?);
                 }
                 Ok(FirstAgent::Waiting(existing))
             }
@@ -2032,7 +2089,7 @@ async fn name_first_agent(
         };
     };
     if !same_vendor(&named, sign_in) {
-        return Err(NamedAgentError::VendorMismatch);
+        return Err(vendor_mismatch_error(transaction, &named, sign_in).await?);
     }
     let history = AgentSignInAgentRepository::builder()
         .connection(transaction)
@@ -4166,7 +4223,7 @@ async fn continue_named_join(
     intent: JoinIntent,
 ) -> Result<JoinAttempt, NamedAgentError> {
     if !same_vendor(&named, connection) {
-        return Err(NamedAgentError::VendorMismatch);
+        return Err(vendor_mismatch_error(write.transaction(), &named, connection).await?);
     }
     if carried.iter().any(|agent| agent.id == named.id) && named.disconnected_at.is_none() {
         lorebay_http::record_write_agent(Some(named.id));
@@ -4682,7 +4739,7 @@ async fn confirm_sign_in_link(
         .ok_or(NamedAgentError::NotFound)?;
     refuse_run_other_agent(&connection, &carried, Some(&named))?;
     if !same_vendor(&named, &connection) {
-        return Err(NamedAgentError::VendorMismatch);
+        return Err(vendor_mismatch_error(write.transaction(), &named, &connection).await?);
     }
     let (first, _) = confirm_connection_link(write.transaction(), caller, &named, now).await?;
     reconnect_named_agent(write.transaction(), &named, now).await?;
@@ -4749,7 +4806,7 @@ async fn confirm_link(
         create_named_agent(write.transaction(), caller, &connection, name, now).await?
     };
     if !same_vendor(&named, &connection) {
-        return Err(NamedAgentError::VendorMismatch);
+        return Err(vendor_mismatch_error(write.transaction(), &named, &connection).await?);
     }
     attach_and_admit(
         write,
@@ -5152,8 +5209,13 @@ pub(super) async fn control_agent(
         apply_agent_disconnect(write, caller, target, &connections, &departure).await?
     } else {
         write.finish_without_record();
-        lorebay_core::preview_agent_departure(write.transaction(), &caller.tenant_id, &departure)
-            .await?
+        lorebay_core::preview_agent_departure(
+            write.transaction(),
+            &caller.tenant_id,
+            &departure,
+            &write.state().settings().catalogs,
+        )
+        .await?
     };
     Ok(AgentControl {
         outcome: control.mode.outcome().into(),
@@ -5577,6 +5639,7 @@ async fn replay_control_agent(
                 .actor_id(Some(caller.person_id.clone()))
                 .now(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)
                 .build(),
+            &state.library.settings().catalogs,
         )
         .await
         .map_err(NamedAgentError::from)?

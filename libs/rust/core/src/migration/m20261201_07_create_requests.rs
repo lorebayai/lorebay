@@ -28,7 +28,7 @@ const RELAY_OPERATIONS: [&str; 17] = [
     "not_yet_goal",
 ];
 
-const ARRIVAL_KINDS: [&str; 25] = [
+const ARRIVAL_KINDS: [&str; 26] = [
     "handoff",
     "answer",
     "cancellation",
@@ -47,6 +47,7 @@ const ARRIVAL_KINDS: [&str; 25] = [
     "goal_ready",
     "pursuit_released",
     "upstream_canceled",
+    "blocker_removed",
     "check_flipped",
     "plan_result",
     "not_in_plan",
@@ -1215,6 +1216,7 @@ fn request_columns(table: &mut TableCreateStatement) {
         .col(text_null(SpacePersonRequest::HostKind))
         .col(json_binary_null(SpacePersonRequest::HostTarget))
         .col(text_null(SpacePersonRequest::HostTargetKind))
+        .col(json_binary_null(SpacePersonRequest::HostWords))
         .col(big_integer(SpacePersonRequest::TargetVersion).default(1))
         .check((
             "space_person_request_target_version_check",
@@ -1594,6 +1596,12 @@ fn request_checks(table: &mut TableCreateStatement) {
                         .add(Expr::col(SpacePersonRequest::HostTarget).is_not_null())
                         .add(length(SpacePersonRequest::HostTargetKind).between(1, 64)),
                 ),
+        ))
+        .check((
+            "space_person_request_host_words_check",
+            Expr::col(SpacePersonRequest::HostWords)
+                .is_null()
+                .or(Expr::col(SpacePersonRequest::HostKind).is_not_null()),
         ))
         .check((
             "space_person_request_result_check",

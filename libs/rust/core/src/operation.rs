@@ -689,6 +689,9 @@ pub struct LibrarySettings {
     /// The origin the renderer sidecar reads files from.
     #[builder(default = None)]
     pub render_source_url: Option<Url>,
+    /// User manual address for the agent introduction; `None` omits the line.
+    #[builder(default = None)]
+    pub docs_url: Option<Url>,
     #[builder(default = crate::Settings::default())]
     pub core: crate::Settings,
     #[builder(default = Arc::new(Catalogs::new(&[&lorebay_problem::MESSAGES, &lorebay_http::MESSAGES, &crate::MESSAGES])))]
@@ -2075,7 +2078,10 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
         return ArrivalRoute::Session(*sign_in, session.clone());
     }
     // The planner plans the blocked task without holding it, so its next response must carry the notice.
-    if matches!(item.kind, "upstream_canceled" | "link_reported") {
+    if matches!(
+        item.kind,
+        "upstream_canceled" | "blocker_removed" | "link_reported"
+    ) {
         return ArrivalRoute::Agent;
     }
     let Some(task) = task else {
@@ -4216,6 +4222,7 @@ pub enum WriteOperation {
     RemoveMute,
     RemovePerson,
     RemovePin,
+    RemoveTaskBlocker,
     ReopenGoal,
     ReportFile,
     RestoreFile,
@@ -4471,8 +4478,8 @@ pub enum FreshNeed<'a> {
 #[builder(field_defaults(setter(into)))]
 pub struct FreshAction<'a> {
     pub operation: &'a str,
-    /// A code such as `step.add_run`. A registered catalog words it as the whole question, naming
-    /// `$device`, `$code` and, where the step has one, `$target`.
+    /// A code such as `step.add_run`. A registered catalog words `<step>`, `<step>_action` and
+    /// `<step>_confirmed` with `$device` and, where the step has one, `$target`.
     pub step: &'static str,
     pub target: &'a str,
 }

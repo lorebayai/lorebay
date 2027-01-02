@@ -34,7 +34,7 @@ import { Mark, Name, useTaskActor } from "./frame";
 import { isAskForReader, isUnrequestedDelivery, offerWords } from "./model";
 import { QuestionDetails } from "./request-details";
 import { Facts } from "./task-facts";
-import { AsksCount } from "./result-page";
+import { AsksCount, isWordsResultReview } from "./result-page";
 import { showsReviewBar, showsReviewDock } from "./review-bar";
 import { ChecksSummary } from "./tested-popover";
 import {
@@ -134,6 +134,7 @@ export function AskSponsor({
 export function DeliveredActs({ view }: { view: TaskView }) {
   const canRequestReview = view.canRequestReview && view.reviewers.length > 0;
   if (
+    isWordsResultReview(view) ||
     view.stale ||
     view.version !== view.latestVersion ||
     !isUnrequestedDelivery(view.scene) ||
@@ -158,6 +159,7 @@ export function DeliveredActs({ view }: { view: TaskView }) {
 
 export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
   const t = useTranslations();
+  if (isWordsResultReview(view)) return null;
   const { ask, viewer } = view.scene;
   const alsoDecides =
     !view.historyRequest &&
@@ -213,7 +215,7 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
 }
 
 export function NoReviewerNotice({ view }: { view: TaskView }) {
-  if (!view.scene.noReviewerReason) return null;
+  if (isWordsResultReview(view) || !view.scene.noReviewerReason) return null;
   return <p className={css.noReview}>{view.scene.noReviewerReason}</p>;
 }
 
@@ -310,7 +312,12 @@ export function readOnlyRequest(
     actor: compactOtherParty ? (
       <RecordWaitingMark name={ask.who} harness={ask.harness} />
     ) : (
-      <Mark name={ask.who} bareName={ask.bareName} size="md" />
+      <Mark
+        name={ask.who}
+        bareName={ask.bareName}
+        harness={ask.harness}
+        size="md"
+      />
     ),
     lead: t.rich("web.tasks.taskPage.askLeadLine", {
       kind: ask.kind,
@@ -325,12 +332,7 @@ export function readOnlyRequest(
         compactOtherParty ? (
           <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
         ) : (
-          <Name
-            name={ask.who}
-            bareName={ask.bareName}
-            label={ask.name}
-            harness={ask.harness}
-          />
+          <Name name={ask.who} bareName={ask.bareName} label={ask.name} />
         ),
       origin: (chunks) => <small className={css.actionOrigin}>{chunks}</small>,
       req: () => <RequestKeyLink ask={ask} view={view} />,
@@ -457,7 +459,12 @@ export function currentAction(
     actor: view.embedded ? (
       <RecordWaitingMark name={ask.who} harness={ask.harness} />
     ) : (
-      <Mark name={ask.who} bareName={ask.bareName} size="md" />
+      <Mark
+        name={ask.who}
+        bareName={ask.bareName}
+        harness={ask.harness}
+        size="md"
+      />
     ),
     lead: t.rich("web.tasks.taskPage.askLeadLine", {
       kind:
@@ -477,12 +484,7 @@ export function currentAction(
         view.embedded ? (
           <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
         ) : (
-          <Name
-            name={ask.who}
-            bareName={ask.bareName}
-            label={ask.name}
-            harness={ask.harness}
-          />
+          <Name name={ask.who} bareName={ask.bareName} label={ask.name} />
         ),
       origin: (chunks) => <small className={css.actionOrigin}>{chunks}</small>,
       req: () => <RequestKeyLink ask={ask} view={view} />,
@@ -560,14 +562,14 @@ function reviewBarAction(
   if (!ask || ask.kind !== "verdict") return undefined;
   return {
     id: ask.id,
-    actor: <Mark name={ask.who} size="md" />,
+    actor: <Mark name={ask.who} harness={ask.harness} size="md" />,
     title: ask.title,
     heading: t("web.tasks.taskReview.waitingOnYou"),
     short: ask.title,
     subtitle: t.rich("web.tasks.taskPage.reviewBarLine", {
       hasAge: ask.age ? "yes" : "no",
       age: ask.age ?? "",
-      who: () => <Name name={ask.who} label={ask.name} harness={ask.harness} />,
+      who: () => <Name name={ask.who} label={ask.name} />,
       ageTag: (chunks) => <bdi>{chunks}</bdi>,
     }),
     openLabel: t("web.tasks.taskReview.reviewAct"),
@@ -605,7 +607,7 @@ export function ReviewStrip({
   retry?: ReactNode;
 }) {
   const t = useTranslations();
-  if (view.historyRequest) return null;
+  if (view.historyRequest || isWordsResultReview(view)) return null;
   const inlineDecision =
     view.decisionAsk?.kind === "verdict" &&
     view.canDecideResult &&

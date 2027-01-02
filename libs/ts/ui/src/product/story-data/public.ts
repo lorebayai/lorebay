@@ -20,3 +20,4 @@ export { storyStorageInput } from "../widgets/storage/storage.fixtures";
 export { EnlargedText } from "./enlarged-text";
 export { rightToLeft } from "./right-to-left";
 export { chineseSample } from "./chinese";
+export { longUploadStem } from "./file-upload-examples";

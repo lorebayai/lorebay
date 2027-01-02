@@ -559,18 +559,39 @@ pub(crate) fn held_void_scope() -> Condition {
         .add(request::Column::Id.in_subquery(held_not_me(Column::RequestId)))
 }
 
+pub(super) fn is_not_erased_question() -> SimpleExpr {
+    Expr::col((request::Entity, request::Column::Kind))
+        .eq("question")
+        .and(Expr::col((request::Entity, request::Column::WordsRemoved)).eq(true))
+        .not()
+}
+
 pub(super) fn expired_holds(
     now: DateTime<Utc>,
     picks: &PickDeadlines,
     kind: &str,
 ) -> SelectStatement {
-    Query::select()
+    let mut query = Query::select()
         .column(Column::RequestId)
         .from(Entity)
         .and_where(Column::State.eq("held"))
         .and_where(Column::Kind.eq(kind))
         .and_where(Expr::expr(picks.deadline_sql()).lte(now))
-        .to_owned()
+        .to_owned();
+    if kind == "pick" {
+        query.and_where(Expr::exists(
+            Query::select()
+                .expr(Expr::val(1))
+                .from(request::Entity)
+                .and_where(
+                    Expr::col((request::Entity, request::Column::Id))
+                        .equals((Entity, Column::RequestId)),
+                )
+                .and_where(is_not_erased_question())
+                .to_owned(),
+        ));
+    }
+    query
 }
 
 /// Decisions a due Not me has voided before its hold settles.

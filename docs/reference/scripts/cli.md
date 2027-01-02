@@ -1,8 +1,26 @@
-# CLI reference
+# Command line
 
-Generated from live `lorebay --help` and `lorebayd --help` output with
-no saved sign-in. Do not edit by hand; run `bash ci/docs/gen-cli.sh` to
-regenerate.
+**Applies to:** Lorebay Cloud and self-hosted.
+
+Every command, argument, and flag for scripts and people using the
+`lorebay` command-line client (CLI), plus the `lorebayd` server
+executable for self-hosted servers. For exit codes and error codes,
+see [Exact rules, codes and errors](../agent-builders/rules.md).
+
+Check the address in your browser: **lorebay.ai** is Lorebay Cloud;
+any other address is a company or self-hosted server.
+
+## On Lorebay Cloud (lorebay.ai)
+
+Use the `lorebay` client with your Lorebay Cloud account and spaces.
+Commands under `lorebayd` apply only to self-hosted servers.
+
+## On a company or self-hosted server
+
+Use the `lorebay` client with your server's address. Server owners
+also run `lorebayd` commands (listed under
+[Server executable (`lorebayd`)](#server-executable-lorebayd)) to
+start, inspect, and administer the server.
 
 ## Global flags (`lorebay`)
 
@@ -777,7 +795,7 @@ Usage: `lorebay goal check [OPTIONS] <--pass|--fail|--reading <READING>> <GOAL> 
 
 ### `lorebay goal confirm`
 
-Confirm that your goal is achieved, after reading what it rests on
+Confirm that your goal is reached, after reading what it rests on
 
 Usage: `lorebay goal confirm [OPTIONS] <GOAL>`
 
@@ -926,7 +944,7 @@ Usage: `lorebay goal list [OPTIONS]`
 
 ### `lorebay goal not-yet`
 
-Say your goal isn't achieved yet; a new finding asks you again
+Say your goal isn't reached yet; a new finding asks you again
 
 Usage: `lorebay goal not-yet [OPTIONS] --reason <REASON> <GOAL>`
 
@@ -935,6 +953,7 @@ Usage: `lorebay goal not-yet [OPTIONS] --reason <REASON> <GOAL>`
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the goal |
 | `--reason <REASON>` | Yes | What is still missing |
+| `--check <CHECK>` | No | Check key or ID this Not yet answer concerns |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 | `--revision <REVISION>` | No | Goal revision (top-level revision in goal show --json, not terms version) |
 
@@ -1051,7 +1070,7 @@ Usage: `lorebay goal release [OPTIONS] --reason <REASON> <GOAL>`
 
 ### `lorebay goal reopen`
 
-Reopen a dropped or achieved goal
+Reopen a dropped or reached goal
 
 Usage: `lorebay goal reopen [OPTIONS] <GOAL>`
 
@@ -1883,7 +1902,7 @@ Usage: `lorebay request not-me [OPTIONS] <REQUEST>`
 
 ### `lorebay request not-yet`
 
-Say the goal an Achievement request asks about isn't achieved yet
+Say the goal an Achievement request asks about isn't reached yet
 
 Usage: `lorebay request not-yet [OPTIONS] --reason <REASON> <REQUEST>`
 
@@ -1892,6 +1911,7 @@ Usage: `lorebay request not-yet [OPTIONS] --reason <REASON> <REQUEST>`
 | `<REQUEST>` | Yes | Request key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the request |
 | `--reason <REASON>` | Yes | What is still missing |
+| `--check <CHECK>` | No | Check key or ID this Not yet answer concerns |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 | `--revision <REVISION>` | No | Goal revision (top-level revision in goal show --json, not terms version) |
 
@@ -2466,6 +2486,18 @@ Usage: `lorebay task outline [OPTIONS] <TASK>`
 | `--part <PART>` | No | Which part of an outline that comes in parts |
 | `--revision <REVISION>` | No | Revision the text gave; part 2 and later need it |
 | `--order <ORDER>` | No | Order of chapters and records (default oldest) [possible values: newest, oldest] |
+
+### `lorebay task remove-blocker`
+
+Take one canceled blocker out of what a task waits on
+
+Usage: `lorebay task remove-blocker [OPTIONS] <TASK> <BLOCKER>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<TASK>` | Yes | Task key, ID, text reference, address or short link |
+| `<BLOCKER>` | Yes | Canceled blocker task key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the task |
 
 ### `lorebay task return`
 

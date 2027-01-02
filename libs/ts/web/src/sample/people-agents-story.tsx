@@ -218,6 +218,7 @@ function startingDisconnect(mode: string): DisconnectPick | undefined {
 }
 
 function startingConnection(mode: string): ToolConnection {
+  if (mode === "join-prompt") return "linked";
   if (mode === "connected") return "connected";
   if (mode === "message-shown" || mode === "antigravity-message-shown")
     return "shown";
@@ -578,6 +579,7 @@ export function PeopleAgentsStory({
         "connected",
         "connect-expired",
         "message-shown",
+        "join-prompt",
       ].includes(mode)
     )
       return "claude-code";
@@ -1333,6 +1335,16 @@ export function PeopleAgentsStory({
           ? () => Promise.resolve(retryAgentPrompt)
           : undefined
       }
+      connectTools={tools.map(({ id, label }) => ({ id, label }))}
+      showToolGrid={mode === "none-yet" || (mode === "no-agents" && !connect)}
+      onChooseConnectTool={(id) => {
+        setToolId(id);
+        setJoinView("connect");
+        setSelection({ kind: "join" });
+      }}
+      onDoneConnect={() => {
+        setSelection(null);
+      }}
     />
   );
   const framed = me.linksToMe(
