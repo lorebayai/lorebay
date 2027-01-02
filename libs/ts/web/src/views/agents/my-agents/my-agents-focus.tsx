@@ -17,6 +17,7 @@ import {
   type RouteNavigation,
 } from "../../../shell/route-navigation";
 import { PluginHint } from "../join-prompt/join-view";
+import { useBlockedTaskLabel } from "./agent-status-task";
 import type { AgentFinishedTaskItem, AgentRecord } from "./model";
 import styles from "./my-agents-view.module.css";
 
@@ -246,11 +247,12 @@ export function SingleAgentHero({
           : record.status === "Working" || isNew
             ? "working"
             : "idle";
+  const blocked = useBlockedTaskLabel(record.blockingTask, navigation);
   const statusText = isNew
     ? noSpace
       ? t("web.agents.myAgents.statusIdleNoSpace")
       : t("web.agents.myAgents.justJoined")
-    : (record.statusLabel ?? record.status);
+    : (blocked ?? record.statusLabel ?? record.status);
   const starterQuestion = t("web.agents.myAgents.starterQuestion");
   const thenTryRows = [
     t("web.agents.myAgents.thenTryItem1"),
@@ -328,6 +330,7 @@ export function SingleAgentHero({
               </span>
               <span className={styles.heroNameWrap}>
                 <span className={styles.heroAgentName}>{record.name}</span>
+                {"\u2060"}
                 <ChevronRight
                   size={18}
                   className={styles.heroChevron}

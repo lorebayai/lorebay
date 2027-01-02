@@ -687,7 +687,9 @@
 
 .workspace[data-focus="picker"][data-phone] {
   flex: 1 1 auto;
-  padding: var(--space-2xs) var(--space-gutter-phone) var(--space-md);
+  padding: max(var(--space-2xs), env(safe-area-inset-top))
+    max(var(--space-gutter-phone), env(safe-area-inset-right)) var(--space-md)
+    max(var(--space-gutter-phone), env(safe-area-inset-left));
   background: var(--color-surface-raised);
 }
 
