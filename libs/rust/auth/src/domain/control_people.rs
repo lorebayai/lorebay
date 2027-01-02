@@ -255,6 +255,8 @@ impl ControlOperation for PersonOperation {
                     kind: "person".into(),
                     id: person.id,
                     title: person.name,
+                    title_code: None,
+                    title_values: None,
                     key: None,
                     short_link: None,
                     path: String::new(),
