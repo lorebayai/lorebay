@@ -111,7 +111,7 @@ async fn delete_as_person<S: WebApiState>(
         operation: WriteOperation::DeleteFile,
         target: CallTarget::Space(&path.space),
     };
-    let confirm = body.confirm.unwrap_or_default() && body.confirmation.is_some();
+    let confirm = body.confirm.unwrap_or_default();
     write_once(state.library(), call, async |write| {
         delete_file_version(
             write,

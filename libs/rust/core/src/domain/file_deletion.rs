@@ -15,6 +15,7 @@ use super::confirmation::{
     Confirmation, ConfirmationFacts, ConfirmationOperation, ConfirmationTarget, DeleteFileFacts,
 };
 use super::file_gone::FILE_GONE_DELETED;
+use super::goals::gate_wording;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::people::people_with_former;
@@ -388,20 +389,9 @@ async fn load_check_wordings(
 }
 
 fn flatten_wording(value: &Value) -> String {
-    let Some(parts) = value.get("parts").and_then(Value::as_array) else {
-        return String::new();
-    };
-    parts
-        .iter()
-        .filter_map(|part| {
-            part.get("inferred")
-                .or_else(|| part.get("quoted"))
-                .and_then(Value::as_str)
-        })
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+    gate_wording(value)
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default()
 }
 
 async fn preview_pins(
