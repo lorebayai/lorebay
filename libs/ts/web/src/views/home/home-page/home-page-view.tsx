@@ -2513,7 +2513,9 @@ function HomePageContent({
         ...onEntries.filter(({ kind }) => kind !== "waiting"),
       ];
     }
-    const onKinds = new Set(onEntries.map(({ kind }) => kind));
+    const onKinds = new Set(
+      [...draftItems, ...onEntries].map(({ kind }) => kind),
+    );
     const offEntries: LayoutListEntry[] = cardOptions
       .filter(([kind]) => !onKinds.has(kind))
       .map(([kind, { title }]) => ({
