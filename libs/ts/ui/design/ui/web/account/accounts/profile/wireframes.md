@@ -38,6 +38,13 @@ Stories in Storybook
 - Profile, every section on a phone
 - Editing a name
 - Editing a name on a phone
+- Photo sending
+- Photo sending on a phone
+- Photo connection failure
+- Photo connection failure on a phone
+- Photo too big
+- Photo save failed
+- Photo save failed on a phone
 - One email confirmed
 - One email confirmed on a phone
 - An export download was refused

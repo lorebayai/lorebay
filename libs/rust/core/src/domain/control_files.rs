@@ -248,6 +248,7 @@ impl ControlOperation for DeleteFile {
                 version: arguments.version,
                 reason: arguments.reason,
                 confirm: true,
+                confirmation: None,
             };
             delete_file_version_locked(write, approver, arguments.file, &input).await?;
             Ok(())

@@ -997,7 +997,10 @@ export default async function LinkNoticePage() {
     );
   }
   if (page.value.kind === "rule_step_up") {
-    const isFramedRule = frame === "shell" && page.value.model.kind === "rule";
+    const isFramedRule =
+      frame === "shell" &&
+      (page.value.model.kind === "rule" ||
+        page.value.model.kind === "approval");
     const stepUp = (
       <Messages
         areas={[

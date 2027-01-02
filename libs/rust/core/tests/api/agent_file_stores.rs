@@ -2214,6 +2214,7 @@ async fn ranked_space_files_does_not_promote_v1_after_v2_deleted() {
                         version: 2,
                         reason: "Outdated".into(),
                         confirm: true,
+                        confirmation: None,
                     },
                 )
                 .await

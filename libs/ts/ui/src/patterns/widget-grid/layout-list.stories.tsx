@@ -156,10 +156,14 @@ function StatefulLayoutList({
         ...set,
         active: set.id === activeSet,
       }))}
-      onToggle={(id, on) => {
-        setEntries((current) =>
-          current.map((item) => (item.id === id ? { ...item, on } : item)),
-        );
+      onToggle={(id, on, index) => {
+        setEntries((current) => {
+          const item = current.find((item) => item.id === id);
+          if (!item) return current;
+          const others = current.filter((other) => other.id !== id);
+          others.splice(index ?? current.indexOf(item), 0, { ...item, on });
+          return others;
+        });
       }}
       onReorder={(onIds) => {
         setEntries((current) => {
@@ -209,7 +213,36 @@ const desktopDecorator: Story["decorators"] = [
   ),
 ];
 
+const keepsRemovedRow: NonNullable<Story["play"]> = async ({
+  canvasElement,
+}) => {
+  const page = within(canvasElement.ownerDocument.body);
+  const waiting = await page.findByRole("switch", { name: "Waiting on you" });
+  await expect(waiting).toBeChecked();
+  await expect(waiting).toBeDisabled();
+  const getCards = () =>
+    page
+      .getAllByRole("switch")
+      .map((control) => control.getAttribute("aria-label"));
+  const position = getCards();
+  const agents = page.getByRole("switch", { name: "At work now" });
+  const scope = page.queryByRole("button", {
+    name: /Crew launch.*spaces for At work now/i,
+  });
+  await userEvent.click(agents);
+  await expect(agents).not.toBeChecked();
+  await expect(getCards()).toEqual(position);
+  await expect(
+    page.queryByRole("button", { name: /Reorder.*At work now/ }),
+  ).toBeNull();
+  await userEvent.click(agents);
+  await expect(agents).toBeChecked();
+  await expect(getCards()).toEqual(position);
+  if (scope) await expect(scope).toHaveTextContent("Crew launch");
+};
+
 export const InstantDesktop: Story = {
+  play: keepsRemovedRow,
   name: "Instant popover with space scope",
   tags: ["rtl"],
   decorators: desktopDecorator,
@@ -225,7 +258,9 @@ export const InstantDesktop: Story = {
 };
 
 export const ManualDesktop: Story = {
+  play: keepsRemovedRow,
   name: "Manual popover with Cancel and Save",
+  tags: ["rtl"],
   decorators: desktopDecorator,
   render: (args) => (
     <StatefulLayoutList
@@ -240,6 +275,7 @@ export const ManualDesktop: Story = {
 };
 
 export const InstantPhone: Story = {
+  play: keepsRemovedRow,
   name: "Instant phone sheet with collapsed cards",
   globals: { viewport: { value: "phone", isRotated: false } },
   tags: ["rtl"],
@@ -263,7 +299,9 @@ export const InstantPhoneExpanded: Story = {
 };
 
 export const ManualPhone: Story = {
+  play: keepsRemovedRow,
   name: "Manual phone sheet with Cancel and Save",
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
   render: (args) => (
     <StatefulLayoutList

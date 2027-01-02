@@ -5,6 +5,7 @@
     "openedFrom": "Opened from {from}",
     "asks": "<who></who> asks",
     "asksForApproval": "<who></who> asks for your approval",
+    "hasBeenTold": "<who></who> has been told",
     "more": "More",
     "openInInbox": "Open in Inbox",
     "openRequest": "Open request",

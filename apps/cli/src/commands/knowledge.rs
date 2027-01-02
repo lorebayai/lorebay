@@ -18,6 +18,7 @@ use crate::writes::WriteKey;
 
 use super::not_me;
 use super::records::{self, RecordKind};
+use super::uploads::{check_upload_path, complete_upload, file_start_body, prepare_upload};
 use super::{
     Listing, content, display_field, display_time, display_value, knowledge_health,
     knowledge_proposals, knowledge_rules, list_page, spaces,
@@ -71,7 +72,7 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
         | Command::Reads { .. }
         | Command::ReviewDate { .. }
         | Command::UpToDate { .. } => run_health_command(command, store, mode).await,
-        command => run_entry_command(command, store, mode).await,
+        command => run_entry_command(command, store).await,
     }
 }
 
@@ -141,10 +142,10 @@ async fn run_read_command(command: Command, store: &Store, mode: OutputMode) -> 
     }
 }
 
-async fn run_entry_command(command: Command, store: &Store, mode: OutputMode) -> Result<Outcome> {
+async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
     match command {
         Command::Attach { space, entry, file } => {
-            attach(store, space.as_deref(), &entry, (&file, mode)).await
+            attach(store, space.as_deref(), &entry, &file).await
         }
         Command::Edit {
             space,
@@ -296,17 +297,36 @@ async fn attach(
     store: &Store,
     supplied: Option<&str>,
     entry: &str,
-    (file, mode): (&Path, OutputMode),
+    file: &Path,
 ) -> Result<Outcome> {
-    let upload = super::uploads::read_inline_upload(file)?;
-    versioned_request(
-        store,
-        supplied,
-        entry,
-        ("attach", upload.body, Some(&upload.digest)),
-    )
-    .await
-    .map_err(|error| super::uploads::inline_refusal(error, mode))
+    check_upload_path(file)?;
+    let (space, entry, _) = entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
+    let write_store = &space.session.store;
+    space.session.sign_in.ensure_limits(write_store).await?;
+    let inline_limit = space.session.sign_in.limits().inline_upload;
+    let prepared = prepare_upload(file, inline_limit)?;
+    let mut body = file_start_body(&prepared);
+    let http = Http::for_session(&space.session)?;
+    let write =
+        WriteKey::begin(write_store, &space.session.sign_in, Some(&prepared.digest)).await?;
+    let result = async {
+        let target = resolve_entry_target(&http, &space, write_store, &write, &entry).await?;
+        body["version"] = json!(target.version);
+        let start_answer = http
+            .authorized_write(
+                &space.session,
+                (
+                    Method::POST,
+                    &space.knowledge_path(&target.id.to_string(), Some("attach"))?,
+                ),
+                &body,
+                &write,
+            )
+            .await?;
+        complete_upload(&space, &http, &prepared, file, start_answer).await
+    }
+    .await;
+    finish_entry_write(write_store, &write, result).await
 }
 
 async fn create(
@@ -378,36 +398,7 @@ async fn versioned_request(
     let http = Http::for_session(&space.session)?;
     let write = WriteKey::begin(store, &space.session.sign_in, digest).await?;
     let result = async {
-        let target = match write.target(store).await? {
-            Some(target) => target,
-            None => {
-                let current = http
-                    .authorized(
-                        &space.session,
-                        Method::GET,
-                        &space.knowledge_path(&entry, None)?,
-                        None,
-                    )
-                    .await?;
-                if current["state"] == "proposed" && current["version"].is_null() {
-                    return Err(Failure::not_found());
-                }
-                let id = current["id"]
-                    .as_str()
-                    .and_then(|id| Uuid::parse_str(id).ok())
-                    .ok_or_else(invalid_response)?;
-                let version = current["version"]
-                    .as_i64()
-                    .filter(|version| *version > 0)
-                    .ok_or_else(invalid_response)?;
-                write
-                    .bind_target(
-                        store,
-                        WriteTarget::builder().id(id).version(Some(version)).build(),
-                    )
-                    .await?
-            }
-        };
+        let target = resolve_entry_target(&http, &space, store, &write, &entry).await?;
         body["version"] = json!(target.version);
         http.authorized_write(
             &space.session,
@@ -421,6 +412,51 @@ async fn versioned_request(
         .await
     }
     .await;
+    finish_entry_write(store, &write, result).await
+}
+
+async fn resolve_entry_target(
+    http: &Http,
+    space: &Space,
+    store: &Store,
+    write: &WriteKey,
+    entry: &str,
+) -> Result<WriteTarget> {
+    if let Some(target) = write.target(store).await? {
+        return Ok(target);
+    }
+    let current = http
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.knowledge_path(entry, None)?,
+            None,
+        )
+        .await?;
+    if current["state"] == "proposed" && current["version"].is_null() {
+        return Err(Failure::not_found());
+    }
+    let id = current["id"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(invalid_response)?;
+    let version = current["version"]
+        .as_i64()
+        .filter(|version| *version > 0)
+        .ok_or_else(invalid_response)?;
+    write
+        .bind_target(
+            store,
+            WriteTarget::builder().id(id).version(Some(version)).build(),
+        )
+        .await
+}
+
+async fn finish_entry_write(
+    store: &Store,
+    write: &WriteKey,
+    result: Result<Value>,
+) -> Result<Outcome> {
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;

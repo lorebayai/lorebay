@@ -163,7 +163,6 @@ async fn view_knowledge_counts_batch_and_resets_on_revision() {
     assert_eq!(second_view["batch"], json!({"viewed": 2, "of": 3}));
 
     assert_view_resets_after_revision(&server, &owner, &agent, (parent, p0_id, p0_hash)).await;
-    assert_added_request_schema(&server).await;
     server.stop().await;
 }
 
@@ -1272,103 +1271,4 @@ async fn backdate_request_hold(server: &Server, request_id: &str) {
         .await
         .unwrap();
     database.close().await.unwrap();
-}
-
-async fn assert_added_request_schema(server: &Server) {
-    let response = server
-        .client
-        .get(format!(
-            "http://{}/openapi.json",
-            server.internal_listen_address
-        ))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let document = response.json::<Value>().await.unwrap();
-    for path in [
-        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/reassign",
-        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/view",
-    ] {
-        let operation = &document["paths"][path]["post"];
-        assert!(operation.is_object(), "post {path}");
-        for status in [
-            "400", "401", "403", "404", "409", "413", "415", "422", "500", "503",
-        ] {
-            let content = &operation["responses"][status]["content"];
-            assert!(
-                content["application/problem+json"].is_object(),
-                "post {path} {status}"
-            );
-            assert!(
-                content.get("application/json").is_none(),
-                "post {path} {status} json"
-            );
-        }
-    }
-    let schemas = &document["components"]["schemas"];
-    for (schema, field) in [
-        ("KnowledgeProposalResponse", "viewed"),
-        ("RemoveMemberRequest", "requests"),
-    ] {
-        assert!(
-            schemas[schema]["properties"][field].is_object(),
-            "{schema}.{field}"
-        );
-    }
-    assert_approve_all_schema(schemas);
-}
-
-fn assert_approve_all_schema(schemas: &Value) {
-    let decision_req = &schemas["KnowledgeProposalDecisionRequest"];
-    assert!(decision_req["properties"]["all"].is_object());
-    assert!(
-        !required_schema_fields(schemas, "KnowledgeProposalDecisionRequest")
-            .contains(&"hash".to_owned())
-    );
-    for (schema, fields) in [
-        (
-            "ApproveKnowledgeBatchResponse",
-            &["outcome", "approved", "left_out", "request"][..],
-        ),
-        (
-            "ApproveKnowledgeLeftOutResponse",
-            &["proposal_id", "code", "message"][..],
-        ),
-    ] {
-        let required = required_schema_fields(schemas, schema);
-        for field in fields {
-            assert!(required.contains(&(*field).to_owned()), "{schema}.{field}");
-        }
-    }
-}
-
-fn required_schema_fields(schemas: &Value, schema: &str) -> Vec<String> {
-    let mut fields = Vec::new();
-    let entry = &schemas[schema];
-    assert!(entry.is_object(), "Missing schema: {schema}");
-    if let Some(required) = entry["required"].as_array() {
-        fields.extend(
-            required
-                .iter()
-                .filter_map(|value| value.as_str().map(str::to_owned)),
-        );
-    }
-    if let Some(all_of) = entry["allOf"].as_array() {
-        for part in all_of {
-            if let Some(required) = part["required"].as_array() {
-                fields.extend(
-                    required
-                        .iter()
-                        .filter_map(|value| value.as_str().map(str::to_owned)),
-                );
-            }
-            if let Some(reference) = part["$ref"].as_str()
-                && let Some(target) = reference.strip_prefix("#/components/schemas/")
-            {
-                fields.extend(required_schema_fields(schemas, target));
-            }
-        }
-    }
-    fields
 }

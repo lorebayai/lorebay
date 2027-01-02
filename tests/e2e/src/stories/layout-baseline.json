@@ -73,12 +73,6 @@
   },
   {
     "book": "ui",
-    "id": "patterns-widgets-widgetgallery--scoped-addition",
-    "state": "dialog:lead goals track goals and budget in use",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
     "id": "primitives-pagination--numbered-empty",
     "state": "open",
     "check": "zero-row"
@@ -194,18 +188,6 @@
   {
     "book": "ui",
     "id": "product-compositions-widgetframe--space-menu",
-    "state": "open",
-    "check": "zero-row"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-widgetgallery--home-panel",
-    "state": "open",
-    "check": "zero-row"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-widgetgallery--overview-panel",
     "state": "open",
     "check": "zero-row"
   },
@@ -512,18 +494,6 @@
   {
     "book": "web",
     "id": "catch-up-catch-up-home-home-page--editing",
-    "state": "menu:my goals options",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "catch-up-catch-up-home-home-page--gallery",
-    "state": "menu:at work now options",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "catch-up-catch-up-home-home-page--gallery",
     "state": "menu:my goals options",
     "check": "scroll-slice"
   },
@@ -940,12 +910,6 @@
     "id": "spaces-spaces-space-overview--every-widget",
     "state": "open",
     "check": "zero-row"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-space-overview--gallery-phone",
-    "state": "open",
-    "check": "scroll-slice"
   },
   {
     "book": "web",

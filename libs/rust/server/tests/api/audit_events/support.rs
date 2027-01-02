@@ -789,14 +789,23 @@ pub async fn delete_task_in_host(world: &AuditedWorld, space_slug: &str, task_id
 }
 
 pub async fn delete_file_version_in_host(world: &AuditedWorld, space_slug: &str, file_key: &str) {
+    let path = format!("/v1/namespaces/team/spaces/{space_slug}/files/{file_key}/versions/1");
+    let preview = json_call(
+        world.internal,
+        ("DELETE", &path),
+        &world.alice,
+        json!({"reason": "", "confirm": false}),
+        422,
+    )
+    .await;
+    let confirmation = preview["confirmation"]
+        .as_str()
+        .expect("delete preview confirmation");
     json_call(
         world.internal,
-        (
-            "DELETE",
-            &format!("/v1/namespaces/team/spaces/{space_slug}/files/{file_key}/versions/1"),
-        ),
+        ("DELETE", &path),
         &world.alice,
-        json!({"reason":"No longer needed", "confirm":true}),
+        json!({"reason":"No longer needed", "confirm":true, "confirmation": confirmation}),
         200,
     )
     .await;

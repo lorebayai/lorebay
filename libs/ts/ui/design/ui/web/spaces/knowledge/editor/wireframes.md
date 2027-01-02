@@ -61,6 +61,13 @@ Stories in Storybook
 - Non-Latin combining marks
 - Nested folder picker
 - Nested folder picker on a phone
+- Attachment chosen
+- Attachment sending
+- Attachment connection failure
+- Attachment connection failure on a phone
+- Attachment too big
+- Attachment moved partial
+- Attachment long name on a phone
 
 ## Editor on a phone
 

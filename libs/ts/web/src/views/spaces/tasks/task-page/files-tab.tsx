@@ -17,6 +17,7 @@ import {
   AddFileDropArea,
   AddFileHeaderRow,
   UploadRowItems,
+  emptyFilesLabel,
   isolate,
   justAddedLabel,
   type TaskFileAdding,
@@ -242,9 +243,13 @@ export function FilesTab({
           />
         </div>
       )}
-      <div hidden={Boolean(file)}>
+      <div
+        hidden={Boolean(file)}
+        className={phone && !hasRows ? css.emptyWrap : undefined}
+      >
         <FileDrop
           disabled={!adding?.onDrop}
+          fill={phone && !hasRows}
           onDrop={(dropped) => {
             adding?.onDrop?.(dropped);
           }}
@@ -305,6 +310,8 @@ export function FilesTab({
             </FileUploadList>
           ) : !phone && choose ? (
             <AddFileDropArea onChoose={choose} />
+          ) : phone ? (
+            <p className={css.emptyPhone}>{emptyFilesLabel(t)}</p>
           ) : null}
           {supporting.length > 5 && (
             <Button

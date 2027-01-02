@@ -34,6 +34,10 @@ check marked **Not checked yet**. When you have a connected AI tool and no
 agent is pursuing the goal yet, the **Next step** card shows **Copy prompt**
 to hand the goal to your agent; otherwise it shows **Connect your tool**.
 
+Open **Goal actions** and choose **History** to see who changed the goal and
+when. Expand a chapter to see its events and earlier terms. Open a check and
+select an attached file to preview or download it.
+
 ## Ask your agent
 
 > In my Team space, propose a goal to publish the customer FAQ by Friday, with

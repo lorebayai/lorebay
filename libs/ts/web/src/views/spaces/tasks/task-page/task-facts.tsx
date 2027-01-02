@@ -24,7 +24,6 @@ function FactFigure({ fact, view }: { fact: Fact; view: TaskView }) {
         )}
       </span>
     );
-  if (fact.who) return <Mark name={fact.who} />;
   if (fact.figure === "versions")
     return (
       <span className={css.versions} aria-hidden="true">
@@ -221,7 +220,19 @@ export function Facts({
           id: fact.id,
           label: fact.label,
           value: link ? (
-            inlineGoal ? (
+            fact.who ? (
+              <span
+                className={css.compactFactActor}
+                data-sponsor={fact.id === "sponsor" || undefined}
+              >
+                <Mark
+                  name={fact.who}
+                  harness={fact.harness}
+                  size={fact.id === "sponsor" ? "md" : "sm"}
+                />
+                {link}
+              </span>
+            ) : inlineGoal ? (
               <span className={css.goalRow}>
                 {link}
                 <FactFigure fact={fact} view={view} />
@@ -230,24 +241,17 @@ export function Facts({
               link
             )
           ) : fact.who ? (
-            compact || view.phone ? (
-              <span
-                className={css.compactFactActor}
-                data-sponsor={fact.id === "sponsor" || undefined}
-              >
-                <Mark
-                  name={fact.who}
-                  size={fact.id === "sponsor" ? "md" : "sm"}
-                />
-                <Name
-                  name={fact.who}
-                  label={shownValue}
-                  harness={fact.harness}
-                />
-              </span>
-            ) : (
-              <Name name={fact.who} label={shownValue} harness={fact.harness} />
-            )
+            <span
+              className={css.compactFactActor}
+              data-sponsor={fact.id === "sponsor" || undefined}
+            >
+              <Mark
+                name={fact.who}
+                harness={fact.harness}
+                size={fact.id === "sponsor" ? "md" : "sm"}
+              />
+              <Name name={fact.who} label={shownValue} />
+            </span>
           ) : inlineGoal ? (
             <span className={css.goalRow}>
               {version ? String(view.version) : shownValue}
@@ -275,8 +279,7 @@ export function Facts({
                 : shownDetail,
           keepDetail: fact.keepSub,
           figure:
-            !inlineGoal &&
-            ((fact.who && !compact && !view.phone) || fact.figure) ? (
+            !inlineGoal && fact.figure ? (
               <FactFigure fact={fact} view={view} />
             ) : undefined,
         };

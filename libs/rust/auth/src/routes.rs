@@ -350,6 +350,15 @@ where
     post(email_changes::confirm)
 }
 
+/// Internal read-only check of a local email change link's new address, gated like `confirm_email_change_route`.
+pub fn email_change_state_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    post(email_changes::state)
+}
+
 /// Internal requests for a new sign-up confirmation link.
 pub fn confirmation_link_route<S>() -> MethodRouter<S>
 where

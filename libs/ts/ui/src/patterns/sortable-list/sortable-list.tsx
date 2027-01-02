@@ -33,6 +33,7 @@ import styles from "./sortable-list.module.css";
 export interface SortableListItem {
   id: string;
   label: string;
+  sortable?: boolean;
   leading?: ReactNode;
   trailing?: ReactNode;
 }
@@ -162,6 +163,18 @@ function moveEntry(
     const group = others.filter(({ zone }) => zone === id);
     if (id === target.zone)
       group.splice(target.index, 0, { ...entry, zone: id });
+    if (
+      id === target.zone &&
+      target.zone === entry.zone &&
+      group.some((item) => item.sortable === false)
+    ) {
+      const movable = group.filter((item) => item.sortable !== false);
+      return items
+        .filter((item) => item.zone === id)
+        .map((item) =>
+          item.sortable === false ? item : (movable.shift() ?? item),
+        );
+    }
     return group;
   });
 }
@@ -364,12 +377,22 @@ export function SortableList({
     });
 
     const headings = host.querySelectorAll<HTMLElement>("[data-sort-heading]");
-    const destinations = zones.map(({ id }, index) => ({
-      id,
-      headingHeight: hideZoneHeading ? 0 : headings.item(index).offsetHeight,
-      count: items.filter((item) => item.zone === id && item.id !== entry.id)
-        .length,
-    }));
+    const destinations = zones.map(({ id }, index) => {
+      const group = items.filter((item) => item.zone === id);
+      const sameZone = id === entry.zone;
+      const count = group.length - Number(sameZone);
+      return {
+        id,
+        headingHeight: hideZoneHeading ? 0 : headings.item(index).offsetHeight,
+        count,
+        first: sameZone
+          ? group.findIndex((item) => item.sortable !== false)
+          : 0,
+        last: sameZone
+          ? group.findLastIndex((item) => item.sortable !== false)
+          : count,
+      };
+    });
 
     const move = (clientY: number) => {
       const top = Math.max(
@@ -382,13 +405,16 @@ export function SortableList({
       drag.row.style.translate = `0 ${String(top)}px`;
       const center = top + drag.height / 2;
       let offset = 0;
-      for (const [i, { id, headingHeight, count }] of destinations.entries()) {
+      for (const [
+        i,
+        { id, headingHeight, count, first, last },
+      ] of destinations.entries()) {
         const next = offset + headingHeight + Math.max(count, 1) * drag.height;
         if (center < next + headingHeight / 2 || i === zones.length - 1) {
           const index = Math.max(
-            0,
+            first,
             Math.min(
-              count,
+              last,
               Math.round(
                 (center - offset - headingHeight - drag.height / 2) /
                   drag.height,
@@ -516,7 +542,9 @@ export function SortableList({
     }
     const { zone, index } = placeOf(order, entry);
     const zoneItems = order.filter((item) => item.zone === zone);
-    let target = { zone, index: index + delta };
+    let indexToMoveTo = index + delta;
+    while (zoneItems[indexToMoveTo]?.sortable === false) indexToMoveTo += delta;
+    let target = { zone, index: indexToMoveTo };
     if (target.index < 0 || target.index >= zoneItems.length) {
       const nextZone = zones[zones.findIndex(({ id }) => id === zone) + delta];
       if (!nextZone) return;
@@ -549,26 +577,30 @@ export function SortableList({
         data-grabbed={grabbed || undefined}
       >
         <div className={styles.inner}>
-          <button
-            type="button"
-            className={styles.grip}
-            data-sort-grip=""
-            disabled={disabled}
-            aria-label={labels.reorder(entry.label)}
-            aria-describedby={help}
-            aria-pressed={grabbed}
-            onPointerDown={(event) => {
-              startPointer(event, entry.id);
-            }}
-            onClick={(event) => {
-              if (event.detail === 0) toggleKeyboard(entry);
-            }}
-            onKeyDown={(event) => {
-              keyDown(event, entry);
-            }}
-          >
-            <Icon icon={GripVertical} className={styles.glyph} />
-          </button>
+          {entry.sortable === false ? (
+            <span className={styles.gripSpace} />
+          ) : (
+            <button
+              type="button"
+              className={styles.grip}
+              data-sort-grip=""
+              disabled={disabled}
+              aria-label={labels.reorder(entry.label)}
+              aria-describedby={help}
+              aria-pressed={grabbed}
+              onPointerDown={(event) => {
+                startPointer(event, entry.id);
+              }}
+              onClick={(event) => {
+                if (event.detail === 0) toggleKeyboard(entry);
+              }}
+              onKeyDown={(event) => {
+                keyDown(event, entry);
+              }}
+            >
+              <Icon icon={GripVertical} className={styles.glyph} />
+            </button>
+          )}
           {entry.leading}
           <span className={styles.name}>{entry.label}</span>
           {entry.trailing}

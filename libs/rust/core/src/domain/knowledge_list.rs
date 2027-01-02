@@ -1,4 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::Serialize;
@@ -121,7 +122,7 @@ pub async fn list_knowledge(
                     _ => None,
                 };
                 list_by_folder(
-                    (state, caller, &id),
+                    (state, caller, &found.space),
                     handle,
                     (&filters, &identity),
                     (&binding, after_folder.as_deref()),
@@ -193,26 +194,43 @@ async fn list_by_keyword(
 }
 
 async fn list_by_folder(
-    (state, caller, space_id): (&LibraryState, &Caller, &str),
+    (state, caller, space): (&LibraryState, &Caller, &space::Model),
     handle: OperationHandle<'_>,
     (filters, identity): (&KnowledgeFilters, &super::SpaceIdentity),
     (binding, after): (&CursorBinding, Option<&str>),
     page_size: u64,
 ) -> Result<Page<KnowledgeListItem>, KnowledgeError> {
+    let space_id = space.id.to_string();
     let request = KnowledgeListRequest {
         tenant: &caller.tenant_id,
-        space: space_id,
+        space: &space_id,
         prefix: filters.prefix.as_deref(),
         after,
-        limit: page_size + 1,
     };
-    let mut rows = KnowledgeRepository::builder()
+    let candidates = KnowledgeRepository::builder()
         .connection(handle.transaction())
         .build()
         .list(request)
         .await?;
-    let has_more = rows.len() > page_size as usize;
-    rows.truncate(page_size as usize);
+    if candidates.is_empty() {
+        return Ok(Page {
+            items: Vec::new(),
+            next_cursor: None,
+        });
+    }
+    let readable = readable_ids(
+        (state, caller),
+        handle,
+        space,
+        candidates.iter().map(|row| row.id),
+    )
+    .await?;
+    let groups = group_readable_folders(candidates, &readable);
+    let page_len = usize::try_from(page_size).unwrap_or(usize::MAX);
+    let limit = page_len.saturating_add(1);
+    let mut rows: Vec<KnowledgeListRow> = groups.into_values().take(limit).collect();
+    let has_more = rows.len() > page_len;
+    rows.truncate(page_len);
     let next_cursor = rows
         .last()
         .filter(|_| has_more)
@@ -225,6 +243,29 @@ async fn list_by_folder(
             .collect(),
         next_cursor,
     })
+}
+
+fn group_readable_folders(
+    candidates: Vec<KnowledgeListRow>,
+    readable: &HashSet<Uuid>,
+) -> BTreeMap<String, KnowledgeListRow> {
+    let mut groups: BTreeMap<String, KnowledgeListRow> = BTreeMap::new();
+    for row in candidates {
+        if !readable.contains(&row.id) {
+            continue;
+        }
+        match groups.entry(row.position.clone()) {
+            Entry::Vacant(slot) => {
+                slot.insert(row);
+            }
+            Entry::Occupied(mut slot) => {
+                if row.number < slot.get().number {
+                    slot.insert(row);
+                }
+            }
+        }
+    }
+    groups
 }
 
 /// A person's search: the keyword list, served where Knowledge search is released.
@@ -269,7 +310,13 @@ async fn search_rows(
             scanned.push((row.id, search.marks(&row.name_folded, text, newlines)));
         })
         .await?;
-    let readable = readable_ids((state, caller), handle, space, &scanned).await?;
+    let readable = readable_ids(
+        (state, caller),
+        handle,
+        space,
+        scanned.iter().map(|(id, _)| *id),
+    )
+    .await?;
     scanned.retain(|(id, _)| readable.contains(id));
     let core = &state.settings().core;
     let rarity = search.rarity(
@@ -300,18 +347,18 @@ async fn search_rows(
     Ok((rows, rarity))
 }
 
-async fn readable_ids<T>(
+async fn readable_ids(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
     space: &space::Model,
-    entries: &[(Uuid, T)],
+    ids: impl IntoIterator<Item = Uuid>,
 ) -> Result<HashSet<Uuid>, KnowledgeError> {
-    let records = entries
-        .iter()
-        .map(|(id, _)| ReadRecord {
+    let records = ids
+        .into_iter()
+        .map(|id| ReadRecord {
             tenant_id: space.tenant_id,
             space_id: space.id,
-            id: *id,
+            id,
             target_id: id.to_string(),
         })
         .collect();

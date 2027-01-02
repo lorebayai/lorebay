@@ -343,12 +343,18 @@ impl GoalCache {
     pub(super) fn standing_clock_at(&self, at: DateTime<Utc>) -> Option<StandingClock> {
         let mut standing: Vec<_> = self.terms.iter().filter(|t| t.period.is_some()).collect();
         standing.sort_by_key(|t| t.version);
+        let mut clock: Option<StandingClock> = None;
         for terms in standing {
-            if let Ok(Some(clock)) = super::periods::standing_clock(terms, &self.periods, at) {
-                return Some(clock);
+            if let Some(clock) = &mut clock {
+                clock.terms.push((*terms).clone());
+                continue;
+            }
+            if let Ok(Some(mut found)) = super::periods::standing_clock(terms, &self.periods, at) {
+                found.terms.push((*terms).clone());
+                clock = Some(found);
             }
         }
-        None
+        clock
     }
 
     pub(super) fn finding_bound_at(

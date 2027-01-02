@@ -20,6 +20,19 @@ import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { ImpactSummary, type ImpactFigure } from "@lorebay/ui/change-summary";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
+import { Input } from "@lorebay/ui/input";
+import {
+  DeletedVersionAction,
+  DeletedVersionView,
+  deletedVersionSentence,
+  nonBreakingDate,
+} from "./deleted-version-view";
 import {
   ImageCompare,
   splitDifference,
@@ -114,6 +127,7 @@ import type {
   FileActor,
   FileAddress,
   FileCopy,
+  FileDeletePreviewState,
   FilePermissions,
   FileViewRecord,
 } from "./file-record";
@@ -208,6 +222,13 @@ export interface FileViewProps extends SceneNavigation {
   onPreviewReady?: (file: FileViewRecord) => void;
   plainPreview?: PlainFilePreview;
   plainPreviewActions?: PlainPreviewActions;
+  spaceName?: string;
+  deletePreview?: FileDeletePreviewState;
+  onPreviewDelete?: (
+    file: FileViewRecord,
+    version: number,
+    offerId: string,
+  ) => void;
 }
 
 export type FileActionSubject = Readonly<{
@@ -231,7 +252,7 @@ const subscribeToShareCapability = () => () => {};
 const serverCannotShare = () => false;
 
 function repeatsFileAction(kind: FileAction["kind"] | undefined) {
-  return kind === "correct";
+  return kind === "correct" || kind === "delete";
 }
 
 const verdictLowerKeys = {
@@ -336,11 +357,320 @@ function Evidence({
   );
 }
 
+function DeleteVersionDialog({
+  file,
+  version,
+  phone,
+  spaceName,
+  previewState,
+  onRetryPreview,
+  onClose,
+  onSubmit,
+  pending,
+  outcome,
+  presence,
+  restoreFocus,
+}: {
+  file: FileViewRecord;
+  version: number;
+  phone: boolean;
+  spaceName?: string;
+  previewState: FileDeletePreviewState;
+  onRetryPreview?: () => void;
+  onClose: () => void;
+  onSubmit: (words: string) => void;
+  pending: boolean;
+  outcome?: FileActionResult;
+  presence: ConfirmationPresence;
+  restoreFocus: () => HTMLElement | null;
+}) {
+  const t = useTranslations();
+  const format = useFormats();
+  const inputId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [words, setWords] = useState("");
+  const [reasonError, setReasonError] = useState(false);
+
+  const liveVersions = file.versions.filter(
+    (entry) => !entry.deleted && !entry.tombstone,
+  );
+  const targetRecord = file.versions.find((entry) => entry.number === version);
+  const targetIndex = liveVersions.findIndex(
+    (entry) => entry.number === version,
+  );
+  const newestLive = liveVersions[0];
+  const previousLive =
+    targetIndex >= 0 ? liveVersions[targetIndex + 1] : undefined;
+  const targetDate = targetRecord?.date || undefined;
+  const timelineSteps = [
+    ...(previousLive
+      ? [
+          {
+            key: `prev-${String(previousLive.number)}`,
+            date:
+              previousLive.date ||
+              t("web.files.fileView.fileVersion", {
+                version: previousLive.number,
+              }),
+            state: t("web.files.fileView.deleteTimelineStays"),
+            gone: false,
+          },
+        ]
+      : []),
+    {
+      key: `target-${String(version)}`,
+      date:
+        targetDate ||
+        t("web.files.fileView.fileVersion", {
+          version,
+        }),
+      state: t("web.files.fileView.deleteTimelineGone"),
+      gone: true,
+    },
+    ...(newestLive && newestLive.number !== version
+      ? [
+          {
+            key: `newest-${String(newestLive.number)}`,
+            date: t("web.files.fileView.deleteTimelineNewest"),
+            state: t("web.files.fileView.deleteTimelineStays"),
+            gone: false,
+          },
+        ]
+      : []),
+  ];
+
+  const figures: ImpactFigure[] = [];
+  if (previewState.status === "ready") {
+    const { checks, results, pins } = previewState.preview;
+    if (checks.length > 0) {
+      figures.push({
+        id: "checks",
+        count: checks.length,
+        label: t("web.files.fileView.deleteChecksCount", {
+          count: checks.length,
+        }),
+        rows: checks.map((check) => ({
+          id: check.id,
+          label: check.goalTitle ?? t("web.files.fileView.deleteAffectedCheck"),
+          detail: check.checkWording,
+        })),
+      });
+    }
+    if (results.length > 0) {
+      figures.push({
+        id: "results",
+        count: results.length,
+        label: t("web.files.fileView.deleteResultsCount", {
+          count: results.length,
+        }),
+        rows: results.map((result) => ({
+          id: `${result.taskId}-${String(result.version)}`,
+          label:
+            result.taskTitle ?? t("web.files.fileView.deleteAffectedResult"),
+          detail: t("web.files.fileView.deleteResultVersion", {
+            version: result.version,
+          }),
+        })),
+      });
+    }
+    if (pins.length > 0) {
+      figures.push({
+        id: "pins",
+        count: pins.length,
+        label: t("web.files.fileView.deletePinsCount", {
+          count: pins.length,
+        }),
+        rows: pins.map((pin) => ({
+          id: pin.id,
+          label: spaceName ?? t("web.files.fileView.deletePinnedInSpace"),
+          detail: pin.byName
+            ? t("web.files.fileView.deletePinnedBy", {
+                by: personLabel(t, {
+                  name: pin.byName,
+                  former: pin.byFormer,
+                }),
+              })
+            : undefined,
+        })),
+      });
+    }
+  }
+
+  function attemptSubmit() {
+    if (pending || previewState.status !== "ready") return;
+    const trimmed = words.trim();
+    if (!trimmed) {
+      setReasonError(true);
+      inputRef.current?.focus();
+      return;
+    }
+    setReasonError(false);
+    onSubmit(trimmed);
+  }
+
+  const loading = outcome?.kind === "pending";
+  const noticeOutcome =
+    outcome ??
+    (previewState.status === "ready" && previewState.changed
+      ? {
+          kind: "refused" as const,
+          message: t("web.files.fileView.deletePreviewChanged"),
+        }
+      : undefined);
+
+  const detailFacts: Fact[] = [
+    { label: t("web.files.fileView.deleteFactFile"), value: file.filename },
+    {
+      label: t("web.files.fileView.deleteFactVersion"),
+      value: String(version),
+    },
+    ...(targetRecord?.size
+      ? [
+          {
+            label: t("web.files.fileView.deleteFactSize"),
+            value: targetRecord.size,
+          },
+        ]
+      : previewState.status === "ready"
+        ? [
+            {
+              label: t("web.files.fileView.deleteFactSize"),
+              value: format.size(previewState.preview.size),
+            },
+          ]
+        : []),
+    ...(targetDate
+      ? [
+          {
+            label: t("web.files.fileView.deleteFactCreated"),
+            value: targetDate,
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <ConfirmDialog
+      {...presence}
+      presentation={phone ? "sheet" : "dialog"}
+      layout="impact"
+      width="reading"
+      tone="danger"
+      title={
+        targetDate
+          ? t("web.files.fileView.deleteVersionTitle", {
+              file: file.title,
+              date: nonBreakingDate(targetDate),
+            })
+          : t("web.files.fileView.deleteTitle", { version })
+      }
+      finalFocus={restoreFocus}
+      confirmLabel={t("web.files.fileView.deleteConfirm")}
+      cancelLabel={t("web.files.fileView.deleteCancel")}
+      keepOnOutsidePress={words.length > 0}
+      confirmLoading={loading}
+      confirmDisabled={pending || previewState.status !== "ready"}
+      notice={
+        <div className={css.deleteNoticeStack}>
+          {noticeOutcome && <OutcomeLine outcome={noticeOutcome} />}
+          <form
+            noValidate
+            className={css.deleteReasonField}
+            onSubmit={(event) => {
+              event.preventDefault();
+              attemptSubmit();
+            }}
+          >
+            <label htmlFor={inputId} className={css.deleteReasonLabel}>
+              {t("web.files.fileView.reasonLabel")}
+            </label>
+            <Input
+              ref={inputRef}
+              id={inputId}
+              data-confirm-field=""
+              aria-required
+              aria-invalid={reasonError || undefined}
+              value={words}
+              onChange={(event) => {
+                setWords(event.target.value);
+                if (reasonError && event.target.value.trim()) {
+                  setReasonError(false);
+                }
+              }}
+            />
+            {reasonError && (
+              <p className={css.deleteReasonError} role="alert">
+                {t("web.files.fileView.deleteReasonRequired")}
+              </p>
+            )}
+          </form>
+        </div>
+      }
+      consequences={
+        <div className={css.deleteFacts}>
+          <div
+            className={css.deleteTimeline}
+            data-count={String(timelineSteps.length)}
+          >
+            {timelineSteps.map((step) => (
+              <div
+                key={step.key}
+                className={css.deleteTimelineStep}
+                data-gone={step.gone || undefined}
+              >
+                <span className={css.deleteTimelineDate}>{step.date}</span>
+                <span className={css.deleteTimelineState}>{step.state}</span>
+              </div>
+            ))}
+          </div>
+          {previewState.status === "loading" && (
+            <p className={css.deletePreviewLoading} role="status">
+              {t("web.files.fileView.deleteLoading")}
+            </p>
+          )}
+          {previewState.status === "error" && (
+            <div className={css.deletePreviewError} role="alert">
+              <span>{previewState.message}</span>
+              {onRetryPreview && (
+                <Button size="sm" variant="secondary" onClick={onRetryPreview}>
+                  {t("web.files.fileView.tryAgain")}
+                </Button>
+              )}
+            </div>
+          )}
+          {figures.length > 0 && <ImpactSummary figures={figures} />}
+          <div className={css.deleteDetails}>
+            <Disclosure>
+              <DisclosureTrigger variant="detail">
+                {t("web.files.fileView.deleteSeeDetails")}
+              </DisclosureTrigger>
+              <DisclosurePanel>
+                <FactList variant="detail" facts={detailFacts} />
+              </DisclosurePanel>
+            </Disclosure>
+          </div>
+        </div>
+      }
+      onConfirm={() => {
+        attemptSubmit();
+      }}
+      onOpenChange={(open, details) => {
+        if (open) return;
+        if (details.returnValue === "confirm") details.cancel();
+        else if (!loading) onClose();
+      }}
+    />
+  );
+}
+
 function Confirmation({
   dialog,
   file,
   copy,
   phone,
+  spaceName,
+  deletePreview,
+  onRetryPreview,
   onClose,
   onSubmit,
   onRestore,
@@ -355,6 +685,9 @@ function Confirmation({
   file: FileViewRecord;
   copy: FileCopy;
   phone: boolean;
+  spaceName?: string;
+  deletePreview?: FileDeletePreviewState;
+  onRetryPreview?: () => void;
   onClose: (reread?: boolean) => void;
   onSubmit: (words: string) => void;
   onRestore: () => FileActionResult | Promise<FileActionResult>;
@@ -489,96 +822,30 @@ function Confirmation({
     );
   }
 
-  const removing = dialog.kind === "remove";
-  const restoring = dialog.kind === "restore";
+  const deleting = dialog.kind === "delete";
   const version = "version" in dialog ? dialog.version : copy.number;
-  const versionRecord = file.versions.find(({ number }) => number === version);
-  if (dialog.kind === "delete") {
+  if (deleting) {
     return (
-      <ConfirmDialog
-        {...presence}
-        presentation={phone ? "sheet" : "dialog"}
-        tone="danger"
-        variant="required-reason"
-        title={t("web.files.fileView.deleteTitle", { version })}
-        description={t("web.files.fileView.deleteDescription")}
-        confirmLabel={t("web.files.fileView.deleteConfirm")}
-        cancelLabel={t("web.files.fileView.deleteCancel")}
-        blockedLabel={t("web.files.fileView.deleteBlocked")}
-        reasonFilled={Boolean(words.trim())}
-        keepOnOutsidePress={words.length > 0}
-        confirmLoading={pending}
-        confirmDisabled={pending}
-        reason={
-          <form
-            noValidate
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!pending && words.trim()) onSubmit(words.trim());
-            }}
-          >
-            <label htmlFor={input}>
-              {t("web.files.fileView.reasonLabel")}
-              <Textarea
-                id={input}
-                rows={1}
-                aria-required
-                onKeyDown={(event) => {
-                  if (
-                    event.key !== "Enter" ||
-                    event.shiftKey ||
-                    event.nativeEvent.isComposing
-                  )
-                    return;
-                  event.preventDefault();
-                  event.currentTarget.form?.requestSubmit();
-                }}
-                value={words}
-                onChange={(event) => {
-                  setWords(event.target.value);
-                }}
-              />
-            </label>
-          </form>
-        }
-        consequences={
-          <ul className={css.deleteFacts}>
-            {versionRecord?.result && file.task && (
-              <li>
-                {t.rich("web.files.fileView.resultOf", {
-                  result: versionRecord.result,
-                  title: file.task.title,
-                  v: (chunks) => <bdi>{chunks}</bdi>,
-                })}
-              </li>
-            )}
-            {backingChecks(file, versionRecord)?.map(({ id, title }) => (
-              <li key={id}>{title}</li>
-            ))}
-            {file.pins
-              ?.filter((pin) => pin.version === version)
-              .map((pin) => (
-                <li key={pin.place}>
-                  {t.rich("web.files.fileView.removesPin", {
-                    place: pin.place,
-                    by: pin.by,
-                    v: (chunks) => <bdi>{chunks}</bdi>,
-                  })}
-                </li>
-              ))}
-          </ul>
-        }
-        onConfirm={() => {
-          onSubmit(words.trim());
+      <DeleteVersionDialog
+        file={file}
+        version={version}
+        phone={phone}
+        spaceName={spaceName}
+        previewState={deletePreview ?? { status: "idle" }}
+        onRetryPreview={onRetryPreview}
+        onClose={() => {
+          onClose();
         }}
-        onOpenChange={(open) => {
-          if (!open) onClose();
-        }}
-      >
-        <OutcomeLine outcome={outcome} />
-      </ConfirmDialog>
+        onSubmit={onSubmit}
+        pending={pending}
+        outcome={outcome}
+        presence={presence}
+        restoreFocus={restoreFocus}
+      />
     );
   }
+  const removing = dialog.kind === "remove";
+  const restoring = dialog.kind === "restore";
   return (
     <ConfirmDialog
       {...presence}
@@ -586,9 +853,7 @@ function Confirmation({
       title={
         removing
           ? t("web.files.fileView.removeTitle")
-          : restoring
-            ? t("web.files.fileView.restoreTitle")
-            : t("web.files.fileView.deleteTitle", { version })
+          : t("web.files.fileView.restoreTitle")
       }
       description={
         removing
@@ -597,39 +862,28 @@ function Confirmation({
                 title: `\u2068${file.checks[0].title}\u2069`,
               })
             : t("web.files.fileView.removeAttachedDescription")
-          : restoring
-            ? outcome && (outcome.kind !== "pending" || outcome.message)
-              ? undefined
-              : t("web.files.fileView.restoreDescription")
-            : t.rich("web.files.fileView.deleteFallbackDescription", {
-                filename: file.filename,
-                version,
-                size: copy.size,
-                ltr: (chunks) => <LtrValue>{chunks}</LtrValue>,
-              })
+          : outcome && (outcome.kind !== "pending" || outcome.message)
+            ? undefined
+            : t("web.files.fileView.restoreDescription")
       }
       tone={restoring ? "default" : "danger"}
       finalFocus={restoring ? restoreFocus : undefined}
       confirmLabel={
         removing
           ? t("web.files.fileView.removeConfirm")
-          : restoring
-            ? t("web.files.fileView.restoreConfirm")
-            : t("web.files.fileView.deleteConfirm")
+          : t("web.files.fileView.restoreConfirm")
       }
       cancelLabel={
         removing
           ? t("web.files.fileView.removeCancel")
-          : restoring
-            ? t("web.files.fileView.cancel")
-            : t("web.files.fileView.deleteCancel")
+          : t("web.files.fileView.cancel")
       }
       confirmDisabled={
         restoring
           ? outcome?.kind === "pending" ||
             outcome?.kind === "failed" ||
             outcome?.blocked
-          : pending || (!removing && !words.trim())
+          : pending
       }
       confirmLoading={restoring ? outcome?.kind === "pending" : pending}
       dismissible={!restoring || outcome?.kind !== "pending"}
@@ -858,6 +1112,9 @@ function FileRecordView({
   onPreviewReady,
   plainPreview: selectedPreview,
   plainPreviewActions,
+  spaceName,
+  deletePreview,
+  onPreviewDelete,
 }: Omit<FileViewProps, "dialog"> & {
   webBase: string;
   dialog?: FileDialog;
@@ -893,6 +1150,7 @@ function FileRecordView({
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(
     new Set(),
   );
+  const [failedPlainImage, setFailedPlainImage] = useState<string>();
   const failImage = (src: string) => {
     setFailedImages((failed) => new Set(failed).add(src));
   };
@@ -1027,7 +1285,9 @@ function FileRecordView({
   const canLead =
     navigation.spaces?.some(({ id, lead }) => id === spaceId && lead) === true;
   const canDelete =
-    opening && !offline && canWrite && canLead && permissions.delete;
+    !offline && canLead && Boolean(permissions.delete) && !file?.attached;
+  const canDeleteVersion = (version: FileCopy) =>
+    canDelete && !version.tombstone && !version.deleted;
   const newest = versions[0];
   const canRestore = (version: number) =>
     Boolean(
@@ -1041,12 +1301,20 @@ function FileRecordView({
   const liveHref = liveView
     ? routeHref(file?.live?.href, ["goal_live", "task_live"])
     : undefined;
+  const deleteTarget =
+    dialog?.kind === "delete"
+      ? file?.versions.find(({ number }) => number === dialog.version)
+      : undefined;
   const dialogAllowed =
     dialog &&
     (dialog.kind === "chapter"
       ? Boolean(liveHref)
       : dialog.kind === "delete"
-        ? canDelete && dialog.version === copy?.number
+        ? Boolean(
+            deleteTarget &&
+            canDeleteVersion(deleteTarget) &&
+            offeredDialog.subject.version === dialog.version,
+          )
         : file &&
           copy &&
           opening &&
@@ -1058,17 +1326,25 @@ function FileRecordView({
             (dialog.kind === "correct" &&
               permissions.correct &&
               !file.attached)));
-  const fileOperationKey = (kind?: FileAction["kind"]) =>
+  const fileOperationKey = (
+    kind?: FileAction["kind"],
+    targetVersion?: number,
+  ) =>
     viewStateKey(
       "file",
       namespaceId,
       viewerId,
       spaceId,
       address.record,
-      copy?.number,
+      kind === "delete" && targetVersion !== undefined
+        ? targetVersion
+        : copy?.number,
       kind,
     );
-  const operationKey = fileOperationKey(dialog?.kind);
+  const operationKey = fileOperationKey(
+    dialog?.kind,
+    offeredDialog?.subject.version,
+  );
   const repeatOfferId =
     dialogAllowed && !link && repeatsFileAction(dialog.kind)
       ? offeredDialog.offerId
@@ -1237,9 +1513,13 @@ function FileRecordView({
     setSidePanel(undefined);
     const offerId = crypto.randomUUID();
     const version =
-      action.kind === "restore" ? action.version : subject.version;
+      action.kind === "restore" || action.kind === "delete"
+        ? action.version
+        : subject.version;
     if (repeatsFileAction(action.kind))
-      admitRepeatOffer(fileOperationKey(action.kind), offerId);
+      admitRepeatOffer(fileOperationKey(action.kind, version), offerId);
+    if (action.kind === "delete" && file)
+      onPreviewDelete?.(file, version, offerId);
     onDialog({
       offerId,
       action,
@@ -1491,8 +1771,34 @@ function FileRecordView({
       </Button>
     );
   }
+  function deleteControls(version: FileCopy) {
+    if (phone || !canDeleteVersion(version)) return;
+    return (
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label={t("web.files.fileView.deleteVersionLabel", {
+          version: version.number,
+        })}
+        onClick={(event) => {
+          rememberRestoreOrigin(event);
+          offer({ kind: "delete", version: version.number });
+        }}
+      >
+        {t("web.files.fileView.deleteRow")}
+      </Button>
+    );
+  }
   const candidate = opening && !comparing ? selectedPreview : undefined;
   const plainState = candidate && plainPreviewState(candidate);
+  const plainImageKey = candidate?.grant?.address
+    ? viewStateKey(file.id, copy.number, candidate.grant.address)
+    : undefined;
+  const plainImageFailed =
+    plainImageKey !== undefined &&
+    failedPlainImage === plainImageKey &&
+    !candidate?.text &&
+    !candidate?.listing;
   const plainPreview =
     plainState === "fallback" &&
     file.text !== undefined &&
@@ -1511,7 +1817,7 @@ function FileRecordView({
     previews &&
     !comparing &&
     (plainPreview
-      ? plainState !== "viewer"
+      ? plainState !== "viewer" || plainImageFailed
       : preparing ||
         (file.text === undefined &&
           (file.preview === "unsupported" ||
@@ -1601,9 +1907,6 @@ function FileRecordView({
           const warning = workState(t, version.state);
           const content = tombstone ? (
             <span className={css.versionLabel}>
-              {t("web.files.fileView.versionDeleted", {
-                version: version.number,
-              })}
               <span className={css.tombstoneReason}>{tombstone}</span>
             </span>
           ) : (
@@ -1641,6 +1944,10 @@ function FileRecordView({
             className: css.versionOpen,
             "aria-current": selected || undefined,
           };
+          const restore = inCompare
+            ? undefined
+            : restoreControls(version.number);
+          const del = inCompare ? undefined : deleteControls(version);
           return (
             <div
               key={version.number}
@@ -1662,7 +1969,12 @@ function FileRecordView({
                   {content}
                 </button>
               )}
-              {!inCompare && restoreControls(version.number)}
+              {(restore || del) && (
+                <span className={css.versionActions}>
+                  {restore}
+                  {del}
+                </span>
+              )}
             </div>
           );
         })}
@@ -2040,6 +2352,9 @@ function FileRecordView({
         data={plainPreview}
         actions={plainPreviewActions}
         file={{ ...file, description }}
+        onLoadFailed={(failed) => {
+          setFailedPlainImage(failed ? plainImageKey : undefined);
+        }}
       />
     );
   } else if (file.preview === "unsupported" && file.text === undefined) {
@@ -2258,7 +2573,7 @@ function FileRecordView({
     },
   });
   fileActions.push({ label: t("web.files.fileView.copyLink"), run: copyLink });
-  if (canDelete)
+  if (canDeleteVersion(copy))
     fileActions.push({
       label: t("web.files.fileView.deleteMenu", { version: copy.number }),
       run: () => {
@@ -2703,6 +3018,8 @@ function FileRecordView({
   }
   const stagedReason = preparing ? (
     t("web.files.fileView.preparingTitle")
+  ) : plainImageFailed ? (
+    t("web.files.plainPreview.loadFailed")
   ) : audioDuration != null ? (
     <bdi dir="ltr">{formatDurationMs(audioDuration)}</bdi>
   ) : (
@@ -2740,7 +3057,14 @@ function FileRecordView({
         />
       }
       meta={<span>{stagedKind}</span>}
-      end={copy.size}
+      end={
+        plainPreview?.preview?.reason === "over_limit" && plainPreview.overLimit
+          ? format.decimalSize(
+              roundPreviewSize(plainPreview.overLimit.size, Math.ceil),
+              "exact",
+            )
+          : copy.size
+      }
       facts={[
         {
           label: file.attached
@@ -2812,7 +3136,7 @@ function FileRecordView({
       {selectedWorkWarning && <Notice>{selectedWorkWarning}</Notice>}
       <p
         className={[sheetCss.well, sheetCss.emptyWell].join(" ")}
-        role={preparing ? "status" : undefined}
+        role={preparing || plainImageFailed ? "status" : undefined}
       >
         {stagedReason}
       </p>
@@ -2964,9 +3288,50 @@ function FileRecordView({
         ))}
     </article>
   );
+  const deletedVersionPage =
+    !opening && !file.removed ? (
+      <DeletedVersionView
+        fileTitle={file.title}
+        filename={file.filename}
+        version={copy.number}
+        phone={phone}
+        headingLevel={headingLevel}
+        onBack={onBack}
+        line={
+          copy.deleted
+            ? deletedVersionSentence(t, copy.deleted)
+            : (copy.tombstone ?? deletedVersionSentence(t, {}))
+        }
+        action={
+          newest ? (
+            <DeletedVersionAction
+              phone={phone}
+              label={
+                newest.date
+                  ? t("web.files.fileView.goneOpenNewest", {
+                      date: nonBreakingDate(newest.date),
+                    })
+                  : t("web.files.fileView.goneOpenNewestVersion", {
+                      version: newest.number,
+                    })
+              }
+              onClick={() => {
+                change({ record: file.id, version: newest.number });
+              }}
+            />
+          ) : libraryHref ? (
+            <DeletedVersionAction
+              phone={phone}
+              label={t("web.files.fileView.goneBackToFiles")}
+              href={libraryHref}
+            />
+          ) : undefined
+        }
+      />
+    ) : undefined;
   return (
     <>
-      {page}
+      {deletedVersionPage ?? page}
       <SidePanel
         variant="record"
         className={css.filePanel}
@@ -3058,6 +3423,15 @@ function FileRecordView({
                 copy={copy}
                 presence={presence}
                 phone={phone}
+                spaceName={spaceName}
+                deletePreview={deletePreview}
+                onRetryPreview={
+                  dialog.kind === "delete" && onPreviewDelete
+                    ? () => {
+                        onPreviewDelete(file, dialog.version, offerId);
+                      }
+                    : undefined
+                }
                 onClose={(reread) => {
                   onDialog(undefined, reread);
                 }}

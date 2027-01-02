@@ -1,4 +1,13 @@
 export const fileUploadExamples = {
+  chosen: {
+    name: "launch-venue-floorplan.jpg",
+    size: 2_400_000,
+    kind: "image" as const,
+    phase: "chosen" as const,
+    received: 0,
+    indeterminate: false,
+    progressLabel: "Sending \u2068launch-venue-floorplan.jpg\u2069",
+  },
   singlePart: {
     name: "launch-venue-floorplan.jpg",
     size: 2_400_000,

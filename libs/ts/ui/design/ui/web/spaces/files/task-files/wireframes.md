@@ -30,9 +30,10 @@ Stories: A file added by a person · A file added by a person on a phone.
 
 Add a file stands beside Files on a computer and at the foot of the
 phone’s Files view. On an empty computer list, the dashed area reads
-“Drop a file here, or choose one.” On an empty phone list, Add a file
-stands alone. The whole list accepts dropped files when the person can add
-them.
+“Drop a file here, or choose one.” On an empty phone list, one gray line
+reads “No files yet” in the middle of the free space above Add a file, or
+alone when the person cannot add a file. The whole list accepts dropped files
+when the person can add them.
 
 Each row is at least 68px tall, with a 40px preview or file kind, then the
 wrapping name and a line below it. Buttons and signs keep their own

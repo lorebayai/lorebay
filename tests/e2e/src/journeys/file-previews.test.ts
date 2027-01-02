@@ -200,13 +200,13 @@ previewTest(
       (route) => route.fulfill({ status: 502 }),
     );
     await page.goto(href);
-    const preview = page.getByRole("region", { name: "File preview" });
-    await expect(preview.getByRole("status")).toHaveText(
-      "This preview couldn’t be loaded.",
-    );
-    await expect(preview.getByRole("button", { name: "Zoom in" })).toHaveCount(
-      0,
-    );
+    const sheet = page.locator("[data-staged-sheet]");
+    await expect(
+      sheet
+        .getByRole("status")
+        .filter({ hasText: "This preview couldn’t be loaded." }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Zoom in" })).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Download", exact: true }).first(),
     ).toBeVisible();

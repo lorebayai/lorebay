@@ -39,7 +39,7 @@ pub(crate) struct DeviceDecisionRequest {
     get,
     path = "/v1/me/device-requests/{user_code}",
     operation_id = "create_cli_sign_in",
-    description = "Read a pending CLI sign-in and its active namespaces, or the question of a CLI step owned by this account.",
+    description = "Read a pending CLI sign-in and its active namespaces, or the step messages of a CLI step owned by this account.",
     params(("user_code" = String, Path, description = "The code shown by the CLI")),
     responses(
         (status = 200, description = "Pending device sign-in request", body = DeviceResponse,
@@ -196,6 +196,14 @@ struct DeviceResponse {
 struct DeviceStepResponse {
     /// The whole question the code page asks, in the request's language.
     question: String,
+    /// The action button label, in the request's language.
+    action: String,
+    /// The title shown once confirmed, in the request's language.
+    confirmed: String,
+    /// The shortened target label for this step when the step names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub target: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -210,9 +218,16 @@ impl From<DeviceDetails> for DeviceResponse {
     fn from(details: DeviceDetails) -> Self {
         let (namespaces, step) = match details.target {
             DeviceTarget::Namespaces(namespaces) => (Some(namespaces), None),
-            DeviceTarget::Step(question) => (
+            DeviceTarget::Step(step) => (
                 None,
-                Some(DeviceStepResponse::builder().question(question).build()),
+                Some(
+                    DeviceStepResponse::builder()
+                        .question(step.question)
+                        .action(step.action)
+                        .confirmed(step.confirmed)
+                        .target(step.target)
+                        .build(),
+                ),
             ),
         };
         Self::builder()

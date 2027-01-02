@@ -204,7 +204,10 @@ export const AddFileEmptyPhone: Story = {
     adding: taskUploadAddOnly,
   },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: showPhoneFiles,
+  play: async ({ canvasElement }) => {
+    const page = await openUploadFiles(canvasElement);
+    await expect(page.getByText("No files yet")).toBeVisible();
+  },
 };
 
 export const AddFileSending: Story = {

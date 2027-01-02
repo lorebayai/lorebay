@@ -94,6 +94,8 @@ export type StepUpShared = {
   waitsOnReader: boolean;
   target: { title: string; href?: string; objectKey?: string; space?: string };
   inboxHref?: string;
+  /** Opens this specific request inside Inbox when returning from the overflow menu. */
+  openInInboxHref?: string;
   released: string[];
   navigation: {
     permissions: string[];
@@ -189,10 +191,14 @@ export type ApprovalStepUpModel = StepUpShared & {
   changes: [];
   action: string;
   gate: string;
+  gateWording?: string;
   values: readonly { name: string; value: string }[];
   preview?: readonly string[];
   meanwhile: string | null;
   serverActed?: boolean;
+  recoveryHref?: string;
+  frequencyNote?: string;
+  resolvedByViewer?: boolean;
   canApprove: boolean;
   canDecline: boolean;
   readOnly: boolean;
