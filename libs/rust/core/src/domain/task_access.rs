@@ -24,7 +24,8 @@ use crate::repository::{
     GoalRepository, MemberRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    Caller, LibraryState, NewRoundUsed, OperationHandle, SpaceEntry, messages, open_space,
+    Caller, LibraryState, NewRoundUsed, OperationHandle, SpaceEntry, WriteOperation, messages,
+    open_space,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -312,7 +313,11 @@ async fn check_task_party_with_goal(
         None => None,
     };
     let task = task.ok_or(TaskAccessError::NotFound)?;
-    if matches!(access, OperationAccess::Write(_)) {
+    if let OperationAccess::Write(write) = access
+        && !write
+            .current_operation()
+            .is_some_and(WriteOperation::targets_space)
+    {
         lorebay_http::record_write_target(Some(task.random_id));
     }
     let role = match path_role {

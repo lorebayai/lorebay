@@ -175,6 +175,9 @@ pub(crate) fn target_uuid_for_operation(
     operation: WriteOperation,
     target: CallTarget<'_>,
 ) -> Option<Uuid> {
+    if operation == WriteOperation::CompleteAgentFile {
+        return None;
+    }
     match target {
         CallTarget::Object(_, _) => target.primary_uuid(),
         CallTarget::Space(_) if operation.targets_space() => target.primary_uuid(),

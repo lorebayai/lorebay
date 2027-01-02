@@ -129,6 +129,17 @@ pub fn record_write_target_if_unset(target_id: Option<Uuid>) {
     }
 }
 
+/// Records the canonical primary target UUID only when the active trace matches `operation`.
+pub fn record_write_target_for(operation: &'static str, target_id: Option<Uuid>) {
+    if let Some(id) = target_id {
+        with_trace(|trace| {
+            if trace.operation == Some(operation) {
+                trace.target_id = Some(id);
+            }
+        });
+    }
+}
+
 /// Marks the active write as having answered from a previously recorded idempotency run.
 pub fn mark_write_replayed() {
     with_trace(|trace| {

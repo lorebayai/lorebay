@@ -87,6 +87,7 @@ fn static_write_operation(method: &Method, template: &str) -> Option<WriteOperat
         | ("POST", "/v1/namespaces/{namespace}/spaces/{space}/archive")
         | ("POST", "/v1/namespaces/{namespace}/spaces/{space}/restore")
         | ("POST", "/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code")
+        | ("POST", "/v1/namespaces/{namespace}/spaces/{space}/leave")
         | ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}")
         | ("POST", "/v1/namespaces/{namespace}/spaces/{space}/members")
         | ("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}")
@@ -222,9 +223,6 @@ fn static_write_operation(method: &Method, template: &str) -> Option<WriteOperat
         }
         ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes") => {
             Some(WriteOperation::ProposeGoalChange)
-        }
-        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/leave") => {
-            Some(WriteOperation::LeaveSpace)
         }
         (
             "POST",

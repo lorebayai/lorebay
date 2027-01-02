@@ -2342,11 +2342,12 @@ async fn form_error(
             Ok(FormOutcome::Removed(line.english()))
         }
         PersonRequestError::RelayNotAllowed(sentence) => {
+            let page =
+                approval_page((write.transaction(), write.state()), &caller.tenant_id, row).await?;
             lorebay_http::record_write_refusal_code("request.relay_not_allowed");
             Ok(FormOutcome::Refused {
                 sentence: sentence.english(),
-                page: approval_page((write.transaction(), write.state()), &caller.tenant_id, row)
-                    .await?,
+                page,
             })
         }
         error => Err(error),

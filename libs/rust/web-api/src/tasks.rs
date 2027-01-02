@@ -3095,7 +3095,6 @@ pub(crate) async fn create<S: WebApiState>(
         request.clone().try_into()?,
     );
     caller.agent()?;
-    let _ = parent;
     let space = if key.is_some() {
         resolve_write_space(state.library(), &caller, &path.space, operation).await?
     } else {

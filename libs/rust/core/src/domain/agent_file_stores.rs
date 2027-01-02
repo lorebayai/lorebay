@@ -454,6 +454,10 @@ pub async fn read_started_agent_file(
             store_target(None, file_id),
             async |handle| {
                 let row = authorized_started_store(handle, caller, file_id).await?;
+                lorebay_http::record_write_target_for(
+                    WriteOperation::CompleteAgentFile.as_str(),
+                    Some(row.file_id),
+                );
                 let parent =
                     file_parent(handle.transaction(), (row.tenant_id, row.file_id), None).await?;
                 if !is_scrubbed_removed_goal_file(&parent, &row) {
@@ -549,6 +553,10 @@ pub async fn read_agent_file_store_size(
     store: &str,
 ) -> Result<u64, AgentFileError> {
     let (_, _, row) = read_store(state, caller, None, store).await?;
+    lorebay_http::record_write_target_for(
+        WriteOperation::CompleteAgentFile.as_str(),
+        Some(row.file_id),
+    );
     stored_declared_size(&row)
 }
 
@@ -630,7 +638,10 @@ pub async fn prepare_agent_file_report<'a>(
 ) -> Result<PreparedReport<'a>, AgentFileError> {
     let reported_at = now_millis()?;
     let (parent, row) = check_report_with_refusals(state, caller, &report).await?;
-    lorebay_http::record_write_target(Some(row.file_id));
+    lorebay_http::record_write_target_for(
+        WriteOperation::CompleteAgentFile.as_str(),
+        Some(row.file_id),
+    );
     report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
     if row.completed_at.is_some() || is_staged(&row) {
         return Ok(PreparedReport {
@@ -1116,7 +1127,10 @@ async fn complete_agent_file_body(
         StoreCheck::Complete,
     )
     .await?;
-    lorebay_http::record_write_target(Some(row.file_id));
+    lorebay_http::record_write_target_for(
+        WriteOperation::CompleteAgentFile.as_str(),
+        Some(row.file_id),
+    );
     let task = task.ok_or(AgentFileError::NotFound)?;
     report_ready(
         &row,
