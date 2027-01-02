@@ -1,6 +1,7 @@
 """Setup command for lorebay-server: preflight checks, files, TLS, install, and start."""
 
 import base64
+import contextlib
 import errno
 import http.server
 import json
@@ -302,29 +303,35 @@ def _extract_bundle(archive_path, destination):
         fail("Deployment bundle is missing deploy/docker/compose.yml")
 
 
-def _install_release_dir(version_tag, archives):
-    ensure_dir(RELEASES_DIR, 0o755)
-    release_dir = RELEASES_DIR / version_tag
-    partial_dir = RELEASES_DIR / f"{version_tag}.partial"
-    shutil.rmtree(partial_dir, ignore_errors=True)
-    if release_dir.exists() and not (release_dir / "deploy/docker/compose.yml").is_file():
-        shutil.rmtree(release_dir, ignore_errors=True)
-    if release_dir.is_dir():
+def _is_complete_release(release_dir):
+    return (
+        release_dir.is_dir()
+        and (release_dir / "deploy/docker/compose.yml").is_file()
+        and (release_dir / "lorebay-server").is_file()
+    )
+
+
+def _install_release_dir(release_dir, archive_path):
+    if _is_complete_release(release_dir):
         return release_dir
-    with tempfile.TemporaryDirectory(prefix="lorebay-server-") as temporary:
-        tmp = Path(temporary)
-        fetch_release_files(("lorebay-deploy.tar.gz",), tmp, version_tag, archives=archives)
-        partial_dir.mkdir(mode=0o755)
-        try:
-            _extract_bundle(tmp / "lorebay-deploy.tar.gz", partial_dir)
-            script_copy = partial_dir / "lorebay-server"
-            shutil.copyfile(zipapp_path(), script_copy)
-            script_copy.chmod(0o755)
-            sync_tree(partial_dir)
-            os.replace(partial_dir, release_dir)
-            sync_dir(RELEASES_DIR)
-        finally:
-            shutil.rmtree(partial_dir, ignore_errors=True)
+    ensure_dir(RELEASES_DIR, 0o755)
+    partial_dir = RELEASES_DIR / f"{release_dir.name}.partial"
+    shutil.rmtree(partial_dir, ignore_errors=True)
+    if release_dir.is_dir():
+        shutil.rmtree(release_dir, ignore_errors=True)
+    else:
+        release_dir.unlink(missing_ok=True)
+    partial_dir.mkdir(mode=0o755)
+    try:
+        _extract_bundle(archive_path, partial_dir)
+        script_copy = partial_dir / "lorebay-server"
+        shutil.copyfile(zipapp_path(), script_copy)
+        script_copy.chmod(0o755)
+        sync_tree(partial_dir)
+        os.replace(partial_dir, release_dir)
+        sync_dir(RELEASES_DIR)
+    finally:
+        shutil.rmtree(partial_dir, ignore_errors=True)
     return release_dir
 
 
@@ -484,12 +491,24 @@ def _run_setup_locked(args):
     if not (resuming and _existing_compose_containers()):
         _check_ports_and_address(address)
 
-    ensure_dir(ROOT_DIR, 0o755)
-    new_state = {"status": "started", "address": address, "admin": admin, "tls": tls_mode}
-    save_state(new_state)
-    ensure_dir(SERVER_DIR, 0o755)
-    _write_env_file(address)
-    release_dir = _install_release_dir(f"v{zipapp_version()}", args.archives)
+    version_tag = f"v{zipapp_version()}"
+    release_dir = RELEASES_DIR / version_tag
+    with contextlib.ExitStack() as stack:
+        archive_path = None
+        if not (resuming and _is_complete_release(release_dir)):
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="lorebay-server-")))
+            fetch_release_files(("lorebay-deploy.tar.gz",), tmp, version_tag, archives=args.archives)
+            archive_path = tmp / "lorebay-deploy.tar.gz"
+            verify_dir = tmp / "verify"
+            verify_dir.mkdir(mode=0o755)
+            _extract_bundle(archive_path, verify_dir)
+
+        ensure_dir(ROOT_DIR, 0o755)
+        new_state = {"status": "started", "address": address, "admin": admin, "tls": tls_mode}
+        save_state(new_state)
+        ensure_dir(SERVER_DIR, 0o755)
+        _write_env_file(address)
+        release_dir = _install_release_dir(release_dir, archive_path)
     ensure_dir(SETTINGS_DIR, 0o755)
     config = json.loads((release_dir / "deploy/docker/lorebayd.json").read_text(encoding="utf-8"))
     config["server_admins"] = [{"name": admin, "username": admin}]

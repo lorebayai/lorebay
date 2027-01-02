@@ -1640,32 +1640,7 @@ class Suite:
             time.sleep(0.1)
         require(ready == 0, "Hold listener on 443 did not start")
         try:
-            res = self.execute(
-                host,
-                "python3",
-                "-B",
-                "/srv/lorebay-server",
-                "setup",
-                "--archives",
-                "/srv/archives",
-                "--address",
-                self.domain,
-                "--admin",
-                "server-admin",
-                "--certificate",
-                "/srv/inputs/certificate.pem",
-                "--key",
-                "/srv/inputs/key.pem",
-                check=False,
-            )
-            require(
-                res.returncode != 0 and "443" in res.stdout + res.stderr,
-                "Setup did not refuse held port 443: " + res.stdout + res.stderr,
-            )
-            require(
-                self.execute(host, "test", "!", "-e", "/srv/lorebay", check=False).returncode == 0,
-                "Refused setup created /srv/lorebay",
-            )
+            self.setup_expect_refusal(host, "/srv/archives", "443", "held port 443")
         finally:
             pid = self.execute(host, "cat", "/tmp/hold443.pid", check=False).stdout.strip()
             if pid:
@@ -1682,6 +1657,51 @@ class Suite:
                     raise RuntimeError("Hold listener on port 443 did not exit")
             self.execute(host, "rm", "-f", "/tmp/hold443.pid", check=False)
         self.say("PASS setup_refuses_port_443_and_leaves_nothing")
+
+    def setup_expect_refusal(self, host, archives, expected, description):
+        res = self.execute(
+            host,
+            "python3",
+            "-B",
+            "/srv/lorebay-server",
+            "setup",
+            "--archives",
+            archives,
+            "--address",
+            self.domain,
+            "--admin",
+            "server-admin",
+            "--certificate",
+            "/srv/inputs/certificate.pem",
+            "--key",
+            "/srv/inputs/key.pem",
+            check=False,
+        )
+        require(
+            res.returncode != 0 and expected in res.stdout + res.stderr,
+            f"Setup did not refuse {description}: {res.stdout}{res.stderr}",
+        )
+        require(
+            self.execute(host, "test", "!", "-e", "/srv/lorebay", check=False).returncode == 0,
+            f"Refused setup ({description}) created /srv/lorebay",
+        )
+
+    def setup_refusal_checksum(self, host):
+        self.execute(host, "cp", "-a", "/srv/archives", "/srv/tampered")
+        try:
+            self.execute(
+                host,
+                "python3",
+                "-B",
+                "/srv/fixtures.py",
+                "tamper",
+                "/srv/tampered/SHA256SUMS",
+                "lorebay-deploy.tar.gz",
+            )
+            self.setup_expect_refusal(host, "/srv/tampered", "SHA256SUMS", "tampered SHA256SUMS")
+        finally:
+            self.execute(host, "rm", "-rf", "/srv/tampered", check=False)
+        self.say("PASS setup_refuses_tampered_checksum_and_leaves_nothing")
 
     def setup_interrupted_and_rerun(self, host):
         inner = (
@@ -1763,6 +1783,7 @@ class Suite:
         network, host = self.setup_start_host()
         try:
             self.setup_refusal_443(host)
+            self.setup_refusal_checksum(host)
             setup_link, setup_out = self.setup_interrupted_and_rerun(host)
             self.execute(host, "lorebay-server", "lorebayd", "--version")
             self.execute(host, "lorebay-server", "lorebayd", "restore", "status")
