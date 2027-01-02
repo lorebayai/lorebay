@@ -42,7 +42,7 @@ pub(crate) struct DeleteVersionRequest {
     #[serde(default)]
     confirm: Option<bool>,
     #[serde(default)]
-    #[builder(default)]
+    #[builder(default = None)]
     confirmation: Option<String>,
 }
 
@@ -100,35 +100,16 @@ async fn delete_as_person<S: WebApiState>(
     path: VersionPath,
     (key, body): (Option<IdempotencyKey>, DeleteVersionRequest),
 ) -> Result<Response, ApiProblem> {
-    let space = &path.space;
     let at = FileAt {
-        space,
+        space: &path.space,
         file: &path.file,
     };
-    let document = json!({
-        "version": path.version,
-        "reason": body.reason,
-        "confirm": body.confirm,
-        "confirmation": body.confirmation,
-    });
-    let keyed = keyed_write(
-        caller,
-        key,
-        (
-            "DELETE",
-            ROUTE,
-            vec![
-                Uuid::parse_str(space).map_err(anyhow::Error::from)?,
-                Uuid::parse_str(&path.file).map_err(anyhow::Error::from)?,
-            ],
-        ),
-        Some(&document),
-    )?;
+    let keyed = delete_keyed_write(caller, key, &path, &body)?;
     let call = WriteCall {
         caller,
         keyed: keyed.as_ref(),
         operation: WriteOperation::DeleteFile,
-        target: CallTarget::Space(space),
+        target: CallTarget::Space(&path.space),
     };
     let confirm = body.confirm.unwrap_or_default() && body.confirmation.is_some();
     write_once(state.library(), call, async |write| {
@@ -160,4 +141,31 @@ async fn delete_as_person<S: WebApiState>(
         erased.id = Some(path.file);
     }
     Ok(Json(WriteResult::done(response)).into_response())
+}
+
+fn delete_keyed_write(
+    caller: &lorebay_core::Caller,
+    key: Option<IdempotencyKey>,
+    path: &VersionPath,
+    body: &DeleteVersionRequest,
+) -> Result<Option<lorebay_http::KeyedWrite>, ApiProblem> {
+    let document = json!({
+        "version": path.version,
+        "reason": body.reason,
+        "confirm": body.confirm,
+        "confirmation": body.confirmation,
+    });
+    keyed_write(
+        caller,
+        key,
+        (
+            "DELETE",
+            ROUTE,
+            vec![
+                Uuid::parse_str(&path.space).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&path.file).map_err(anyhow::Error::from)?,
+            ],
+        ),
+        Some(&document),
+    )
 }

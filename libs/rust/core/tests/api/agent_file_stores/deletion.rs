@@ -313,64 +313,83 @@ async fn deletion_previews_references_and_keeps_attributed_tombstone() {
         assert_eq!(preview.pins.len(), 1);
         assert_eq!(preview.pins[0]["by_name"], "alice");
         assert_eq!(preview.pins[0]["by_former"], false);
-        let stale = state
-            .run_write(async |write| {
-                delete_file_version(
-                    write,
-                    &f.person,
-                    FileAt {
-                        space: SPACE,
-                        file: &file.key,
-                    },
-                    FileVersionDeletion {
-                        version: 1,
-                        reason: "Outdated".into(),
-                        confirm: true,
-                        confirmation: Some("stale".into()),
-                    },
-                )
-                .await
-            })
+        let stale = delete_with_confirmation(&state, &f.person, &file.key, "stale")
             .await
             .unwrap_err();
         assert_eq!(stale.code(), "request.preview_changed");
         remove(store, &f.person, &file.key, (1, "Outdated", true))
             .await
             .unwrap();
-        let read = super::read_store_file(store, &f.state, &file.file_id)
+        assert_deleted_references(store, &state, &task, &file)
             .await
             .unwrap();
-        let FileDetailBody::Erased(gone) = read.detail else {
-            panic!("deleted version is live")
-        };
-        assert_eq!(gone.tombstone_code, "file_gone.deleted");
-        assert_eq!(gone.tombstone_values["by"], "alice");
-        assert_eq!(gone.tombstone_values["reason"], "Outdated");
-        assert!(gone.tombstone_values["at"].is_string());
-        assert_eq!(
-            get_file_storage(&f.state, &f.person, SPACE)
-                .await
-                .unwrap()
-                .total,
-            0
-        );
-        let refused = super::download(store, &file, None).await.unwrap_err();
-        assert_eq!(refused.code(), "file.version_deleted");
-        let result = f.read(&task).await.task.result.unwrap();
-        let tombstone = serde_json::to_value(&result.deliverables[0]).unwrap();
-        assert_eq!(tombstone["tombstone_code"], "file_gone.deleted");
-        let evidence = serde_json::to_value(&result.verified[0]).unwrap();
-        assert_eq!(
-            evidence["evidence_tombstone"]["tombstone_code"],
-            "file_gone.deleted"
-        );
-        let pins = lorebay_core::list_pins(&state, &f.person, SPACE, None, page())
-            .await
-            .unwrap();
-        assert!(pins.items.is_empty());
-        assert_current_lists(store, &task, false).await;
     })
     .await;
+}
+
+async fn delete_with_confirmation(
+    state: &lorebay_core::LibraryState,
+    caller: &lorebay_core::Caller,
+    file: &str,
+    confirmation: &str,
+) -> Result<(), lorebay_core::AgentFileError> {
+    state
+        .run_write(async |write| {
+            delete_file_version(
+                write,
+                caller,
+                FileAt { space: SPACE, file },
+                FileVersionDeletion {
+                    version: 1,
+                    reason: "Outdated".into(),
+                    confirm: true,
+                    confirmation: Some(confirmation.into()),
+                },
+            )
+            .await
+        })
+        .await
+}
+
+async fn assert_deleted_references(
+    store: &super::support::StoreFixture,
+    state: &lorebay_core::LibraryState,
+    task: &lorebay_core::CreatedTask,
+    file: &lorebay_core::AgentFileStore,
+) -> anyhow::Result<()> {
+    let f = &store.fixture;
+    let read = super::read_store_file(store, &f.state, &file.file_id).await?;
+    let FileDetailBody::Erased(gone) = read.detail else {
+        anyhow::bail!("deleted version is live")
+    };
+    assert_eq!(gone.tombstone_code, "file_gone.deleted");
+    assert_eq!(gone.tombstone_values["by"], "alice");
+    assert_eq!(gone.tombstone_values["reason"], "Outdated");
+    assert!(gone.tombstone_values["at"].is_string());
+    let total = get_file_storage(&f.state, &f.person, SPACE).await?.total;
+    assert_eq!(total, 0);
+    let refused = super::download(store, file, None)
+        .await
+        .err()
+        .ok_or_else(|| anyhow::anyhow!("expected deleted download refusal"))?;
+    assert_eq!(refused.code(), "file.version_deleted");
+    let result = f
+        .read(task)
+        .await
+        .task
+        .result
+        .ok_or_else(|| anyhow::anyhow!("missing task result"))?;
+    let tombstone = serde_json::to_value(&result.deliverables[0])?;
+    assert_eq!(tombstone["tombstone_code"], "file_gone.deleted");
+    let evidence = serde_json::to_value(&result.verified[0])?;
+    assert_eq!(
+        evidence["evidence_tombstone"]["tombstone_code"],
+        "file_gone.deleted"
+    );
+    let pins = lorebay_core::list_pins(state, &f.person, SPACE, None, page()).await?;
+    assert!(pins.items.is_empty());
+    assert_current_lists(store, task, false).await;
+    Ok(())
 }
 
 #[tokio::test]

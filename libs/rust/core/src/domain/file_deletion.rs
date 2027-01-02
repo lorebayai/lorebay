@@ -43,7 +43,7 @@ pub struct FileVersionDeletion {
     pub version: i64,
     pub reason: String,
     pub confirm: bool,
-    #[builder(default)]
+    #[builder(default = None)]
     pub confirmation: Option<String>,
 }
 
@@ -57,7 +57,7 @@ pub struct FileVersionDeletePreview {
     pub results: Vec<Value>,
     pub pins: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[builder(default)]
+    #[builder(default = None)]
     pub confirmation: Option<String>,
 }
 
