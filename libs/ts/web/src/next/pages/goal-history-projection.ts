@@ -23,7 +23,7 @@ export function projectGoalHistory(
   items: GoalHistory["items"],
   locale: string,
   timeZone: string,
-  liveHref?: string,
+  { hasMore, liveHref }: { hasMore: boolean; liveHref?: string },
 ) {
   const fmt = formats(locale, timeZone);
   const groups = new Map<
@@ -70,22 +70,30 @@ export function projectGoalHistory(
         }),
         actor: {
           kind: "text",
-          name: eventsThatNameTheActor.has(event.kind) ? "" : event.by,
+          name:
+            eventsThatNameTheActor.has(event.kind) ||
+            (event.kind === "unblocked" &&
+              event.words.startsWith(`Block answered by ${event.by}:`))
+              ? ""
+              : event.by,
         },
         text: event.kind === "terms_version" ? "" : event.words,
         terms: event.kind === "terms_version" ? event.words : undefined,
-        href,
+        href: "",
       })),
     });
     groups.set(month, group);
   }
   const [latest, ...earlier] = groups.values();
   return {
-    count: count(items.length),
+    count: hasMore ? undefined : count(items.length),
     recent: latest?.chapters ?? [],
-    earlier: earlier.map((group) => ({
+    earlier: earlier.map((group, index) => ({
       ...group,
-      label: count(group.chapters.length),
+      label:
+        hasMore && index === earlier.length - 1
+          ? undefined
+          : count(group.chapters.length),
     })),
   };
 }

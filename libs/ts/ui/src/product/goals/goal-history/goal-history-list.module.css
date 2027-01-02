@@ -228,10 +228,12 @@
   margin: var(--space-xs) 0 0;
 }
 
-a.event:hover .eventWords,
-.chapterControl:hover ~ .headline q,
-.month > summary:hover strong {
-  text-decoration: underline;
+@media (hover: hover) {
+  a.event:hover .eventWords,
+  .chapterControl:hover ~ .headline q,
+  .month > summary:hover strong {
+    text-decoration: underline;
+  }
 }
 
 .person {

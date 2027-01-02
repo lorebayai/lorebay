@@ -194,11 +194,11 @@ export type GoalHistoryListProps = {
   initialChapterRef?: Ref<HTMLButtonElement>;
   onCopyChapter: (href: string) => void;
   renderCopyFallback?: (chapter: GoalHistoryChapter) => ReactNode;
-  count: string;
+  count?: string;
   recent: readonly GoalHistoryChapter[];
   earlier: readonly {
     month: string;
-    label: string;
+    label?: string;
     chapters: readonly GoalHistoryChapter[];
   }[];
 };
@@ -221,7 +221,7 @@ export function GoalHistoryList(props: GoalHistoryListProps) {
     <section aria-labelledby={historyId} className={css.history}>
       <div className={css.historyHeader}>
         <h2 id={historyId}>{t("ui.goalCards.goalHistory.heading")}</h2>
-        <span>{props.count}</span>
+        {props.count && <span>{props.count}</span>}
       </div>
       <Card className={css.chapters}>
         {props.recent.map(chapter)}
@@ -236,8 +236,8 @@ export function GoalHistoryList(props: GoalHistoryListProps) {
           >
             <summary>
               <strong>{group.month}</strong>
-              <span>{group.label}</span>
-              <Icon icon={ChevronDown} />
+              {group.label && <span>{group.label}</span>}
+              <Icon icon={ChevronDown} className={css.chevron} />
             </summary>
             {group.chapters.map(chapter)}
           </details>

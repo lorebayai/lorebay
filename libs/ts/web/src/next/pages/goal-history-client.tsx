@@ -90,7 +90,10 @@ export function GoalHistoryClient({
     <GoalHistoryView
       {...scene}
       navigation={{ ...scene.navigation, onNavigate: navigate }}
-      {...projectGoalHistory(t, items, locale, timeZone, liveHref)}
+      {...projectGoalHistory(t, items, locale, timeZone, {
+        hasMore: Boolean(cursor),
+        liveHref,
+      })}
       webBase={webBase}
       state="ready"
       goalId={goal.id}

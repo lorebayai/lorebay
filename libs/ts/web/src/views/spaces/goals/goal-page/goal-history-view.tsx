@@ -7,6 +7,7 @@ import { Notice } from "@lorebay/ui/notice";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { copyText } from "../../../../shell/copy-text";
 import { Button } from "@lorebay/ui/button";
+import { EmptyState } from "@lorebay/ui/empty-state";
 import {
   GoalHistoryList,
   type GoalHistoryChapter,
@@ -28,7 +29,6 @@ import {
   sceneRouteHref,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
-import { PageListState } from "../../../../shell/state-view";
 import css from "./goal-history-view.module.css";
 
 export type {
@@ -127,7 +127,8 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     ...group,
     chapters: group.chapters.map(project),
   }));
-  const all = [...recent, ...earlier.flatMap(({ chapters }) => chapters)];
+  const hasChapters =
+    recent.length > 0 || earlier.some(({ chapters }) => chapters.length > 0);
   const copyFallback = (chapter: GoalHistoryChapter) =>
     manual && manual.scope === scope && manual.href === chapter.href ? (
       <ManualCopy
@@ -142,44 +143,49 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     spaceId,
     params: { key: goalKey },
   });
+  const backToGoal = goalHref && (
+    <Button
+      className={hasChapters ? css.back : undefined}
+      variant={hasChapters ? "ghost" : "primary"}
+      size={hasChapters ? (props.phone ? "touch" : "page-action") : "lg"}
+      leadingIcon={hasChapters ? ArrowLeft : undefined}
+      render={<a href={goalHref} />}
+      onClick={(event) => {
+        followRouteLink(event, goalHref, navigation.onNavigate);
+      }}
+    >
+      {t("web.goalPages.history.backToGoal")}
+    </Button>
+  );
   return (
     <div className={css.page} data-phone-header={props.phone ? "" : undefined}>
-      {goalHref && (
-        <Button
-          className={css.back}
-          variant="ghost"
-          size={props.phone ? "touch" : "page-action"}
-          leadingIcon={ArrowLeft}
-          render={<a href={goalHref} />}
-          onClick={(event) => {
-            followRouteLink(event, goalHref, navigation.onNavigate);
-          }}
-        >
-          {t("web.goalPages.history.backToGoal")}
-        </Button>
-      )}
-      <PageHeader
-        title={props.title}
-        description={
-          <Dot
-            tone={
-              props.status.tone === "off" || props.status.tone === "risk"
-                ? "attention"
-                : props.status.tone === "on"
-                  ? "good"
-                  : undefined
+      {hasChapters && (
+        <>
+          {backToGoal}
+          <PageHeader
+            title={props.title}
+            description={
+              <Dot
+                tone={
+                  props.status.tone === "off" || props.status.tone === "risk"
+                    ? "attention"
+                    : props.status.tone === "on"
+                      ? "good"
+                      : undefined
+                }
+                word={props.status.label}
+              />
             }
-            word={props.status.label}
           />
-        }
-      />
+        </>
+      )}
       {props.spaceBanner}
       {props.notice && (
         <div className={css.notice}>
           <SpaceNotice notice={props.notice} />
         </div>
       )}
-      {all.length > 0 ? (
+      {hasChapters ? (
         <GoalHistoryList
           count={props.count}
           recent={recent}
@@ -205,12 +211,14 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
           initialChapterRef={props.initialChapterRef}
         />
       ) : (
-        <div className={css.empty}>
-          <PageListState
-            title={t("web.goalPages.history.emptyTitle")}
-            line={t("web.goalPages.history.emptyLine")}
-          />
-        </div>
+        <EmptyState
+          className={css.empty}
+          reason="seal"
+          headingLevel={1}
+          title={t("web.goalPages.history.emptyTitle")}
+          description={t("web.goalPages.history.emptyLine")}
+          action={backToGoal}
+        />
       )}
       {props.loadMoreError && (
         <Notice role="alert" tone="warning">
@@ -219,6 +227,7 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
       )}
       {props.onLoadMore && (
         <Button
+          className={css.loadMore}
           variant="secondary"
           size="touch"
           onClick={props.onLoadMore}
