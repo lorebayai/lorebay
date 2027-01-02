@@ -19,6 +19,12 @@ tasks:
       - "static/brand/lorebay-lockup-light.svg"
       - "static/brand/lorebay-lockup-dark.svg"
       - "static/brand/lorebay-mark.svg"
+  typecheck:
+    inputs:
+      - "/docs/reference/server-owners/settings.json"
+  lint:
+    inputs:
+      - "/docs/reference/server-owners/settings.json"
   build:
     toolchains: ["javascript", "node", "typescript"]
     command: "docusaurus build"

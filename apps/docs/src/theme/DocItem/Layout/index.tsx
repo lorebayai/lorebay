@@ -10,6 +10,7 @@ import DocItemContent from "@theme/DocItem/Content";
 import ContentVisibility from "@theme/ContentVisibility";
 import ManualHome from "../../../components/ManualHome";
 import ManualPartIndex from "../../../components/ManualPartIndex";
+import SettingsSearch from "../../../components/SettingsSearch";
 import { PART_INDEX_DOC_IDS } from "../../../manual-data";
 import styles from "./styles.module.css";
 
@@ -38,12 +39,22 @@ export default function DocItemLayout(props: Props): ReactNode {
     );
   }
 
+  if (docId === "server/set-up/settings") {
+    return (
+      <article>
+        <SettingsSearch>
+          <DocItemContent>{props.children}</DocItemContent>
+        </SettingsSearch>
+      </article>
+    );
+  }
+
   if (docId.startsWith("reference/")) {
     return <OriginalDocItemLayout {...props} />;
   }
 
   return (
-    <div className={styles.readingPage} data-reading-page="">
+    <div className={styles.readingPage} data-reading-page="" data-doc={docId}>
       <ContentVisibility metadata={metadata} />
       <DocVersionBanner />
       <article>

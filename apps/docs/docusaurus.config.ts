@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type * as Preset from "@docusaurus/preset-classic";
 import type { Config } from "@docusaurus/types";
+import settingsData from "../../docs/reference/server-owners/settings.json";
 import { firstSentence } from "./src/page-text";
 import agentCopiesPlugin from "./src/plugins/agent-copies";
 import prismTheme from "./src/prism-theme";
@@ -10,9 +11,17 @@ import outsideLinksPlugin, {
   type OutsideLinksOptions,
 } from "./src/remark/outside-links";
 
+// The default second CSS pass breaks `@starting-style` and drops the rules after it.
+process.env.USE_SIMPLE_CSS_MINIFIER = "true";
+
 const repoDir = path.resolve(__dirname, "../..");
 const docsDir = path.resolve(repoDir, "docs");
 const uiSrcDir = path.resolve(repoDir, "libs/ts/ui/src");
+const settingGroupPages = new Set(
+  settingsData.groups.map((group) =>
+    path.resolve(docsDir, "reference/server-owners", `${group.id}.md`),
+  ),
+);
 const outsideLinksOptions: OutsideLinksOptions = {
   docsDir,
   repoDir,
@@ -50,6 +59,9 @@ const config: Config = {
     },
     parseFrontMatter: async (params) => {
       const result = await params.defaultParseFrontMatter(params);
+      if (settingGroupPages.has(params.filePath)) {
+        result.frontMatter.displayed_sidebar = "server";
+      }
       if (typeof result.frontMatter.description !== "string") {
         const description = firstSentence(result.content);
         if (description) {
