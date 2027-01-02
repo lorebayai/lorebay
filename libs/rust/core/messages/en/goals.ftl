@@ -137,6 +137,10 @@ goal-drop-preview-tell-one = { $place ->
     [next] tells { $task }'s agent
    *[first] Tells { $task }'s agent
 }
+goal-drop-preview-withdraw-requests = { $count ->
+    [one] Withdraws 1 open request
+   *[other] Withdraws { $count } open requests
+}
 goal-not-joined =
     .title = Not joined
 goal-not-pursuer =

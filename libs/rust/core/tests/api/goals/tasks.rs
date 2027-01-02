@@ -850,3 +850,33 @@ async fn assert_shared_work_links(f: &Fixture, request: &lorebay_core::PersonReq
     let link = lorebay_core::request_link_value(&state.settings().web_base, None, link);
     assert_eq!(link["address"], notice["address"]);
 }
+
+#[tokio::test]
+async fn drop_goal_preview_allows_empty_reason_and_counts_open_requests() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let clock = Arc::new(StepClock::at(SystemTime::now()));
+        let timers = Some(TaskSettings {
+            claim_lease: Duration::from_secs(1800),
+            ..Default::default()
+        });
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            task_timers: timers,
+            ..Default::default()
+        });
+        let (_, _q1, _q2) = seed_lapsed_planned_requests(f, &state, &clock).await;
+        let preview = drop_g(&state, &f.person, (SPACE, "G-1"), ("", false))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            preview,
+            GoalError::DropPreview { ref preview, .. }
+            if preview
+                .iter()
+                .any(|line| line.english() == "Withdraws 1 open request")
+        ));
+    })
+    .await;
+}

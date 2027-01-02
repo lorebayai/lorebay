@@ -125,7 +125,8 @@ pub(crate) struct GateEditRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DropRequest {
-    /// A nonempty, one-line reason of at most 2,000 characters by default; a server may set another.
+    /// A nonempty, one-line reason of at most 2,000 characters by default; a server may set another. Optional when confirm is false.
+    #[serde(default)]
     reason: String,
     /// True confirms dropping; omission returns an empty preview without changes.
     #[serde(default)]
