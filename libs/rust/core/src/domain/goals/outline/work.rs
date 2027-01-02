@@ -633,6 +633,8 @@ fn asked_at_close(
         by: match &request.details.asker {
             RequestAsker::Agent { name, .. } | RequestAsker::Person { name, .. } => name.clone(),
         },
+        checks_passed: None,
+        checks_total: None,
         words: row
             .prompt
             .clone()
@@ -679,6 +681,8 @@ fn outcome_at_close(
         kind: "outcome".into(),
         at: super::super::words::api_time(at),
         by: request.decided_by.clone().unwrap_or_default(),
+        checks_passed: None,
+        checks_total: None,
         words: message!(
             messages,
             "goal-outline-outcome",

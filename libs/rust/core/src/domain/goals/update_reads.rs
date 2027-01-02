@@ -19,8 +19,8 @@ use crate::domain::people::people_with_former;
 use crate::entity::{space_goal, space_goal_period, space_goal_terms, space_goal_update};
 use crate::messages;
 use crate::repository::{
-    GoalPeriodRepository, GoalTermsRepository, GoalUpdateRepository, GoalUpdateResultRepository,
-    TaskRepository,
+    GoalFindingRepository, GoalPeriodRepository, GoalTermCheckRepository, GoalTermsRepository,
+    GoalUpdateRepository, GoalUpdateResultRepository, TaskRepository,
 };
 use crate::{Caller, LibraryState, Write};
 
@@ -320,7 +320,7 @@ pub(super) fn period_dates(
 }
 
 fn update_words(
-    goal: &super::Goal,
+    (checks_passed, checks_total): (usize, usize),
     agent: &super::GoalAgent,
     update: &space_goal_update::Model,
 ) -> String {
@@ -329,17 +329,8 @@ fn update_words(
             messages,
             "goal-update-done",
             agent = MessageValue::Text(agent.name.clone()),
-            passed = MessageValue::Count(
-                i64::try_from(
-                    goal.terms
-                        .checks
-                        .iter()
-                        .filter(|check| check.state == super::check_state::PASSED)
-                        .count()
-                )
-                .unwrap_or(i64::MAX)
-            ),
-            total = MessageValue::Count(i64::try_from(goal.terms.checks.len()).unwrap_or(i64::MAX))
+            passed = MessageValue::Count(i64::try_from(checks_passed).unwrap_or(i64::MAX)),
+            total = MessageValue::Count(i64::try_from(checks_total).unwrap_or(i64::MAX))
         )
         .english()
     } else {
@@ -352,6 +343,59 @@ fn update_words(
         )
         .english()
     }
+}
+
+async fn report_time_counts(
+    tx: &DatabaseTransaction,
+    row: &space_goal::Model,
+    update: &space_goal_update::Model,
+    (periods, standing_first): (&[space_goal_period::Model], Option<i64>),
+    cache: Option<&super::cache::GoalCache>,
+) -> Result<(usize, usize), GoalError> {
+    let from = standing_first.and_then(|first| {
+        periods
+            .iter()
+            .find(|p| p.id == update.period_id)
+            .or_else(|| {
+                periods
+                    .iter()
+                    .filter(|p| p.goal_id == row.id && p.starts_at <= update.created_at)
+                    .max_by_key(|p| p.starts_at)
+            })
+            .filter(|p| p.number >= first)
+            .map(|p| p.starts_at)
+    });
+    Ok(match cache {
+        Some(cache) => super::check_state::counts_at(
+            (row, update.created_at, from),
+            &cache.terms,
+            &cache.term_checks,
+            &cache.findings,
+        ),
+        None => {
+            let terms = GoalTermsRepository::builder()
+                .connection(tx)
+                .build()
+                .history_through(row.tenant_id, row.id, Some(update.created_at))
+                .await?;
+            let term_checks = GoalTermCheckRepository::builder()
+                .connection(tx)
+                .build()
+                .for_goals(row.tenant_id, &[row.id])
+                .await?;
+            let findings = GoalFindingRepository::builder()
+                .connection(tx)
+                .build()
+                .history_through(row.tenant_id, row.id, Some(update.created_at))
+                .await?;
+            super::check_state::counts_at(
+                (row, update.created_at, from),
+                &terms,
+                &term_checks,
+                &findings,
+            )
+        }
+    })
 }
 
 pub(super) async fn latest(
@@ -385,8 +429,13 @@ pub(super) async fn latest(
         }
         None => update_author((tx, state, caller), row, update).await?,
     };
+    let empty_periods = Vec::new();
+    let periods = reads.periods.get(&row.id).unwrap_or(&empty_periods);
+    let standing_first = reads.standing_first.get(&row.id).copied();
+    let (checks_passed, checks_total) =
+        report_time_counts(tx, row, update, (periods, standing_first), cache).await?;
     let results = linked_results(tx, update.id).await?;
-    let words = update_words(goal, &agent, update);
+    let words = update_words((checks_passed, checks_total), &agent, update);
     Ok(Some(GoalUpdate {
         id: update.id,
         headline: update.headline.clone(),
@@ -405,6 +454,8 @@ pub(super) async fn latest(
         age: doing_now_age(state.read_time(), update.created_at),
         next_update_due: goal.next_update_due,
         missing: reads.missing(row),
+        checks_passed,
+        checks_total,
         words,
     }))
 }

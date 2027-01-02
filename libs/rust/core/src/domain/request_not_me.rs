@@ -2482,6 +2482,14 @@ pub(super) fn apply_due_void(row: &mut request::Model, holder: Uuid) {
     row.resolution_option_id = None;
     row.resolution_text = None;
     row.picked_up_at = None;
+    if row.kind == "achievement"
+        && let Some(values) = row
+            .values
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+    {
+        values.remove("not_yet_check_id");
+    }
 }
 
 /// Closes a row that a Not me by `holder` voided.

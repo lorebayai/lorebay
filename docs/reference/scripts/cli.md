@@ -777,7 +777,7 @@ Usage: `lorebay goal check [OPTIONS] <--pass|--fail|--reading <READING>> <GOAL> 
 
 ### `lorebay goal confirm`
 
-Confirm that your goal is achieved, after reading what it rests on
+Confirm that your goal is reached, after reading what it rests on
 
 Usage: `lorebay goal confirm [OPTIONS] <GOAL>`
 
@@ -926,7 +926,7 @@ Usage: `lorebay goal list [OPTIONS]`
 
 ### `lorebay goal not-yet`
 
-Say your goal isn't achieved yet; a new finding asks you again
+Say your goal isn't reached yet; a new finding asks you again
 
 Usage: `lorebay goal not-yet [OPTIONS] --reason <REASON> <GOAL>`
 
@@ -935,6 +935,7 @@ Usage: `lorebay goal not-yet [OPTIONS] --reason <REASON> <GOAL>`
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the goal |
 | `--reason <REASON>` | Yes | What is still missing |
+| `--check <CHECK>` | No | Check key or ID this Not yet answer concerns |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 | `--revision <REVISION>` | No | Goal revision (top-level revision in goal show --json, not terms version) |
 
@@ -1051,7 +1052,7 @@ Usage: `lorebay goal release [OPTIONS] --reason <REASON> <GOAL>`
 
 ### `lorebay goal reopen`
 
-Reopen a dropped or achieved goal
+Reopen a dropped or reached goal
 
 Usage: `lorebay goal reopen [OPTIONS] <GOAL>`
 
@@ -1883,7 +1884,7 @@ Usage: `lorebay request not-me [OPTIONS] <REQUEST>`
 
 ### `lorebay request not-yet`
 
-Say the goal an Achievement request asks about isn't achieved yet
+Say the goal an Achievement request asks about isn't reached yet
 
 Usage: `lorebay request not-yet [OPTIONS] --reason <REASON> <REQUEST>`
 
@@ -1892,6 +1893,7 @@ Usage: `lorebay request not-yet [OPTIONS] --reason <REASON> <REQUEST>`
 | `<REQUEST>` | Yes | Request key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the request |
 | `--reason <REASON>` | Yes | What is still missing |
+| `--check <CHECK>` | No | Check key or ID this Not yet answer concerns |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 | `--revision <REVISION>` | No | Goal revision (top-level revision in goal show --json, not terms version) |
 

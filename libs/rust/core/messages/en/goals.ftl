@@ -18,7 +18,7 @@ core-validation-failed-goal-check-required = Give at least one check.
 core-validation-failed-goal-check-required-key = Give a check of { $goal }.
 core-validation-failed-goal-check-twice = C-{ $check } is named twice. Give each check one change.
 core-validation-failed-goal-check-words = Give the check's words.
-core-validation-failed-goal-confirm-preview = Confirm that { $goal } is achieved.
+core-validation-failed-goal-confirm-preview = Confirm that { $goal } is reached.
 core-validation-failed-goal-confirm-revision = Give the revision the preview gave.
 core-validation-failed-goal-cursor = Invalid goal cursor.
 core-validation-failed-goal-decider-judgment-only = Only a judgment check takes a decider.
@@ -177,19 +177,19 @@ goal-state-invalid-change-declined = { $action ->
    *[change] { $goal } was declined, so it can't be changed.
 }
 goal-state-invalid-change-ended = { $state ->
-    [achieved] { $goal } is achieved. Reopen it to change it.
+    [achieved] { $goal } is reached. Reopen it to change it.
    *[dropped] { $goal } is dropped. Reopen it to change it.
 }
 goal-state-invalid-confirm-declined = { $goal } was declined, so it isn't confirmed.
 goal-state-invalid-confirm-ended = { $state ->
-    [achieved] { $goal } is achieved, so it isn't confirmed.
+    [achieved] { $goal } is reached, so it isn't confirmed.
    *[dropped] { $goal } is dropped, so it isn't confirmed.
 }
 goal-state-invalid-confirm-proposed = { $goal } isn't started yet, so it isn't confirmed.
 goal-state-invalid-confirm-repeats = { $goal } repeats, so it isn't confirmed.
 goal-state-invalid-finding-declined = { $goal } was declined, so its checks take no findings.
 goal-state-invalid-finding-ended = { $state ->
-    [achieved] { $goal } is achieved, so its checks take no findings.
+    [achieved] { $goal } is reached, so its checks take no findings.
    *[dropped] { $goal } is dropped, so its checks take no findings.
 }
 goal-state-invalid-proposed = { $goal } isn't started yet. It's still proposed, so agents wait until { $owner } approves it{ $at }.
@@ -243,7 +243,7 @@ core-feed-goal-passed-on = { $goal } passed to { $owner } · { $cause ->
     [person_removed] { $previous } was removed from the organization
    *[role_changed] { $previous } became a Viewer
 }
-core-feed-goal-achieved = Achieved
+core-feed-goal-achieved = Reached
 core-feed-goal-dropped = Dropped
 core-feed-goal-reopened = Reopened
 core-feed-goal-terms-changed = Changed terms to v{ $version }
@@ -276,7 +276,7 @@ core-feed-plan-changed = Plan changed · { $diff } · "{ $reason }"
 core-feed-readings = { $check } · { $count } readings · latest { $reading } · { $day }
 
 goal-decision-wait = Review { $goal } and confirm it or answer Not yet at { $link }.
-goal-decision-wait-no-link = { $goal } waits for you to confirm it's achieved or answer Not yet.
+goal-decision-wait-no-link = { $goal } waits for you to confirm it's reached or answer Not yet.
 
 goal-take-back-proposal = Returns { $goal } to Proposed and cancels { $count } planned { $count ->
     [one] task
@@ -396,7 +396,7 @@ goal-health-update-missing = Update missing
 goal-update-done = { $agent } reports done · { $passed } of { $total } checked
 
 goal-health-ended = { $state ->
-    [achieved] Achieved
+    [achieved] Reached
     [declined] Declined
     [proposed] Returned to proposed
    *[dropped] Dropped
@@ -415,7 +415,7 @@ goal-spend-partly-reported = { $total } · spend partly reported
 goal-spend-reports-stopped = reports stopped { $days } d ago · { $agent }'s last report · { $date } · { $sponsor } runs { $agent }
 goal-block-select-request = Choose the request to answer: { $requests }. Give its ID or key.
 request-withdrawn-goal-ended = { $goal } is { $state ->
-    [achieved] achieved
+    [achieved] reached
     [proposed] returned to proposed
    *[dropped] dropped
 }.
@@ -474,7 +474,7 @@ goal-history-update = { $headline } · { $health ->
    *[on_time] { "" }
     }
 goal-history-finished = { $state ->
-    [achieved] Achieved · confirmed by { $actor }
+    [achieved] Reached · confirmed by { $actor }
     [proposed] { $goal } returned to Proposed · Not me by { $actor }
    *[dropped] Dropped by { $actor }: { $reason }
     }

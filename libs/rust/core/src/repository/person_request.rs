@@ -328,11 +328,18 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         let query = Entity::find()
             .filter(Column::GoalId.is_in(goals.iter().copied()))
             .filter(
-                Condition::any().add(Column::FromTaskId.is_null()).add(
-                    Condition::all()
-                        .add(Column::Kind.eq("approval"))
-                        .add(Column::Gate.is_not_null()),
-                ),
+                Condition::any()
+                    .add(Column::FromTaskId.is_null())
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.eq("approval"))
+                            .add(Column::Gate.is_not_null()),
+                    )
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.is_in(["question", "approval"]))
+                            .add(Column::Values.is_not_null()),
+                    ),
             )
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id);
@@ -1848,7 +1855,11 @@ pub(crate) fn folded_request_text(model: &ActiveModel) -> String {
             );
             fields.extend(
                 values
-                    .and_then(Value::as_array)
+                    .and_then(|value| {
+                        value
+                            .as_array()
+                            .or_else(|| value.get("values").and_then(Value::as_array))
+                    })
                     .into_iter()
                     .flatten()
                     .flat_map(|value| [value["name"].as_str(), value["value"].as_str()])

@@ -43,6 +43,7 @@ pub struct Model {
     pub not_yet_reason: Option<String>,
     pub not_yet_at: Option<DateTimeWithTimeZone>,
     pub not_yet_by: Option<Uuid>,
+    pub not_yet_check_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub health: Option<String>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
