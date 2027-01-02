@@ -24,7 +24,7 @@ wait, a hairline, and one line of linked counts omitting any part that is `0`.
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme: 6 waiting on you: Publish the release notes?                          │
+│ Subject: Acme: 6 waiting on you: "Publish the release notes?"                        │
 │                                                                                    │
 │ [Lorebay]                                                                          │
 │ Acme                                                                               │
@@ -34,13 +34,13 @@ wait, a hairline, and one line of linked counts omitting any part that is `0`.
 │ [ Answer now ]                                                                     │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Publish the release notes?                                                         │
+│ "Publish the release notes?"                                                       │
 │ Harbor                                                                             │
 │ ────────────────────────────────────────────────────────────────────────────────   │
 │ Approve October vendor payment                                                     │
 │ Ledger                                                                             │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Merge the two refund guides?                                                       │
+│ "Merge the two refund guides?"                                                     │
 │ Quill                                                                              │
 │                                                                                    │
 │ 3 more in your Inbox                                                               │
@@ -62,7 +62,7 @@ to the Inbox. Non-zero news counts share one line below the rule.
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme: 8 waiting on you: Publish the release notes?                          │
+│ Subject: Acme: 8 waiting on you: "Publish the release notes?"                        │
 │                                                                                    │
 │ [Lorebay]                                                                          │
 │ Acme                                                                               │
@@ -72,18 +72,18 @@ to the Inbox. Non-zero news counts share one line below the rule.
 │ [ Answer now ]                                                                     │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Publish the release notes?                                                         │
+│ "Publish the release notes?"                                                       │
 │ Harbor                                                                             │
 │ ────────────────────────────────────────────────────────────────────────────────   │
 │ Approve October vendor payment                                                     │
 │ Ledger                                                                             │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Merge the two refund guides?                                                       │
+│ "Merge the two refund guides?"                                                     │
 │ Quill                                                                              │
 │                                                                                    │
 │ 5 more in your Inbox                                                               │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ 4 results to see · 1 task failed · 2 goals changed · 3 other updates               │
+│ 4 results to see · 1 task failed · 2 goals changed                                 │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
 │ Sent daily at 8:00 AM Berlin time when something is new.                           │

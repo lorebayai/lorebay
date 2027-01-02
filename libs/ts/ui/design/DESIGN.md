@@ -3933,19 +3933,21 @@ layout, so they read as the same product.
   and a 52px filled teal “Answer now” button. Below sit up to three waiting
   rows (underlined question link and muted asker line), a “more in your
   Inbox” link when more wait, a rule, and one line of linked counts for
-  results, failed tasks, changed goals, and other updates (omitting any
-  zero). When nothing waits and news exists, it leads with the first
-  non-zero count, “See them”, result rows (name and maker), and “Nothing is
-  waiting on you.”
+  results, failed tasks, and changed goals (omitting any zero). When nothing
+  waits and news exists, it leads with the first non-zero count, “See them”,
+  result rows (name and maker), and “Nothing is waiting on you.” at the foot
+  of the card.
 - The weekly email starts with the organization's name (or “For you”) and
   “Changed goals” with its date range, then how many changed goals are off
   track (or “All changed goals on track” / “No changed goals off track”)
   and a 52px filled teal “See what's wrong” (or “See your goals”) button.
-  Goals follow off-track first with underlined title link, `<p> of <t> checks`,
-  the 6px teal bar, and one status line showing current health when set. Any
-  waiting requests, updates, and outside-goal work follow below rules, with
-  no bracketed counts or chips. With no changed goals, the weekly email falls
-  back to the daily hero instead of claiming goals are on track.
+  Goals follow off-track first with underlined title link, `<p> of <t> checks`
+  (omitted when zero), the 6px teal bar, and one status line showing current
+  health when set. Any non-goal news counts (omitting changed goals), waiting
+  requests (using the daily cap and “more in your Inbox”), and unheaded
+  outside-goal/overflow rows follow below rules, with no bracketed counts or
+  chips. With no changed goals, the weekly email falls back to the daily hero
+  instead of claiming goals are on track.
 - An email can supply a hidden preheader for the mail client's inbox
   preview. The digest uses up to 80 characters for the first waiting
   request's asker and words, or its first included update or quiet line
