@@ -1657,7 +1657,7 @@ class Suite:
             self.execute(host, "rm", "-f", "/tmp/hold443.pid", check=False)
         self.say("PASS setup_refuses_port_443_and_leaves_nothing")
 
-    def setup_expect_refusal(self, host, archives, expected, description):
+    def setup_expect_refusal(self, host, archives, expected, description, admin="server-admin"):
         res = self.execute(
             host,
             "python3",
@@ -1669,7 +1669,7 @@ class Suite:
             "--address",
             self.domain,
             "--admin",
-            "server-admin",
+            admin,
             "--certificate",
             "/srv/inputs/certificate.pem",
             "--key",
@@ -1701,6 +1701,22 @@ class Suite:
         finally:
             self.execute(host, "rm", "-rf", "/srv/tampered", check=False)
         self.say("PASS setup_refuses_tampered_checksum_and_leaves_nothing")
+
+    def setup_refusal_admin(self, host):
+        for admin, expected in (
+            ("admin", "reserved"),
+            ("team", "default organization"),
+            ("ab", "3 to 63"),
+            ("01942c6b-8b7a-7000-8000-000000000001", "UUID"),
+        ):
+            self.setup_expect_refusal(
+                host,
+                "/srv/archives",
+                expected,
+                f"invalid admin username {admin}",
+                admin=admin,
+            )
+        self.say("PASS setup_refuses_invalid_admin_usernames_and_leaves_nothing")
 
     def setup_interrupted_and_rerun(self, host):
         inner = (
@@ -1783,6 +1799,7 @@ class Suite:
         try:
             self.setup_refusal_443(host)
             self.setup_refusal_checksum(host)
+            self.setup_refusal_admin(host)
             setup_link, setup_out = self.setup_interrupted_and_rerun(host)
             self.execute(host, "lorebay-server", "lorebayd", "--version")
             self.execute(host, "lorebay-server", "lorebayd", "restore", "status")

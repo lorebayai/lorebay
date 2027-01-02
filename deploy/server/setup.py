@@ -63,6 +63,73 @@ from server.common import (
 )
 
 MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024
+# Mirrors libs/rust/types/src/reserved.rs RESERVED_WORDS plus DEFAULT_ORG_SLUG ("team") from config.rs.
+_RESERVED_ADMIN_USERNAMES = frozenset(
+    {
+        "home",
+        "inbox",
+        "feed",
+        "agents",
+        "settings",
+        "login",
+        "pricing",
+        "account",
+        "account-deleted",
+        "invitations",
+        "notifications",
+        "sign-in",
+        "sign-up",
+        "forgot-password",
+        "auth",
+        "privacy",
+        "terms",
+        "healthz",
+        "readyz",
+        "api",
+        "mcp",
+        "web",
+        "previews",
+        "oauth",
+        "files",
+        "new",
+        "docs",
+        "help",
+        "status",
+        "about",
+        "blog",
+        "admin",
+        "www",
+        "search",
+        "explore",
+        "join",
+        "orgs",
+        "spaces",
+        "support",
+        "security",
+        "legal",
+        "billing",
+        "checkout",
+        "download",
+        "install",
+        "static",
+        "assets",
+        "public",
+        "sign-out",
+        "logout",
+        "signup",
+        "signin",
+        "register",
+        "users",
+        "teams",
+        "changelog",
+        "contact",
+        "lorebay",
+    }
+)
+_DEFAULT_ORG_SLUG = "team"
+_UUID_SHAPED_RE = re.compile(
+    r"(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+)
 
 RENEW_SERVICE = """[Unit]
 Description=Renew Lorebay TLS certificate
@@ -102,10 +169,22 @@ def _normalize_address(raw):
 
 def _validate_admin(raw):
     value = raw.strip()
-    if len(value) > 63 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", value):
+    if (
+        len(value) < 3
+        or len(value) > 63
+        or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", value)
+    ):
         fail(
-            "Supply an admin username of 1 to 63 lowercase ASCII letters, digits, or hyphens, starting and ending with a letter or digit"
+            "Supply an admin username of 3 to 63 lowercase ASCII letters, digits, or hyphens, starting and ending with a letter or digit"
         )
+    if value == _DEFAULT_ORG_SLUG:
+        fail(
+            f"Admin username '{value}' is reserved for the default organization; choose another username"
+        )
+    if value in _RESERVED_ADMIN_USERNAMES:
+        fail(f"Admin username '{value}' is reserved; choose another username")
+    if _UUID_SHAPED_RE.fullmatch(value):
+        fail("Admin username cannot have the shape of a UUID; choose another username")
     return value
 
 
