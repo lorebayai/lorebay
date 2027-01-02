@@ -132,6 +132,7 @@ struct QuestionBody {
     task_id: Option<String>,
     #[schema(nullable = false)]
     wait: Option<bool>,
+    check: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -219,6 +220,7 @@ struct ApprovalBody {
     file: Option<lorebay_core::AskApprovalFile>,
     meanwhile: Option<String>,
     task_id: Option<String>,
+    check: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]

@@ -632,3 +632,80 @@ async fn goal_approval_refuses_a_replacement_with_the_same_version() {
             .await,
     );
 }
+
+#[tokio::test]
+async fn goal_and_request_not_yet_send_check_flag() {
+    let fake = FakeServer::start().await;
+    mount_not_yet_check_fixtures(&fake).await;
+    assert_success(
+        &fake
+            .run(&[
+                "goal", "not-yet", "G-1", "--space", "team", "--reason", "Fix C-1", "--check",
+                "C-1", "--json",
+            ])
+            .await,
+    );
+    assert_success(
+        &fake
+            .run(&[
+                "request", "not-yet", "R-1", "--space", "team", "--reason", "Fix C-1", "--check",
+                "C-1", "--json",
+            ])
+            .await,
+    );
+}
+
+async fn mount_not_yet_check_fixtures(fake: &FakeServer) {
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let space_id = Uuid::now_v7().to_string();
+    let goal_id = Uuid::now_v7().to_string();
+    let req_id = Uuid::now_v7().to_string();
+    let goal = json!({
+        "id": goal_id,
+        "key": "G-1",
+        "space": {"id": space_id, "slug": "team"},
+        "revision": 2,
+        "terms": {"version": 2}
+    });
+    for suffix in ["G-1", &goal_id] {
+        fake.mount_json(
+            "GET",
+            &format!("{ns_path}/spaces/team/goals/{suffix}"),
+            200,
+            goal.clone(),
+        )
+        .await;
+    }
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/team/requests/R-1"),
+        200,
+        json!({
+            "id": req_id,
+            "key": "R-1",
+            "kind": "achievement",
+            "status": "pending",
+            "space": {"id": space_id, "slug": "team"},
+            "decisions": [{"operation": "confirm"}],
+            "target": {"kind": "goal", "id": goal_id, "key": "G-1", "version": 2}
+        }),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "{ns_path}/spaces/{space_id}/goals/{goal_id}/not-yet"
+        )))
+        .and(body_partial_json(json!({
+            "reason": "Fix C-1",
+            "check": "C-1",
+            "revision": 2
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "outcome": "done",
+            "id": goal_id,
+            "key": "G-1"
+        })))
+        .expect(2)
+        .mount(&fake.server)
+        .await;
+}

@@ -78,6 +78,14 @@ pub struct GoalChapterEvent {
     pub at: ApiTime,
     pub by: String,
     pub words: String,
+    /// Independent-pass checks at the time of an update event; omitted for other kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub checks_passed: Option<usize>,
+    /// Total checks in force at the time of an update event; omitted for other kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub checks_total: Option<usize>,
 }
 
 /// Refuses an unreadable goal before checking any chapter or paging argument.

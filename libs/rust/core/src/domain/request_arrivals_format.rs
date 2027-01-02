@@ -903,10 +903,10 @@ pub(super) fn format_goal_notice(
     let words = if lookups.audience == RequestAudience::SharedChannel {
         let what = match kind {
             "goal_returned" => "A goal returned to Proposed",
-            "goal_achieved" => "A goal was achieved",
+            "goal_achieved" => "A goal was reached",
             "goal_changed" => "A goal changed",
             "goal_reopened" => "A goal was reopened",
-            "goal_not_yet" => "A goal isn't achieved yet",
+            "goal_not_yet" => "A goal isn't reached yet",
             "goal_acknowledged" => "A blocked goal was acknowledged",
             "goal_answered" => "A blocked goal received a reply",
             "goal_ready" => "A goal is ready to confirm",
@@ -1041,7 +1041,7 @@ fn achieved_words(goal_key: &str, task_key: Option<&str>, actor: &str) -> String
         || "Stop working on it".to_owned(),
         |task| format!("Finish or cancel {task}"),
     );
-    format!("{actor} confirmed {goal_key} achieved. {next}; nothing new is filed under {goal_key}.")
+    format!("{actor} confirmed {goal_key} reached. {next}; nothing new is filed under {goal_key}.")
 }
 
 fn not_yet_words(goal_key: &str, reason: &str, actor: &str) -> String {
@@ -1056,7 +1056,7 @@ fn ready_words(goal_key: &str, count: usize, owner: &str, link: &str) -> String 
     } else {
         format!("All {count} checks of {goal_key} pass independently.")
     };
-    format!("{lead} {owner} confirms it's achieved, or answers Not yet, at {link}.")
+    format!("{lead} {owner} confirms it's reached, or answers Not yet, at {link}.")
 }
 
 fn dropped_words(
@@ -1670,6 +1670,7 @@ mod tests {
             not_yet_reason: None,
             not_yet_at: None,
             not_yet_by: None,
+            not_yet_check_id: None,
             health: None,
             health_rules: None,
             health_due_at: None,

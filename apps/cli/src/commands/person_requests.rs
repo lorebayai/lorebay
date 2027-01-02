@@ -162,6 +162,31 @@ async fn run_rest(
             decision,
             yes,
         } => not_me::request(store, (space, person_request), decision, (yes, mode)).await,
+        PersonRequestCommand::Revisions {
+            space,
+            person_request,
+            proposal_id,
+            page,
+        } => revisions(store, (space, person_request), &proposal_id, page).await,
+        PersonRequestCommand::Show {
+            space,
+            person_request,
+        } => show_request(store, space.as_deref(), &person_request).await,
+        PersonRequestCommand::Withdraw {
+            space,
+            person_request,
+        } => withdraw(store, space.as_deref(), &person_request).await,
+        other => run_goal_answer(other, store, mode, matches).await,
+    }
+}
+
+async fn run_goal_answer(
+    command: PersonRequestCommand,
+    store: &Store,
+    mode: OutputMode,
+    matches: &clap::ArgMatches,
+) -> Result<Outcome> {
+    match command {
         PersonRequestCommand::Confirm {
             space,
             person_request,
@@ -181,30 +206,17 @@ async fn run_rest(
             space,
             person_request,
             reason,
+            check,
             quote,
             revision,
         } => {
             answer_not_yet(
                 store,
                 (space.as_deref(), &person_request),
-                (&reason, quote.as_deref(), revision),
+                (&reason, check.as_deref(), quote.as_deref(), revision),
             )
             .await
         }
-        PersonRequestCommand::Revisions {
-            space,
-            person_request,
-            proposal_id,
-            page,
-        } => revisions(store, (space, person_request), &proposal_id, page).await,
-        PersonRequestCommand::Show {
-            space,
-            person_request,
-        } => show_request(store, space.as_deref(), &person_request).await,
-        PersonRequestCommand::Withdraw {
-            space,
-            person_request,
-        } => withdraw(store, space.as_deref(), &person_request).await,
         other => run_proposal_write(other, store, matches).await,
     }
 }
@@ -470,7 +482,7 @@ async fn confirm_asked(
 async fn answer_not_yet(
     store: &Store,
     (space, person_request): (Option<&str>, &str),
-    (reason, quote, revision): (&str, Option<&str>, Option<i64>),
+    (reason, check, quote, revision): (&str, Option<&str>, Option<&str>, Option<i64>),
 ) -> Result<Outcome> {
     let named = records::named(store, space, person_request, RecordKind::Request).await?;
     let (place, key, current) = placed(&named.store, named.space.as_deref(), &named.item).await?;
@@ -482,7 +494,7 @@ async fn answer_not_yet(
     }
     let (space, goal, id) =
         asked_goal_from((place, &key, current), ("achievement", "confirm")).await?;
-    goals::not_yet((&space, &goal), Some(&id), (reason, quote, revision)).await
+    goals::not_yet((&space, &goal), Some(&id), (reason, check, quote, revision)).await
 }
 
 async fn asked_goal(

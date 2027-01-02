@@ -25,6 +25,7 @@ pub use block::{GoalAnswer, GoalBlock, answer_goal, block_goal};
 pub(in crate::domain) use change::Draft;
 pub(crate) use change::authorize_owner_repeat;
 pub(in crate::domain) use change::named_check;
+pub(in crate::domain) use change::resolve_check_id;
 pub(in crate::domain) use change::text_words as gate_wording;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
@@ -1179,6 +1180,9 @@ pub struct GoalWaiting {
     pub needs: Option<String>,
     /// A Seen label with the promised answer time.
     pub seen: Option<String>,
+    /// The linked check's stable ID when this wait concerns a check; null otherwise.
+    #[schema(value_type = Option<String>, format = "uuid", required = true)]
+    pub check_id: Option<Uuid>,
 }
 
 /// A request identity.
@@ -1192,6 +1196,18 @@ pub struct GoalRequest {
     pub key: String,
 }
 
+/// A pursuing agent's earliest qualifying follow-through action after Not yet.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalNotYetAction {
+    /// What kind of action occurred (`update`, `plan_revision`, or `finding`).
+    pub kind: String,
+    /// When that action was recorded, in RFC 3339 UTC.
+    pub at: ApiTime,
+    /// The pursuing agent that acted.
+    pub by: GoalAgent,
+}
+
 /// The owner's dated reason for Not yet.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -1200,6 +1216,13 @@ pub struct GoalNotYet {
     pub reason: String,
     /// When the described action occurred, in RFC 3339 UTC.
     pub at: ApiTime,
+    /// The check this Not yet concerns, when specified; null otherwise.
+    #[schema(value_type = Option<String>, format = "uuid", required = true)]
+    pub check_id: Option<Uuid>,
+    /// The pursuing agent's earliest report, plan revision, or finding after this Not yet; null if none yet.
+    #[schema(required = true)]
+    #[builder(default = None)]
+    pub after_action: Option<GoalNotYetAction>,
     /// The answer in words, such as `Sam said not yet: 'the EU page isn't live' · Nov 30`.
     pub words: String,
 }
@@ -1215,7 +1238,11 @@ pub struct GoalFinished {
     /// The recorded reason explaining this state or decision.
     #[schema(required = true)]
     pub reason: Option<String>,
-    /// The end in words, such as `Achieved Nov 30 · confirmed by Sam`.
+    /// The pursuing agent released when confirming this goal as reached; null otherwise.
+    #[schema(required = true)]
+    #[builder(default = None)]
+    pub released_agent: Option<GoalAgent>,
+    /// The end in words, such as `Reached Nov 30 · confirmed by Sam`.
     pub words: String,
 }
 

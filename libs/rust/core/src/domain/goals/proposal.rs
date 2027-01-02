@@ -94,6 +94,7 @@ pub(super) fn waiting(row: &space_person_request::Model, owner: crate::PersonRef
     GoalWaiting {
         needs: None,
         seen: None,
+        check_id: None,
         request: GoalRequest {
             id: row.id,
             key: row

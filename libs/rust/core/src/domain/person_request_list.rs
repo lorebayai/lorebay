@@ -45,7 +45,7 @@ use super::person_requests::{
 };
 use super::previews::{file_kind, readable_versions};
 use super::request_arrivals_format::passed_reason_message;
-use super::request_ask::stored_approval_file;
+use super::request_ask::{request_check_id, stored_approval_file};
 use super::request_decide::{
     decision_outcome, live_database_now, option_label, own_words, relay_outcome,
 };
@@ -771,6 +771,7 @@ pub struct PersonRequestListItem {
     pub held_space_detail: Option<String>,
     pub fold: Option<RequestFold>,
     pub agent_open_count: Option<i64>,
+    pub check_id: Option<Uuid>,
     pub task: Option<RequestTaskRef>,
     /// The title of the source task when the reader may open it.
     #[serde(skip)]
@@ -2464,6 +2465,7 @@ impl RequestProjection<'_> {
             held_space_detail: self.held_space_detail(row),
             fold: None,
             agent_open_count: self.agent_open_count(row),
+            check_id: request_check_id(row),
             task: self.task(row),
             source_task_title: None,
             source_task_deleted: false,
@@ -4854,7 +4856,13 @@ fn request_words(
 pub(super) fn approval_values(
     values: Option<&Value>,
 ) -> Result<Vec<ApprovalValue>, serde_json::Error> {
-    serde_json::from_value(values.cloned().unwrap_or_else(|| json!([])))
+    let Some(values) = values else {
+        return Ok(Vec::new());
+    };
+    if let Some(items) = values.get("values") {
+        return serde_json::from_value(items.clone());
+    }
+    serde_json::from_value(values.clone())
 }
 
 pub(super) async fn effective_requests(
