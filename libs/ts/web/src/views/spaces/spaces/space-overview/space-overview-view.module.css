@@ -7,7 +7,8 @@
   overscroll-behavior: contain;
 }
 
-.page {
+.page,
+.loading {
   position: relative;
   inline-size: 100%;
   max-inline-size: var(--overview-page-width);
@@ -269,12 +270,6 @@
   inline-size: 100%;
 }
 
-.loading {
-  display: grid;
-  gap: var(--space-md);
-  min-inline-size: 0;
-}
-
 .loading[data-phone] {
   gap: var(--space-sm);
 }
@@ -288,30 +283,12 @@
   padding-block-end: calc(1lh + var(--space-lg) + 2 * var(--space-xs));
 }
 
-.loadingTrayTitle {
-  inline-size: min(7rem, 70%);
-  margin: var(--space-xs);
-}
-
 .loadingSheet {
-  --skeleton-block-height: 260px;
+  --skeleton-block-height: var(--card-grid-height);
 }
 
-[data-section="waiting"] > .loadingSheet {
-  --skeleton-block-height: 345px;
-}
-
-[data-section="agents"] > .loadingSheet {
-  --skeleton-block-height: 530px;
-}
-
-.phoneEdit {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-xs);
-  min-inline-size: 0;
+.loading[data-phone] .loadingSheet {
+  --skeleton-block-height: var(--space-target-touch);
 }
 
 .phoneSummaryList {

@@ -1,5 +1,5 @@
 import type { Translate } from "@lorebay/ui/messages";
-import type { PageWidget, WidgetControls } from "@lorebay/ui/widget-grid";
+import type { PageWidget } from "@lorebay/ui/widget-grid";
 
 import type { SpaceLayoutWidget } from "../../api/layouts";
 import {
@@ -41,15 +41,6 @@ export function pageWidgets(
     const item = { id: pageId(widget, index), kind: definition.view };
     return [{ ...item, size: pageSize(widget) }];
   });
-}
-
-/** Offers a widget's editor only the sizes the page can draw it at. */
-export function overviewControls({
-  kind,
-}: PageWidget): WidgetControls | undefined {
-  const sizes = overviewWidgets[overviewWidgetCode(kind) ?? ""]?.sizes;
-  if (!sizes) return undefined;
-  return { sizes: sizes.map((size) => pageSizes[size]), removable: true };
 }
 
 /** One draft item as a save sends it; `base` is the layout the draft started from. */
@@ -224,133 +215,25 @@ export function overviewTemplates(released: ReadonlySet<string>) {
   }));
 }
 
-// By the view's kind, in the order the gallery lists them.
-const gallery = [
-  [
-    "goals",
-    "web.spaceOverview.client.goals",
-    "outcomes",
-    "web.spaceOverview.layout.galleryGoalsDescription",
-  ],
-  [
-    "waiting",
-    "web.spaceOverview.client.waitingOnPeople",
-    "attention",
-    "web.spaceOverview.layout.galleryWaitingDescription",
-  ],
-  [
-    "agents",
-    "web.spaceOverview.client.atWorkNow",
-    "agents",
-    "web.spaceOverview.layout.galleryAgentsDescription",
-  ],
-  [
-    "spend",
-    "web.spaceOverview.client.agentSpend",
-    "agents",
-    "web.spaceOverview.layout.gallerySpendDescription",
-  ],
-  [
-    "results",
-    "web.spaceOverview.client.latestResults",
-    "outcomes",
-    "web.spaceOverview.layout.galleryResultsDescription",
-  ],
-  [
-    "returned",
-    "web.spaceOverview.client.returnedAndFailed",
-    "outcomes",
-    "web.spaceOverview.layout.galleryReturnedDescription",
-  ],
-  [
-    "deadlines",
-    "web.spaceOverview.client.deadlines",
-    "attention",
-    "web.spaceOverview.layout.galleryDeadlinesDescription",
-  ],
-  [
-    "changes",
-    "web.spaceOverview.client.sinceYouLooked",
-    "catchUp",
-    "web.spaceOverview.layout.galleryChangesDescription",
-  ],
-  [
-    "feed",
-    "web.spaceOverview.client.feed",
-    "catchUp",
-    "web.spaceOverview.layout.galleryFeedDescription",
-  ],
-  [
-    "pinned",
-    "web.spaceOverview.client.pinned",
-    "shortcuts",
-    "web.spaceOverview.layout.galleryPinnedDescription",
-  ],
-  [
-    "knowledgeHealth",
-    "web.spaceOverview.client.knowledgeHealth",
-    "knowledge",
-    "web.spaceOverview.layout.galleryKnowledgeHealthDescription",
-  ],
+const cards = [
+  ["goals", "web.spaceOverview.client.goals"],
+  ["waiting", "web.spaceOverview.client.waitingOnPeople"],
+  ["agents", "web.spaceOverview.client.atWorkNow"],
+  ["spend", "web.spaceOverview.client.agentSpend"],
+  ["results", "web.spaceOverview.client.latestResults"],
+  ["returned", "web.spaceOverview.client.returnedAndFailed"],
+  ["deadlines", "web.spaceOverview.client.deadlines"],
+  ["changes", "web.spaceOverview.client.sinceYouLooked"],
+  ["feed", "web.spaceOverview.client.feed"],
+  ["pinned", "web.spaceOverview.client.pinned"],
+  ["knowledgeHealth", "web.spaceOverview.client.knowledgeHealth"],
 ] as const;
 
-const groups = [
-  [
-    "attention",
-    "web.spaceOverview.layout.groupAttentionTitle",
-    "web.spaceOverview.layout.groupAttentionQuestion",
-  ],
-  [
-    "agents",
-    "web.spaceOverview.layout.groupAgentsTitle",
-    "web.spaceOverview.layout.groupAgentsQuestion",
-  ],
-  [
-    "outcomes",
-    "web.spaceOverview.layout.groupOutcomesTitle",
-    "web.spaceOverview.layout.groupOutcomesQuestion",
-  ],
-  [
-    "catchUp",
-    "web.spaceOverview.layout.groupCatchUpTitle",
-    "web.spaceOverview.layout.groupCatchUpQuestion",
-  ],
-  [
-    "knowledge",
-    "web.spaceOverview.layout.groupKnowledgeTitle",
-    "web.spaceOverview.layout.groupKnowledgeQuestion",
-  ],
-  [
-    "shortcuts",
-    "web.spaceOverview.layout.groupShortcutsTitle",
-    "web.spaceOverview.layout.groupShortcutsQuestion",
-  ],
-] as const;
-
-/** What the editor's gallery and templates offer on this server. */
 export function overviewCatalog(t: Translate, released: ReadonlySet<string>) {
-  const offered = gallery.filter(([view]) =>
-    drawnWidget(overviewWidgetCode(view) ?? "", released),
-  );
   return {
-    widgetOrder: offered.map(([view]) => view),
-    groups: groups.map(([id, titleKey, questionKey]) => ({
-      id,
-      title: t(titleKey),
-      question: t(questionKey),
-      widgets: offered.flatMap(([widgetId, title, of, description]) =>
-        of === id
-          ? [
-              {
-                id: widgetId,
-                title: t(title),
-                description: t(description),
-                defaultSize: "S" as const,
-              },
-            ]
-          : [],
-      ),
-    })),
+    widgets: cards
+      .filter(([view]) => drawnWidget(overviewWidgetCode(view) ?? "", released))
+      .map(([id, title]) => ({ id, title: t(title) })),
     templates: overviewTemplates(released).map(
       ({ id, nameKey, descriptionKey, widgets }) => ({
         id,

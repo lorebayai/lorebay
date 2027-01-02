@@ -2536,13 +2536,6 @@ components:
   widget-grid-story: {width: 1162px}
   widget-grid-story-narrow: {width: 310px}
   widget-grid-story-phone: {width: 358px}
-  widget-gallery: {rounded: 14px, padding: 14px}
-  widget-gallery-offset: {size: 92px, height: 110px}
-  widget-gallery-gap: {size: 18px}
-  widget-gallery-heading: {typography: "600 0.9375rem/1.4 var(--font-instrument-sans)"}
-  widget-gallery-selected: {width: 1.5px}
-  widget-gallery-preview: {height: 128px, size: "0.62"}
-  widget-gallery-small-icon: {size: 14px}
   setup-picture: {width: 600px}
   setup-picture-compact: {padding: 22px}
   setup-picture-window: {width: 260px, height: 170px, rounded: 8px}

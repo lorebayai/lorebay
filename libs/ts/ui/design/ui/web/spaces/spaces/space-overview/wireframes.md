@@ -20,8 +20,8 @@ Edit layout (grid icon) for Owners and Admins. Above the cards, any waiting
 request appears with Answer (or Open) and "N more waiting on you" underneath;
 failed tasks show a red "N failed" link to Tasks filtered to failed, keeping
 At work now visible even when switched off. All cards share one equal size
-with no tray around them (two columns on desktop, three from 1600 px, three
-across when exactly three cards show; empty cards are omitted).
+with no tray around them. Two columns balance the cards on desktop, with three
+from 1600 px when the card count fits. Empty cards are omitted.
 
 ## Overview on a phone
 
@@ -82,7 +82,8 @@ its compact form.
 Story: Edit layout.
 Edit layout opens the shared popover list (or a phone sheet) with on cards in
 a drag-and-keyboard sortable list (grip, name, switch) and off cards below
-with switches only. There are no card sizes and no separate phone-order list.
+with switches only. Cards switched off while editing keep their place and
+options until the list closes.
 Ready-made sets previews changes before applying and holds Reset to template
 and Versions (when `layout_versions` is released). Nothing is written until
 Save; Cancel discards the draft. Unpin sits under the rows for leads.
