@@ -48,7 +48,7 @@ export function DeletedVersionView({
             <>
               {backHref && !onBack ? (
                 <a
-                  className={css.goneBack}
+                  className={css.phoneBack}
                   href={backHref}
                   aria-label={t("web.files.fileView.goBack")}
                 >

@@ -341,9 +341,14 @@ export function FileUnavailable({
     const panelBack = layout === "panel" && phone ? closePanel : undefined;
     const resolvedOnBack = layout === "panel" ? panelBack : onBack;
     const resolvedBackHref = layout === "panel" ? undefined : backHref;
+    const resolvedFileTitle =
+      newest?.title ??
+      (resolvedBackHref === files
+        ? t("web.files.fileView.allFiles")
+        : undefined);
     return (
       <DeletedVersionView
-        fileTitle={newest?.title}
+        fileTitle={resolvedFileTitle}
         filename={newest?.name ? fileBasename(newest.name) : undefined}
         version={version}
         title={title}
@@ -596,7 +601,7 @@ export function FileClient({
           : v;
     const backHref =
       props.layout === "page"
-        ? ((targetFileId
+        ? ((newest && targetFileId
             ? spaceFileHref(webBase, scene, targetFileId)
             : undefined) ?? spaceFilesHref(webBase, scene))
         : undefined;
