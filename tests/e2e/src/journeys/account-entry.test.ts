@@ -344,6 +344,7 @@ test("web/account/accounts: Sign up only where this server lets people in", asyn
       await signInPage.openSignUp();
       await signUpPage.expectOffered(mode === "hosted");
       markAbsent("target.allowSignUpAddress");
+      if (!target.mailbox) markAbsent("target.mailbox");
       return;
     }
     await target.allowSignUpAddress(email);
