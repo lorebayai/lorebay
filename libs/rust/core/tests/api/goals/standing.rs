@@ -958,6 +958,10 @@ async fn dropping_standing_goals_preserves_due_boundaries_and_folds_future_perio
         })
         .await;
     }
+}
+
+#[tokio::test]
+async fn dropping_an_updated_period_ends_it_early_and_folds_it() {
     databases(async |f| {
         let (state, clock) = setup(f).await;
         pursue(&state, &f.agent, "G-1").await.unwrap();
