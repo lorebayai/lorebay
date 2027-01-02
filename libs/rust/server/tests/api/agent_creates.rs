@@ -12,10 +12,10 @@ use lorebay_messages::message;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::auth_boundary::mounted_body;
+use crate::auth_boundary::{CREDENTIAL_REDIRECT, mounted_body};
 use crate::helpers::{
-    Fixture, browser_session, join_space_agent, json_call, mcp_tool_call, oauth_agent_connection,
-    users_file_builder, verbatim, write_users_file,
+    Fixture, browser_session, consent_oauth_code, exchange_oauth_code, join_space_agent, json_call,
+    mcp_tool_call, oauth_agent_connection, users_file_builder, verbatim, write_users_file,
 };
 use crate::languages::{HOST, messages};
 use crate::listeners::{configure, request_headers, serve};
@@ -208,9 +208,79 @@ async fn create_space_without_agent_name_mints_tool_name_and_fallback_slug() {
     assert!(repeat.contains(r#""slug":"space""#), "{repeat}");
     assert!(second.contains(r#""slug":"space-2""#), "{second}");
 
+    let space = prompt["space"]["id"].as_str().unwrap();
+    let code = prompt["join_code"].as_str().unwrap();
+    for name in ["Codex", "Agent"] {
+        let holder = declared_tool((public, internal), &alice, &prompt, "claude-code").await;
+        join_space_agent(public, &holder, space, (name, code, 200)).await;
+    }
+    let codex = declared_tool((public, internal), &alice, &prompt, "codex").await;
+    let before = space_names(internal, &alice).await;
+    let blocked = mcp_refusal(public, &codex, json!({"name": "Blocked"})).await;
+    let expected = "Codex is alice's Claude agent and Agent is alice's Claude agent; create the space again with another agent_name for this Codex agent.";
+    assert_eq!(blocked["code"], "agent.not_named");
+    assert_eq!(blocked["detail"], expected);
+    assert_eq!(space_names(internal, &alice).await, before);
+
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn name_conflict_identifies_own_agent_and_tools() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let spaces = "/v1/namespaces/team/spaces";
+    let team = json!({"name": "Team"});
+    json_call(internal, ("POST", spaces), &alice, team, 201).await;
+    let path = format!("{spaces}/team/join-prompt?tool=other");
+    let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    let space = prompt["space"]["id"].as_str().unwrap();
+    let code = prompt["join_code"].as_str().unwrap();
+    let claude = declared_tool((public, internal), &alice, &prompt, "claude-code").await;
+    join_space_agent(public, &claude, space, ("Harbor", code, 200)).await;
+    let codex = declared_tool((public, internal), &alice, &prompt, "codex").await;
+
+    let refused = join_space_agent(public, &codex, space, ("harbor", code, 409)).await;
+    let expected = "Harbor is alice's Claude agent; choose another name for this Codex agent.";
+    assert_eq!(refused["code"], "agent.name_other_vendor");
+    assert_eq!(refused["detail"], expected);
+
+    let before = space_names(internal, &alice).await;
+    let args = json!({"name": "Plans", "agent_name": "harbor"});
+    let mcp = mcp_refusal(public, &codex, args).await;
+    assert_eq!(mcp["code"], "agent.name_other_vendor");
+    assert_eq!(mcp["detail"], expected);
+    assert_eq!(space_names(internal, &alice).await, before);
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn mcp_refusal(public: SocketAddr, token: &str, args: Value) -> Value {
+    let res = mcp_tool_call(public, token, "create_space", args).await;
+    mounted_body(&res, 200)["result"]["structuredContent"].clone()
+}
+
+async fn declared_tool(
+    (public, internal): (SocketAddr, SocketAddr),
+    person: &str,
+    prompt: &Value,
+    software_id: &str,
+) -> String {
+    let body = json!({"client_name": software_id, "software_id": software_id, "redirect_uris": [CREDENTIAL_REDIRECT], "token_endpoint_auth_method": "none"});
+    let reg = json_call(public, ("POST", "/api/oauth/register"), "", body, 201).await;
+    let client = reg["client_id"].as_str().unwrap();
+    let resource = prompt["mcp_address"].as_str().unwrap();
+    let code = consent_oauth_code(internal, person, client, resource).await;
+    exchange_oauth_code(public, client, &code).await
 }
 
 /// Signs Planner in and asks it to join Team, answering `status`.

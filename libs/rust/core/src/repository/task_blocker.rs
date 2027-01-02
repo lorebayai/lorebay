@@ -27,6 +27,16 @@ impl<C: ConnectionTrait> TaskBlockerRepository<'_, C> {
         self.matching(Column::BlockedById, blockers).await
     }
 
+    pub async fn delete_link(&self, task: Uuid, blocker: Uuid) -> Result<bool, DbErr> {
+        let result = Entity::delete_many()
+            .filter(Column::TenantId.eq(self.tenant_id))
+            .filter(Column::TaskId.eq(task))
+            .filter(Column::BlockedById.eq(blocker))
+            .exec(self.connection)
+            .await?;
+        Ok(result.rows_affected > 0)
+    }
+
     pub async fn delete_for_task(&self, task: Uuid) -> Result<(), DbErr> {
         for column in [Column::TaskId, Column::BlockedById] {
             Entity::delete_many()

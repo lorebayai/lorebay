@@ -9,9 +9,16 @@
   padding-block-start: var(--space-lg);
 }
 
-.failedLabel {
-  color: var(--color-danger);
-  font-weight: 600;
+@container page-frame (inline-size >= 1000px) {
+  .page {
+    max-inline-size: 960px;
+  }
+}
+
+@container page-frame (inline-size >= 1240px) {
+  .page {
+    max-inline-size: var(--page-column-record-width);
+  }
 }
 
 .page:has(.back) {
@@ -28,8 +35,20 @@
   inline-size: 100%;
 }
 
-.plainChapter > .manualCopy {
-  margin-block-start: var(--space-sm);
+.page:has(> .empty) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding-block-start: 0;
+}
+
+.empty {
+  flex: 1;
+  align-content: center;
+}
+
+.loadMore {
+  justify-self: stretch;
 }
 
 .page > header {

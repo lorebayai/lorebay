@@ -131,6 +131,7 @@ pub(super) enum TaskAction {
     File,
     PlanChild,
     RegisterAgentFile,
+    RemoveBlocker,
     Return,
     Review,
     SubmitPersonRequest,
@@ -762,7 +763,7 @@ fn check_party(
     }
     let may_manage_others = matches!(
         action,
-        TaskAction::Cancel | TaskAction::Delete | TaskAction::File
+        TaskAction::Cancel | TaskAction::Delete | TaskAction::File | TaskAction::RemoveBlocker
     ) && matches!(role, SpaceRole::Owner | SpaceRole::Admin);
     if Some(task.person_id) != stored_id(caller.person_id()) && !may_manage_others {
         return Err(TaskAccessError::PermissionRequired);
@@ -816,7 +817,10 @@ fn check_task_state(
     {
         return Err(TaskAccessError::StateInvalid(task.state.clone()));
     }
-    if action == TaskAction::Cancel && !held && (caller.is_agent() || task.state != "planned") {
+    if matches!(action, TaskAction::Cancel | TaskAction::RemoveBlocker)
+        && !held
+        && (caller.is_agent() || task.state != "planned")
+    {
         return Err(TaskAccessError::StateInvalid(task.state.clone()));
     }
     if action == TaskAction::PlanChild && !matches!(task.state.as_str(), "working" | "waiting") {
@@ -1150,6 +1154,7 @@ async fn lock_task(
         | TaskAction::CompletePersonFile
         | TaskAction::File
         | TaskAction::PlanChild
+        | TaskAction::RemoveBlocker
         | TaskAction::Review => LockType::NoKeyUpdate,
         _ => LockType::Update,
     };

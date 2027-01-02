@@ -4,7 +4,13 @@ import { useTranslations } from "#translator";
 import { useRef, useState } from "react";
 import type { GoalRead } from "../../api/goals";
 import { isReleased } from "../../capabilities";
-import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import {
+  draftSignedOutKey,
+  isBrowserOffline,
+  isDroppedConnection,
+  newIdempotencyKey,
+  refusalText,
+} from "../../shell/action-result";
 import { useAppRefresh } from "../../shell/navigation";
 import type { SceneNavigation } from "../../shell/route-navigation";
 import {
@@ -12,13 +18,15 @@ import {
   type CheckFinding,
 } from "../../views/spaces/goals/check-this/check-this-view";
 import type { GoalCheck } from "../../views/spaces/goals/goal-page/goal-model";
+import type { InlineUploadState } from "../../views/spaces/tasks/task-page/add-file";
 import {
   recordFindingAction,
   reportFindingUploadAction,
 } from "../actions/goal";
 import { postUploadPart, type StagedStore } from "./upload-part";
 
-type Failure = { kind: "refused" | "failed"; message: string };
+type Failure =
+  { kind: "refused" | "failed"; message: string } | { kind: "file" };
 
 type Attempt = {
   marker: string;
@@ -29,6 +37,14 @@ type Attempt = {
 };
 
 const verdicts = { passed: "pass", failed: "fail" } as const;
+
+function isFileRefusal(answer: { status?: number; code: string }) {
+  return (
+    answer.status === 413 ||
+    answer.code.startsWith("file.") ||
+    answer.code === "validation.payload_too_large"
+  );
+}
 
 function findingInput(finding: CheckFinding, goal: GoalRead) {
   const check = goal.checks.find(({ id }) => id === finding.checkId);
@@ -74,10 +90,13 @@ export function GoalFinding({
   const t = useTranslations();
   const refresh = useAppRefresh();
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<Failure>();
+  const [failure, setFailure] = useState<
+    Exclude<Failure, { kind: "file" }> | undefined
+  >();
+  const [fileUpload, setFileUpload] = useState<InlineUploadState>();
   const [wordingChanged, setWordingChanged] = useState(false);
   const attemptRef = useRef<Attempt | undefined>(undefined);
-  const saveFailed: Failure = {
+  const saveFailed: Exclude<Failure, { kind: "file" }> = {
     kind: "failed",
     message: t("web.goals.checkThis.saveFailed", { brand: t("brand") }),
   };
@@ -98,13 +117,28 @@ export function GoalFinding({
     attemptRef.current = attempt;
     const target = { namespace: namespaceId, space: scene.spaceId };
     if (!attempt.store) {
+      if (file) setFileUpload({ phase: "sending", received: 0 });
       const answer = await recordFindingAction({
         ...target,
         ...input,
         reader: accountId,
         idempotencyKey: attempt.recordKey,
       });
-      if (!answer.ok) return refused(answer);
+      if (!answer.ok) {
+        if (file && isFileRefusal(answer)) {
+          attemptRef.current = undefined;
+          setFileUpload({
+            phase: "refused",
+            received: 0,
+            status: answer.status,
+            code: answer.code,
+            detail: answer.detail,
+          });
+          return { kind: "file" };
+        }
+        if (file) setFileUpload({ phase: "chosen", received: 0 });
+        return refused(answer);
+      }
       if (!("state" in answer.value)) return undefined;
       attempt.store = {
         namespaceId: answer.value.namespace_id,
@@ -113,8 +147,10 @@ export function GoalFinding({
         storeId: answer.value.id,
       };
       attempt.received = answer.value.received;
+      if (file) setFileUpload({ phase: "sending", received: attempt.received });
     }
     if (!file) return saveFailed;
+    setFileUpload({ phase: "sending", received: attempt.received });
     while (attempt.received < file.size) {
       const sent = await postUploadPart(
         webBase,
@@ -125,21 +161,61 @@ export function GoalFinding({
       );
       if (!sent.ok) {
         if (!sent.retryable) attemptRef.current = undefined;
-        return sent.detail
-          ? { kind: "failed", message: sent.detail }
-          : saveFailed;
+        setFileUpload({
+          phase: sent.retryable ? "failed" : "refused",
+          received: attempt.received,
+          status: sent.status,
+          code: sent.code,
+          detail: sent.detail,
+          ...(sent.status === 401 ? { messageKey: draftSignedOutKey } : {}),
+        });
+        return { kind: "file" };
       }
       attempt.received = sent.received;
+      setFileUpload({ phase: "sending", received: attempt.received });
     }
-    const reported = await reportFindingUploadAction({
-      ...target,
-      reader: accountId,
-      file: attempt.store.fileId,
-      store: attempt.store.storeId,
-      sent: attempt.received,
-      idempotencyKey: attempt.reportKey,
+    let reported: Awaited<ReturnType<typeof reportFindingUploadAction>>;
+    try {
+      reported = await reportFindingUploadAction({
+        ...target,
+        reader: accountId,
+        file: attempt.store.fileId,
+        store: attempt.store.storeId,
+        sent: attempt.received,
+        idempotencyKey: attempt.reportKey,
+      });
+    } catch {
+      setFileUpload({
+        phase: "failed",
+        received: attempt.received,
+        code: "report.unknown",
+      });
+      return { kind: "file" };
+    }
+    if (reported.ok) {
+      setFileUpload({ phase: "sent", received: attempt.received });
+      return undefined;
+    }
+    if (reported.code === "unavailable") {
+      setFileUpload({
+        phase: "failed",
+        received: attempt.received,
+        status: reported.status,
+        code: "report.unknown",
+      });
+      return { kind: "file" };
+    }
+    attemptRef.current = undefined;
+    if (reported.code === "goal.check_changed") setWordingChanged(true);
+    setFileUpload({
+      phase: "refused",
+      received: attempt.received,
+      status: reported.status,
+      code: reported.code,
+      detail: reported.detail,
     });
-    return reported.ok ? undefined : refused(reported);
+    refresh();
+    return { kind: "file" };
   }
 
   function refused(
@@ -147,7 +223,7 @@ export function GoalFinding({
       Awaited<ReturnType<typeof recordFindingAction>>,
       { ok: false }
     >,
-  ): Failure {
+  ): Exclude<Failure, { kind: "file" }> {
     // An unanswered write is sent again with the same keys, so it reads as failed.
     if (answer.code === "unavailable") return saveFailed;
     attemptRef.current = undefined;
@@ -162,10 +238,38 @@ export function GoalFinding({
   async function save(finding: CheckFinding) {
     setBusy(true);
     setFailure(undefined);
-    const failed = await send(finding).catch(() => saveFailed);
+    let failed: Failure | undefined;
+    try {
+      failed = await send(finding);
+    } catch (error) {
+      if (finding.file && attemptRef.current?.store) {
+        setFileUpload({
+          phase: "failed",
+          received: attemptRef.current.received,
+          code:
+            isBrowserOffline() || isDroppedConnection(error)
+              ? "network"
+              : "report.unknown",
+        });
+        failed = { kind: "file" };
+      } else if (
+        finding.file &&
+        (isBrowserOffline() || isDroppedConnection(error))
+      ) {
+        setFileUpload({
+          phase: "failed",
+          received: 0,
+          code: "network",
+        });
+        failed = { kind: "file" };
+      } else {
+        if (finding.file) setFileUpload({ phase: "chosen", received: 0 });
+        failed = saveFailed;
+      }
+    }
     setBusy(false);
     if (failed) {
-      setFailure(failed);
+      if (failed.kind !== "file") setFailure(failed);
       return;
     }
     refresh();
@@ -195,6 +299,11 @@ export function GoalFinding({
         isReleased("web_uploads", scene.navigation.released) &&
         isReleased("uploads", scene.navigation.released)
       }
+      fileUpload={fileUpload}
+      onFileChange={() => {
+        attemptRef.current = undefined;
+        setFileUpload(undefined);
+      }}
       error={failure?.message}
       errorKind={failure?.kind}
       onClose={() => {

@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use super::request_hold::{PickDeadlines, effective_request_status, expired_holds};
+use super::request_hold::{
+    PickDeadlines, effective_request_status, expired_holds, is_not_erased_question,
+};
 use crate::entity::space_task::{Column, Entity};
 use crate::entity::space_task_result as result;
 use crate::entity::{space_person_request as request, space_request_hold as hold};
@@ -260,6 +262,25 @@ fn blocking_before(
         .to_owned()
 }
 
+fn last_end_field(fact: EndFact, end: &Expr, lease_start: Expr) -> Expr {
+    match fact {
+        EndFact::At => end.clone(),
+        EndFact::LeaseStart => lease_start,
+        EndFact::LeaseMillis => Expr::col((hold::Entity, hold::Column::ResumeLeaseMs)),
+        EndFact::Person => Func::coalesce([
+            Expr::col((request::Entity, request::Column::DecidedBy)),
+            Expr::col((hold::Entity, hold::Column::HolderPersonId)),
+        ])
+        .into(),
+        EndFact::Agent => Expr::case(
+            request::Column::DecidedChannel.eq("mcp"),
+            Expr::col((request::Entity, request::Column::RequesterAgentId)),
+        )
+        .finally(Option::<Uuid>::None)
+        .into(),
+    }
+}
+
 fn last_end(
     now: DateTimeWithTimeZone,
     fact: EndFact,
@@ -282,22 +303,7 @@ fn last_end(
     } else {
         lease_start.clone()
     };
-    let field: Expr = match fact {
-        EndFact::At => end.clone(),
-        EndFact::LeaseStart => lease_start,
-        EndFact::LeaseMillis => Expr::col((hold::Entity, hold::Column::ResumeLeaseMs)),
-        EndFact::Person => Func::coalesce([
-            Expr::col((request::Entity, request::Column::DecidedBy)),
-            Expr::col((hold::Entity, hold::Column::HolderPersonId)),
-        ])
-        .into(),
-        EndFact::Agent => Expr::case(
-            request::Column::DecidedChannel.eq("mcp"),
-            Expr::col((request::Entity, request::Column::RequesterAgentId)),
-        )
-        .finally(Option::<Uuid>::None)
-        .into(),
-    };
+    let field = last_end_field(fact, &end, lease_start);
     linked()
         .expr(field)
         .left_join(
@@ -308,6 +314,7 @@ fn last_end(
                     hold::Column::State
                         .eq("held")
                         .and(request::Column::HostKind.is_null())
+                        .and(is_not_erased_question())
                         .and(pick_deadline.lte(now))
                         .or(hold::Column::State.eq("settled").and(
                             Expr::col((request::Entity, request::Column::ResolutionOptionId))

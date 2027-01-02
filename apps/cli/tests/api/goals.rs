@@ -1,3 +1,4 @@
+use std::fs;
 use std::process::Output;
 
 use reqwest::Method;
@@ -8,8 +9,10 @@ use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
-    FakeServer, Server, WAIT, api, assert_json_error, assert_success, body, knowledge_context,
-    list_items, space_path,
+    FakeServer, PersonAttachKind, Server, WAIT, api, assert_json_error,
+    assert_person_upload_resumes, assert_secret_refused, assert_success, body, create_goal_check,
+    goal_check_args, knowledge_context, large_bytes, list_items, space_path, write_secret_file,
+    write_test_file,
 };
 
 #[tokio::test]
@@ -57,11 +60,69 @@ async fn goal_set_list_and_show_answer_as_the_web_api() {
         get(&server, "/v1/namespaces/team/goals").await["items"]
     );
     assert_goal_names(&server, &space, &goal).await;
+    assert_standing_goal_and_outline_parity(&server, &space).await;
     assert_json_error(
         &server.run(&["goal", "show", "G-1", "--json"]).await,
         2,
         "cli.usage",
     );
+}
+
+async fn assert_standing_goal_and_outline_parity(server: &Server, space: &str) {
+    let finite_outline = server
+        .run(&["goal", "outline", "G-1", "--space", space, "--json"])
+        .await;
+    assert_success(&finite_outline);
+    let finite_web = get(
+        server,
+        &format!("{}/goals/G-1/outline?text=true", space_path(space)),
+    )
+    .await;
+    assert_eq!(body(&finite_outline), finite_web);
+    assert!(finite_web["chapters"][0].get("spend_amounts").is_none());
+    assert!(finite_web["chapters"][0].get("over_budget").is_none());
+    assert!(finite_web["chapters"][0].get("period_result").is_none());
+
+    let set_standing = server
+        .run(&[
+            "goal",
+            "set",
+            "--space",
+            space,
+            "--title",
+            "Keep builds green",
+            "--outcome",
+            "Main stays deployable",
+            "--check",
+            "CI passes",
+            "--period",
+            "week",
+        ])
+        .await;
+    assert_success(&set_standing);
+    let cli_goal = server
+        .run(&["goal", "show", "G-2", "--space", space, "--json"])
+        .await;
+    assert_success(&cli_goal);
+    let web_goal = get(server, &format!("{}/goals/G-2", space_path(space))).await;
+    assert_eq!(body(&cli_goal), web_goal);
+    assert_eq!(web_goal["standing"]["held_count"], 0);
+    assert_eq!(web_goal["standing"]["settled_count"], 0);
+    assert!(web_goal["standing"]["burn_rate_percent"].is_null());
+
+    let cli_outline = server
+        .run(&["goal", "outline", "G-2", "--space", space, "--json"])
+        .await;
+    assert_success(&cli_outline);
+    let web_outline = get(
+        server,
+        &format!("{}/goals/G-2/outline?text=true", space_path(space)),
+    )
+    .await;
+    assert_eq!(body(&cli_outline), web_outline);
+    assert_eq!(web_outline["chapters"][0]["spend_amounts"], json!([]));
+    assert!(web_outline["chapters"][0].get("over_budget").is_none());
+    assert!(web_outline["chapters"][0].get("period_result").is_none());
 }
 
 async fn assert_goal_names(server: &Server, space: &str, goal: &Value) {
@@ -631,4 +692,50 @@ async fn goal_approval_refuses_a_replacement_with_the_same_version() {
             ])
             .await,
     );
+}
+
+#[tokio::test]
+async fn goal_check_attaches_large_file_as_person() {
+    let (server, space) = knowledge_context().await;
+    create_goal_check(&server, &space).await;
+    let payload = large_bytes(9 * 1024 * 1024);
+    let file = write_test_file(server.cli_home.directory.path(), "evidence.bin", &payload);
+
+    let checked = server.run(&goal_check_args(&file, &space, false)).await;
+    assert_success(&checked);
+    assert!(String::from_utf8_lossy(&checked.stdout).contains("C-1 · "));
+
+    let goal = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    let file_info = &goal["terms"]["checks"][0]["findings"][0]["evidence"]["file"];
+    assert_eq!(file_info["name"], "evidence.bin");
+    let key = file_info["key"].as_str().unwrap();
+
+    let downloads = server.cli_home.directory.path().join("downloads");
+    fs::create_dir(&downloads).unwrap();
+    let args = [
+        "file",
+        "download",
+        key,
+        "--space",
+        &space,
+        "--to",
+        downloads.to_str().unwrap(),
+    ];
+    assert_success(&server.run(&args).await);
+    assert_eq!(fs::read(downloads.join("evidence.bin")).unwrap(), payload);
+}
+
+#[tokio::test]
+async fn goal_check_with_file_resumes_with_same_key_and_target() {
+    assert_person_upload_resumes(PersonAttachKind::GoalCheck).await;
+}
+
+#[tokio::test]
+async fn goal_check_with_secret_file_leaves_no_finding() {
+    let (server, space) = knowledge_context().await;
+    create_goal_check(&server, &space).await;
+    let secret = write_secret_file(server.cli_home.directory.path());
+    assert_secret_refused(&server, &space, &goal_check_args(&secret, &space, true)).await;
+    let goal = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    assert_eq!(goal["terms"]["checks"][0]["findings"], json!([]));
 }

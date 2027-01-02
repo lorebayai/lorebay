@@ -61,6 +61,13 @@ Stories in Storybook
 - Changed since opened · keep my draft
 - Publish confirmation
 - Non-Latin combining marks
+- Attachment chosen
+- Attachment sending
+- Attachment connection failure
+- Attachment connection failure on a phone
+- Attachment too big
+- Attachment moved partial
+- Attachment long name on a phone
 
 ## Editor on a phone
 

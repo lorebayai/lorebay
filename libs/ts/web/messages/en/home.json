@@ -11,92 +11,57 @@
     "emptyTitle": "No Inbox updates yet."
   },
   "catalog": {
-    "groups": {
-      "attention": "What is waiting on me?",
-      "outcomes": "Are my goals getting done?",
-      "agents": "What are my agents doing?",
-      "changes": "What changed while I was away?",
-      "knowledge": "Is the knowledge I rely on sound?",
-      "shortcuts": "Where do I go next?",
-      "upkeep": "Is it sound and within its limits?"
-    },
-    "groupNames": {
-      "attention": "Attention",
-      "outcomes": "Outcomes",
-      "agents": "Agents",
-      "changes": "Catch-up",
-      "knowledge": "Knowledge",
-      "shortcuts": "Shortcuts",
-      "upkeep": "Upkeep"
-    },
     "widgets": {
       "waiting": {
-        "title": "Waiting on you",
-        "description": "Requests you can answer or review."
+        "title": "Waiting on you"
       },
       "asked": {
-        "title": "Asked by you",
-        "description": "Requests you and your agents sent."
+        "title": "Asked by you"
       },
       "week": {
-        "title": "This week",
-        "description": "Goals and requests due in the next seven days."
+        "title": "This week"
       },
       "goals": {
-        "title": "My goals",
-        "description": "Your goals, with the ones in trouble first."
+        "title": "My goals"
       },
       "done": {
-        "title": "Done lately",
-        "description": "Goals reached and results accepted this week."
+        "title": "Done lately"
       },
       "results": {
-        "title": "Latest results",
-        "description": "The latest results across your spaces."
+        "title": "Latest results"
       },
       "agents": {
-        "title": "At work now",
-        "description": "What your agents are doing and who needs an answer."
+        "title": "At work now"
       },
       "live": {
-        "title": "Live now",
-        "description": "Open a live view for work in progress."
+        "title": "Live now"
       },
       "spend": {
-        "title": "Agent spend",
-        "description": "Spend reported by your agents."
+        "title": "Agent spend"
       },
       "changes": {
-        "title": "Since you looked",
-        "description": "What changed in the spaces you follow."
+        "title": "Since you looked"
       },
       "feed": {
-        "title": "Feed",
-        "description": "The newest activity from your spaces."
+        "title": "Feed"
       },
       "knowledge": {
-        "title": "Knowledge to review",
-        "description": "Knowledge changes that need a review."
+        "title": "Knowledge to review"
       },
       "pinned": {
-        "title": "Pinned",
-        "description": "Goals, entries and live views you open often."
+        "title": "Pinned"
       },
       "start": {
-        "title": "First steps",
-        "description": "Bring your agent or set a goal."
+        "title": "First steps"
       },
       "tools": {
-        "title": "Connected tools",
-        "description": "Agent sign-ins that need attention."
+        "title": "Connected tools"
       },
       "cantOpen": {
-        "title": "Can’t open",
-        "description": "Files your agents couldn’t open."
+        "title": "Can’t open"
       },
       "storage": {
-        "title": "Storage",
-        "description": "How much space your files use."
+        "title": "Storage"
       }
     },
     "templates": {
@@ -365,6 +330,10 @@
     "switchToDecide": "Switch Home to Decide",
     "dismissSetup": "Dismiss setup message",
     "addWidgetQuestion": "Add {title} to Home?",
+    "cardLoadFailed": "{card} didn’t load.",
+    "loadAgain": "Load again",
+    "addWidget": "Add",
+    "dismissWidget": "Dismiss",
     "findOpenSpace": "Find an open space in <spaceMark>{space}</spaceMark>.",
     "askAdmin": "An org admin can add you to a space.",
     "browseSpaces": "Browse <spaceMark>{space}</spaceMark>’s spaces",

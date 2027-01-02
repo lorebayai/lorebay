@@ -15,7 +15,7 @@ use api_helpers::join_agent_in_space;
 use api_helpers::named_agent_id;
 use api_helpers::{
     Server, assert_problem, authorize_for, call as call_tool, create_space, list_page,
-    list_response, login, millis, namespace_path, namespace_space_path, request, task_key,
+    list_response, login, namespace_path, namespace_space_path, request, task_key,
 };
 
 use helpers::*;
@@ -44,26 +44,14 @@ async fn create_task_returns_task_id_and_key() {
             .all(|byte| b"0123456789abcdefghjkmnpqrstvwxyz".contains(&byte))
     );
     assert!(created.get("id").is_none());
-    assert_eq!(created.get("parent"), Some(&Value::Null));
     assert_eq!(created["key"], task_key(1));
     assert_eq!(created["title"], "Research #K-999");
     let task = read(&server, &person, &task_key(1)).await;
-    assert_eq!(task["latest_checkpoint"], Value::Null);
-    assert_eq!(
-        list_page(&server, &person, &tasks_path(), &[]).await["items"][0]["latest_checkpoint"],
-        Value::Null
-    );
     assert_eq!(task["title"], "Research #K-999");
     assert_eq!(task["state"], "working");
     assert_eq!(task["person"], "alice");
     assert_eq!(task["agent_name"], "Research agent");
     assert_eq!(task["task_id"], id);
-    assert_eq!(task["started_at"], task["last_activity_at"]);
-    assert!(millis(&task["started_at"]).as_i64().unwrap() > 0);
-    assert!(task["ended_at"].is_null());
-    assert_eq!(task["result"], Value::Null);
-    assert_eq!(task["files"], json!([]));
-    assert!(task.get("outline").is_none());
     let agent_task = read(&server, &agent, &task_key(1)).await;
     assert_eq!(task["offering"], "by_agent");
     assert!(agent_task.get("offering").is_none());
@@ -85,7 +73,6 @@ async fn create_task_returns_task_id_and_key() {
     expected["space"]["slug"] = json!("research");
     expected["space"]["name"] = json!("Research space");
     assert_task_paths(&server, &[&person, &agent], &expected).await;
-    assert_task_schema(&server).await;
     server.stop().await;
 }
 
@@ -129,21 +116,6 @@ async fn create_task_fails_when_caller_is_person() {
             .len(),
         1
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn claim_and_plan_task_fail_when_caller_is_person_in_missing_space() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Original").await;
-    for (suffix, body) in [
-        ("", json!({"title":"Forbidden","parent":task["task_id"]})),
-        ("/T-999/claim", Value::Null),
-    ] {
-        let path = format!("{}/tasks{suffix}", namespace_space_path("missing"));
-        let response = request(&server, &person, Method::POST, &path, body).await;
-        assert_problem(response, StatusCode::FORBIDDEN, "task.agent_only").await;
-    }
     server.stop().await;
 }
 

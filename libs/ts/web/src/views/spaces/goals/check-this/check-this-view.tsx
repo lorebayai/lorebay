@@ -13,6 +13,7 @@ import {
 import { isReleased } from "../../../../capabilities";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
+import { FileUploadList } from "@lorebay/ui/file-upload";
 import { Input } from "@lorebay/ui/input";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
@@ -21,7 +22,18 @@ import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
 import { measure, meetsTarget, targetWords } from "@lorebay/ui/target-readings";
 import { Textarea } from "@lorebay/ui/textarea";
 import { Paperclip } from "lucide-react";
-import { useContext, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  InlineUploadRow,
+  type InlineUploadState,
+} from "../../tasks/task-page/add-file";
 import { CheckAuthor } from "../goal-page/check-author";
 import { Cancel, DecisionShell } from "../decision-shell/decision-shell";
 import type { GoalCheck } from "../goal-page/goal-model";
@@ -50,6 +62,11 @@ export interface CheckThisViewProps extends SceneNavigation {
   decider?: string;
   phone: boolean;
   initialNote?: string;
+  initialReading?: string;
+  initialVerdict?: Verdict;
+  initialFile?: File;
+  fileUpload?: InlineUploadState;
+  onFileChange?: (file?: File) => void;
   error?: string;
   errorKind?: "refused" | "failed";
   busy?: boolean;
@@ -103,6 +120,11 @@ function ScopedCheckThis({
   decider,
   phone,
   initialNote = "",
+  initialReading = "",
+  initialVerdict,
+  initialFile,
+  fileUpload,
+  onFileChange,
   error,
   errorKind = "refused",
   busy = false,
@@ -119,8 +141,8 @@ function ScopedCheckThis({
   const fileInput = useRef<HTMLInputElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
   const [note, setNote] = useState(initialNote);
-  const [reading, setReading] = useState("");
-  const [file, setFile] = useState<File>();
+  const [reading, setReading] = useState(initialReading);
+  const [file, setFile] = useState<File | undefined>(initialFile);
   const wordingKey = viewStateKey(
     wordingVersion,
     check.title,
@@ -130,10 +152,15 @@ function ScopedCheckThis({
   );
   const [version, setVersion] = useState(wordingKey);
   const [needsFreshJudgment, setNeedsFreshJudgment] = useState(false);
-  const [verdict, setVerdict] = useState<Verdict>();
+  const [verdict, setVerdict] = useState<Verdict | undefined>(initialVerdict);
   const [formError, setFormError] = useState<string>();
   const [dismissedError, setDismissedError] = useState<string>();
-  const refusal = error !== dismissedError ? error : undefined;
+  const lastWordingKey = useRef(wordingKey);
+  const fileErrorShown = Boolean(
+    file && (fileUpload?.phase === "failed" || fileUpload?.phase === "refused"),
+  );
+  const refusal =
+    !fileErrorShown && error !== dismissedError ? error : undefined;
   if (version !== wordingKey) {
     setVersion(wordingKey);
     setVerdict(undefined);
@@ -147,6 +174,11 @@ function ScopedCheckThis({
       setNeedsFreshJudgment(false);
     }
   }
+  useEffect(() => {
+    if (lastWordingKey.current === wordingKey) return;
+    lastWordingKey.current = wordingKey;
+    if (!readOnly) onFileChange?.(undefined);
+  }, [onFileChange, readOnly, wordingKey]);
   const target = check.target;
   const evidenceOnly = Boolean(decider && !canDecide);
   function submit() {
@@ -355,7 +387,9 @@ function ScopedCheckThis({
                 hidden
                 ref={fileInput}
                 onChange={(event) => {
-                  setFile(event.currentTarget.files?.[0]);
+                  const next = event.currentTarget.files?.[0];
+                  setFile(next);
+                  onFileChange?.(next);
                   event.currentTarget.value = "";
                   setFormError(undefined);
                   setDismissedError(error);
@@ -380,23 +414,26 @@ function ScopedCheckThis({
                 </Button>
               </div>
               {file && (
-                <div className={css.pickedFile}>
-                  <bdi dir="ltr">{file.name}</bdi>
-                  <Button
-                    variant="ghost"
-                    className={css.fileAction}
-                    type="button"
-                    size={phone ? "touch" : "lg"}
-                    disabled={readOnly || busy}
-                    onClick={() => {
-                      attachButton.current?.focus();
-                      setFile(undefined);
-                      setDismissedError(error);
-                    }}
-                  >
-                    {t("web.goals.checkThis.removeFile")}
-                  </Button>
-                </div>
+                <FileUploadList phone={phone} embedded>
+                  <InlineUploadRow
+                    file={file}
+                    state={fileUpload}
+                    phone={phone}
+                    onRetry={readOnly || busy ? undefined : submit}
+                    onDismiss={
+                      readOnly || busy
+                        ? undefined
+                        : () => {
+                            setFile(undefined);
+                            onFileChange?.(undefined);
+                            setDismissedError(error);
+                            requestAnimationFrame(() => {
+                              attachButton.current?.focus();
+                            });
+                          }
+                    }
+                  />
+                </FileUploadList>
               )}
             </>
           )}

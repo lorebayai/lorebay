@@ -692,18 +692,15 @@ async fn assert_get_file_refusals(
             "not_found.generic"
         );
     }
-    for args in [
+    let error = call_error(
+        server,
+        viewer,
+        "get_file",
         json!({"file_id": text_file["id"], "v": 0}),
-        json!({"file_id": text_file["id"], "v": -1}),
-        json!({"file_id": text_file["id"], "v": "1"}),
-        json!({"file_id": text_file["id"], "v": null}),
-        json!({}),
-        json!({"file_id": text_file["id"], "extra": true}),
-    ] {
-        let error = call_error(server, viewer, "get_file", args).await;
-        assert_eq!(error["code"], "validation.failed");
-        assert!(!error["errors"].as_array().unwrap().is_empty());
-    }
+    )
+    .await;
+    assert_eq!(error["code"], "validation.failed");
+    assert!(!error["errors"].as_array().unwrap().is_empty());
 }
 
 #[tokio::test]

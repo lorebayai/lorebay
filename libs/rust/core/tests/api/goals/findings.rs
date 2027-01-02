@@ -572,6 +572,7 @@ async fn unavailable_evidence_does_not_refuse_findings() {
             version: 1,
             reason: "Outdated".into(),
             confirm: false,
+            confirmation: None,
         };
         let error = f
             .state

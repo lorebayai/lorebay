@@ -98,6 +98,8 @@ pub enum AgentFileError {
     #[error("{}", self.message().english())]
     PartTooLarge { limit: u64 },
     #[error("{}", self.message().english())]
+    PreviewChanged(Box<super::FileVersionDeletePreview>),
+    #[error("{}", self.message().english())]
     RemovePreview {
         preview: Vec<lorebay_problem::PreviewItem>,
     },
@@ -225,7 +227,7 @@ pub struct AgentFile {
     pub restored_from_version: Option<u64>,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder, utoipa::ToSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder, utoipa::ToSchema)]
 #[builder(field_defaults(setter(into)))]
 pub struct FileAdder {
     pub id: String,
@@ -465,6 +467,7 @@ impl AgentFileError {
             Self::PartChanged { .. } => "file.part_changed",
             Self::PartMisaligned => "file.part_misaligned",
             Self::PartTooLarge { .. } => "validation.payload_too_large",
+            Self::PreviewChanged(_) => "request.preview_changed",
             Self::ScanUnfinished { .. } => SCAN_UNFINISHED_CODE,
             Self::SecretFound { .. } => SECRET_FOUND_CODE,
             Self::SentBelowReceived { .. } => "validation.failed",
@@ -516,6 +519,7 @@ impl AgentFileError {
             Self::InvalidVersion(_) => message!(messages, "file-version-invalid"),
             Self::LargerThanDeclared => message!(messages, "file-larger-than-declared"),
             Self::NotCheckFile => message!(messages, "core-validation-failed-file-not-check"),
+            Self::PreviewChanged(_) => message!(messages, "core-preview-changed"),
             Self::RemovePreview { .. } => {
                 message!(messages, "core-validation-failed-file-remove-preview")
             }

@@ -87,6 +87,11 @@ const returning = {
   why: secondReturn.words,
 };
 
+const agentHarness = (name: string) =>
+  world.agents.find((agent) => agent.name === name)?.harness;
+const spaceName = (id: string) =>
+  world.spaces.find((space) => space.id === id)?.name;
+
 function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
   const { target } = request;
   const term = (name: string) =>
@@ -118,7 +123,13 @@ function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
         href: target.href,
         figure: "off",
       },
-      { id: "agent", label: "Agent", value: request.asker, who: request.asker },
+      {
+        id: "agent",
+        label: "Agent",
+        value: request.asker,
+        who: request.asker,
+        harness: agentHarness(request.asker),
+      },
     ],
     ask: {
       taskId: gated ? "T-87" : "T-88",
@@ -127,6 +138,7 @@ function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
       version,
       kind: "approval",
       who: request.asker,
+      harness: agentHarness(request.asker),
       verb: "asks",
       age: request.age,
       title: request.question,
@@ -259,6 +271,7 @@ const baseVariants = {
     key: "T-41",
     title: "Refunds batch 3",
     space: "ops",
+    spaceName: spaceName("ops"),
     why: "Updated 4 min ago",
     facts: [
       scenes.working.facts[1] ?? {
@@ -276,12 +289,21 @@ const baseVariants = {
     key: "T-46",
     title: "Support macros",
     space: "ops",
+    spaceName: spaceName("ops"),
     viewer: "Miles Carter",
     agent: "Tide",
     tone: "quiet",
     word: "Quiet for 6 h",
     why: "",
-    facts: [{ id: "agent", label: "Agent", value: "Tide", who: "Tide" }],
+    facts: [
+      {
+        id: "agent",
+        label: "Agent",
+        value: "Tide",
+        who: "Tide",
+        harness: agentHarness("Tide"),
+      },
+    ],
   },
   waiting: scenes.waiting,
   "waiting-answer": scenes.waiting,
@@ -311,11 +333,20 @@ const baseVariants = {
     key: "T-33",
     title: "Partner one-pager",
     space: "crew",
+    spaceName: spaceName("crew"),
     viewer: "Elena Ortiz",
     agent: "Quill",
     sponsor: "Priya Nair",
     comments: 0,
-    facts: [{ id: "agent", label: "Agent", value: "Quill", who: "Quill" }],
+    facts: [
+      {
+        id: "agent",
+        label: "Agent",
+        value: "Quill",
+        who: "Quill",
+        harness: agentHarness("Quill"),
+      },
+    ],
   },
 } satisfies Record<string, Scene>;
 const relayScene = baseVariants["relayed-verdict"];
@@ -441,6 +472,7 @@ const retriedTask: Scene = {
   key: "T-85",
   title: "Crew launch preview from the shared deck",
   space: "crew",
+  spaceName: spaceName("crew"),
   viewer: "Miles Carter",
   why: "Started just now",
   facts: scenes.failed.facts.filter(({ id }) => id === "agent"),
@@ -457,6 +489,7 @@ const followedUpTask: Scene = {
   key: "T-86",
   title: "Partner checklist update",
   space: "crew",
+  spaceName: spaceName("crew"),
   agent: "Quill",
   sponsor: "Priya Nair",
   why: "Started just now",
@@ -1084,6 +1117,7 @@ const notInForceScene = (): Scene => ({
   key: "T-97",
   title: "Draft the Crew partner guide",
   space: "crew",
+  spaceName: spaceName("crew"),
   viewer: world.me.name,
   agent: "Harbor",
   sponsor: "Miles Carter",
@@ -1319,12 +1353,7 @@ function baseTaskSample(
               ].includes(state)
             ? "accepted"
             : undefined,
-    decisionOpen: [
-      "waiting-answer",
-      "approval",
-      "gate-step-up",
-      "gate",
-    ].includes(state),
+    decisionOpen: state === "waiting-answer",
     chapter:
       state === "history" || state === "when"
         ? state === "when"

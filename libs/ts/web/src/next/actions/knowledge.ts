@@ -266,6 +266,9 @@ export type KnowledgeActionAnswer =
       kind: "moved-partial";
       error?: string;
       errorKey?: WebMessageKey;
+      status?: number;
+      code?: string;
+      retryable?: boolean;
       conflict?: KnowledgeConflict;
     });
 type SettledAnswer = Exclude<KnowledgeActionAnswer, { kind: "upload" }>;
@@ -334,7 +337,7 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
   input: z.input<Schema>,
   fallback: { detail: string; messageKey: WebMessageKey },
   run: (data: WithoutReader<z.output<Schema>>) => Promise<Output>,
-): Promise<ActionResult<Output> & { requestKey?: string }> {
+): Promise<ActionResult<Output> & { status?: number; requestKey?: string }> {
   const checked = schema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   let localKey: WebMessageKey | undefined;
@@ -383,6 +386,7 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
   return {
     ok: false,
     code: result.code,
+    ...(result.status !== undefined && { status: result.status }),
     detail: details?.length ? details.join(" ") : result.detail,
     messageKey: details?.length ? undefined : (localKey ?? result.messageKey),
     ...(result.requestKey !== undefined && { requestKey: result.requestKey }),
@@ -773,15 +777,18 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
             conflict,
           };
         }
-        const serverDetail =
-          error instanceof WebApiError && error.detail
-            ? error.detail
-            : undefined;
+        const apiError = error instanceof WebApiError ? error : undefined;
+        const serverDetail = apiError?.detail ? apiError.detail : undefined;
         return {
           kind: "moved-partial",
           path: moved.path,
           version: movedVersion,
           removed: moved.removed_text,
+          ...(apiError !== undefined && {
+            status: apiError.status,
+            code: apiError.code,
+            retryable: apiError.status >= 500 || apiError.status === 429,
+          }),
           error:
             serverDetail ??
             "Lorebay moved the entry, then couldn’t save your other changes.",

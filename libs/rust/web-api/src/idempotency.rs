@@ -28,6 +28,7 @@ const RECORDED_REFUSALS: &[&str] = &[
     "request.held_changed",
     "request.not_decider",
     "request.version_changed",
+    "request.words_removed",
     "task.state_invalid",
 ];
 

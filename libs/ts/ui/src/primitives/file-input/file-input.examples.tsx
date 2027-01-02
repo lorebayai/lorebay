@@ -71,8 +71,11 @@ export const photoLabels: FileInputPhotoLabels = {
   upload: "Upload photo",
   replace: "Replace",
   remove: "Remove",
-  uploading: "Uploading…",
-  uploadingFile: (name) => `Uploading ${name}…`,
+  removeAriaLabel: (name) => `Remove ${name}`,
+  retry: "Send again",
+  retryAriaLabel: (name) => `Send again, ${name}`,
+  moreActions: (name) => `More actions for ${name}`,
+  uploading: "Sending",
   progress: "Upload progress",
   hint: fileRule,
   dropHint: "Drop to upload",
@@ -84,7 +87,11 @@ const logoLabels: FileInputLogoLabels = {
   dropOver: "Drop to upload your logo, or",
   choose: "choose a file",
   remove: "Remove",
-  uploading: "Uploading…",
+  removeAriaLabel: (name) => `Remove ${name}`,
+  retry: "Send again",
+  retryAriaLabel: (name) => `Send again, ${name}`,
+  moreActions: (name) => `More actions for ${name}`,
+  uploading: "Sending",
   progress: "Upload progress",
   hint: `Square works best. ${fileRule}`,
   errors,
@@ -132,7 +139,9 @@ export interface PhotoExampleProps {
   label?: string;
   size?: "desktop" | "phone";
   state?: "uploading" | "uploaded";
+  indeterminate?: boolean;
   initialError?: string;
+  retryable?: boolean;
   disabled?: boolean;
 }
 
@@ -140,7 +149,9 @@ export function PhotoExample({
   label = "Elena Ortiz",
   size = "desktop",
   state,
+  indeterminate,
   initialError,
+  retryable,
   disabled,
 }: PhotoExampleProps) {
   const { image, progress, choose } = useUploadExample(
@@ -162,6 +173,15 @@ export function PhotoExample({
       size={size}
       value={image}
       progress={progress}
+      indeterminate={indeterminate}
+      onRetry={
+        retryable
+          ? () => {
+              setError(undefined);
+              if (image) choose(image);
+            }
+          : undefined
+      }
       error={error}
       disabled={disabled}
       onValueChange={change}
@@ -227,14 +247,22 @@ function useLogoFixture(worst: boolean) {
 
 interface LogoExampleProps {
   state?: "uploaded" | "uploading";
+  indeterminate?: boolean;
+  size?: "desktop" | "phone";
   initialError?: string;
+  retryable?: boolean;
+  customLabels?: Partial<FileInputLogoLabels>;
   worst?: boolean;
   disabled?: boolean;
 }
 
 export function LogoExample({
   state,
+  indeterminate,
+  size,
   initialError,
+  retryable,
+  customLabels,
   worst = false,
   disabled,
 }: LogoExampleProps) {
@@ -245,14 +273,25 @@ export function LogoExample({
   );
   const [error, setError] = useState(initialError);
   const [replaced, setReplaced] = useState(false);
+  const activeImage = state && !replaced ? fixture : image;
 
   return (
     <FileInput
       variant="logo"
-      labels={logoLabels}
+      labels={customLabels ? { ...logoLabels, ...customLabels } : logoLabels}
       label="Logo"
-      value={state && !replaced ? fixture : image}
+      size={size}
+      value={activeImage}
       progress={progress}
+      indeterminate={indeterminate}
+      onRetry={
+        retryable
+          ? () => {
+              setError(undefined);
+              if (activeImage) choose(activeImage);
+            }
+          : undefined
+      }
       error={error}
       disabled={disabled}
       onValueChange={(next) => {
