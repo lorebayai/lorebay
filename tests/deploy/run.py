@@ -1554,26 +1554,25 @@ class Suite:
         require(match_app and match_nginx, "Could not parse images from compose.yml")
         app_ref, nginx_ref = match_app.group(1), match_nginx.group(1)
         self.pull(nginx_ref)
-        self.docker("tag", self.server_image, app_ref)
-        try:
-            save = subprocess.Popen(
-                ["docker", "save", app_ref, nginx_ref],
-                stdout=subprocess.PIPE,
-                env=self.environment,
-            )
-            load = subprocess.run(
-                ["docker", "exec", "-i", host, "docker", "load"],
-                stdin=save.stdout,
-                capture_output=True,
-                text=True,
-                timeout=600,
-                env=self.environment,
-            )
-            if save.stdout:
-                save.stdout.close()
-            require(save.wait(timeout=60) == 0 and load.returncode == 0, f"Image load failed: {load.stderr}")
-        finally:
-            self.docker("image", "rm", app_ref, check=False)
+        local_ref = f"{self.prefix}:local"
+        save = subprocess.Popen(
+            ["docker", "save", local_ref, nginx_ref],
+            stdout=subprocess.PIPE,
+            env=self.environment,
+        )
+        load = subprocess.run(
+            ["docker", "exec", "-i", host, "docker", "load"],
+            stdin=save.stdout,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            env=self.environment,
+        )
+        if save.stdout:
+            save.stdout.close()
+        require(save.wait(timeout=60) == 0 and load.returncode == 0, f"Image load failed: {load.stderr}")
+        self.execute(host, "docker", "tag", local_ref, app_ref)
+        self.execute(host, "docker", "image", "rm", local_ref, check=False)
 
     def setup_start_host(self):
         self.method = "setup"
