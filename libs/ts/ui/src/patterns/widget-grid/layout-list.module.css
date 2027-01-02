@@ -136,10 +136,7 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.moreOff {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.disclosure {
   inline-size: 100%;
   min-block-size: var(--space-control-lg);
   padding-inline: var(--space-xs);
@@ -147,15 +144,12 @@
   font: var(--type-body-md);
 }
 
-.setsRow {
+.disclosureContent {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  inline-size: 100%;
-  min-block-size: var(--space-control-lg);
-  padding-inline: var(--space-xs);
-  border-radius: var(--radius-md);
-  font: var(--type-body-md);
+  gap: var(--space-xs);
+  text-align: start;
 }
 
 .setCard {
@@ -257,7 +251,7 @@
   }
 
   .row,
-  .setsRow {
+  .disclosure {
     min-block-size: var(--space-target-touch);
   }
 }

@@ -491,15 +491,17 @@ export function LayoutList({
               <Button
                 variant="ghost"
                 size="sm"
-                className={css.moreOff}
-                trailingIcon={ChevronRight}
+                className={css.disclosure}
                 onClick={() => {
                   setShowAllOff(true);
                 }}
               >
-                {t("ui.widgetPatterns.widgetGrid.moreCards", {
-                  count: hiddenOffCount,
-                })}
+                <span className={css.disclosureContent}>
+                  {t("ui.widgetPatterns.widgetGrid.moreCards", {
+                    count: hiddenOffCount,
+                  })}
+                  <Icon icon={ChevronRight} size="sm" />
+                </span>
               </Button>
             )}
             {limitReached && <p className={css.setMeta}>{limitReached}</p>}
@@ -514,14 +516,16 @@ export function LayoutList({
       <Button
         variant="ghost"
         size="sm"
-        className={css.setsRow}
-        trailingIcon={ChevronRight}
+        className={css.disclosure}
         disabled={controlsDisabled}
         onClick={() => {
           setView("sets");
         }}
       >
-        {t("ui.widgetPatterns.widgetGrid.readyMadeSets")}
+        <span className={css.disclosureContent}>
+          {t("ui.widgetPatterns.widgetGrid.readyMadeSets")}
+          <Icon icon={ChevronRight} size="sm" />
+        </span>
       </Button>
     </div>
   );
