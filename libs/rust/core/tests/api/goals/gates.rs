@@ -850,8 +850,8 @@ async fn task_scoped_check_linked_approval_omits_unlisted_gate_words() {
             .await
             .unwrap();
         let check_id = goal(f).await.terms.checks[0].id;
-        let work = super::tasks::start(&f.state, &f.agent, SPACE, "Verify release", Some("G-1"))
-            .await;
+        let work =
+            super::tasks::start(&f.state, &f.agent, SPACE, "Verify release", Some("G-1")).await;
         let asked = ask(
             f,
             json!({
