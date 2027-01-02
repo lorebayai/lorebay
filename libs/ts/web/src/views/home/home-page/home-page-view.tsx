@@ -1431,7 +1431,9 @@ function HomePageContent({
         return !hasThisWeekDeadlines({
           size: item.size,
           phone,
-          scope,
+          scope: visibleSpaceIds.filter(
+            (id) => !scope.length || scope.includes(id),
+          ),
           waiting: widgetRequests,
           goals,
           data: widgets,

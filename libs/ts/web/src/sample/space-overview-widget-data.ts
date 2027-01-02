@@ -251,7 +251,7 @@ export function overviewLive(
         chapters:
           scene?.chapters.map((chapter, index) => ({
             number: index + 1,
-            label: chapter.title,
+            label: chapter.name,
             tasksEnded: chapter.tasksDone,
           })) ?? [],
         checks: goal.checks.map((check) => ({
