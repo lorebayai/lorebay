@@ -229,19 +229,19 @@ export function QueueRow({
               )}
               {!detailError && !outcomeCue && showSpace && space && (
                 <span className={css.quietSuffix}>
-                  {!phone && " · "}
+                  {!hideDetail && " · "}
                   <bdi>{space}</bdi>
                 </span>
               )}
               {phone && !detailError && !outcomeCue && showKind && (
                 <span className={css.quietSuffix}>
-                  {showSpace && space && " · "}
+                  {(!hideDetail || (showSpace && space)) && " · "}
                   {t(activityKindKeys[kind])}
                 </span>
               )}
               {phone && !detailError && !outcomeCue && showAge && shownWhen && (
                 <span className={css.quietSuffix}>
-                  {((showSpace && space) || showKind) && " · "}
+                  {(!hideDetail || (showSpace && space) || showKind) && " · "}
                   <bdi>{shownWhen}</bdi>
                 </span>
               )}

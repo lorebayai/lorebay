@@ -141,6 +141,8 @@ export type PhonePaneProps = {
   positionLabel?: string;
   /** Shows the title beside Back instead of naming the screen only. */
   showTitle?: boolean;
+  /** Stops above the app's tab bar and leaves it usable, for a page of a tab. */
+  keepTabs?: boolean;
   moreActions?: ReactNode;
   back?: string;
   close: () => void;
@@ -157,6 +159,7 @@ export function PhonePane({
   keyLabel,
   positionLabel,
   showTitle = false,
+  keepTabs,
   moreActions,
   back,
   close,
@@ -171,13 +174,20 @@ export function PhonePane({
     <Dialog
       open={open}
       presentation="dialog"
+      persistentElements={
+        keepTabs ? ['[data-shell-nav="sections"]'] : undefined
+      }
       onOpenChange={(nextOpen) => {
         if (!nextOpen) close();
       }}
     >
-      <DialogBackdrop className={styles.phoneDecisionBackdrop} />
+      <DialogBackdrop
+        className={styles.phoneDecisionBackdrop}
+        data-keep-tabs={keepTabs || undefined}
+      />
       <DialogContent
         className={styles.phoneDecision}
+        data-keep-tabs={keepTabs || undefined}
         initialFocus={initialFocus}
         finalFocus={finalFocus}
         data-request-phone-pane=""
@@ -186,7 +196,10 @@ export function PhonePane({
           <VisuallyHidden render={<DialogTitle />}>{title}</VisuallyHidden>
         )}
         <div className={styles.phonePaneHead}>
-          <div className={styles.phonePaneBar}>
+          <div
+            className={styles.phonePaneBar}
+            data-titled={showTitle || undefined}
+          >
             <div className={styles.phonePaneStart}>
               <IconButton
                 icon={ArrowLeft}

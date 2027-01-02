@@ -227,7 +227,7 @@
   content: none;
 }
 
-.indexEntry[data-variant="compact"][data-phone]:has(
+.indexEntry[data-variant="compact"][data-phone]:not([data-single-line]):has(
     + .indexEntry[data-variant="compact"]
   )::after {
   inset-inline-start: 0;

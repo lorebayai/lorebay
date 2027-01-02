@@ -22,7 +22,7 @@ with Back to people. Display sits behind ⋯.
 ```text
 ┌ Waiting on people ─────────────────────────────── ⚙  × ┐
 │ (EO) You                           4, 2 hold up work ˅ │
-│ (MC) Miles Carter                  3, 1 holds up work ˄ │
+│ (MC) Miles Carter                 3, 1 holds up work ˄ │
 │   [H] Should the Fleet email name the support…  1 day  │
 │       Harbor, holds up work                            │
 │   [S] Which photo leads the Fleet page?                │

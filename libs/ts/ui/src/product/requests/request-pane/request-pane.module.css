@@ -265,6 +265,22 @@
   grid-template-rows: auto minmax(0, 1fr);
 }
 
+.phoneDecision[data-presentation="dialog"][data-request-phone-pane][data-keep-tabs] {
+  inset-block-end: var(--app-shell-dock-height, 0px);
+  block-size: calc(100dvh - var(--app-shell-dock-height, 0px));
+}
+
+.phoneDecisionBackdrop[data-keep-tabs] {
+  block-size: calc(100dvh - var(--app-shell-dock-height, 0px));
+}
+
+.phonePaneBar[data-titled] [data-variant="ghost"] {
+  --space-icon-sm: var(--space-icon-md);
+
+  padding-inline: var(--space-sm);
+  color: var(--color-on-surface);
+}
+
 .phonePaneHead {
   padding: var(--space-xs) var(--space-2xs);
   padding-block-start: max(var(--space-xs), env(safe-area-inset-top));
