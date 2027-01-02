@@ -120,6 +120,7 @@ use crate::{
     tasks::outline,
     tasks::finish,
     tasks::cancel,
+    tasks::remove_blocker,
     tasks::review,
     tasks::accept,
     tasks::return_task,

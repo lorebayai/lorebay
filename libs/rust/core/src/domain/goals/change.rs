@@ -583,6 +583,18 @@ pub(in crate::domain) fn named_check<'a>(
     })
 }
 
+/// Resolves a check key or ID against a goal's current terms.
+pub(in crate::domain) async fn resolve_check_id(
+    tx: &sea_orm::DatabaseTransaction,
+    row: &space_goal::Model,
+    reference: &str,
+    field: &'static str,
+) -> Result<Uuid, GoalError> {
+    let draft = draft_at(tx, row, row.terms_version).await?;
+    let index = check_index(row, &draft, &draft.identities, reference, field)?;
+    Ok(draft.checks[index].check_id)
+}
+
 fn check_once(
     seen: &mut HashSet<usize>,
     index: usize,

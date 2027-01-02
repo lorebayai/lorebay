@@ -133,7 +133,9 @@
   --fade-after-edge: 0px;
 
   flex: 1;
-  padding: 14px 20px var(--space-lg);
+  --side-panel-scroll-padding-inline: 20px;
+
+  padding: 14px var(--side-panel-scroll-padding-inline) var(--space-lg);
   scroll-padding-block: var(--space-md) var(--space-lg);
 }
 
@@ -216,6 +218,35 @@
 
 .overlay[data-record]:not([data-phone]) .toolbar {
   padding-inline-start: 20px;
+}
+
+.overlay.overlay[data-variant="overlay"][data-floating] {
+  margin: var(--space-md);
+  block-size: calc(100dvh - 2 * var(--space-md));
+  border-width: var(--space-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-float);
+}
+
+.overlay[data-floating] .toolbar {
+  gap: var(--space-2xs);
+  padding: var(--space-sm) var(--space-md);
+  border-block-end: 0;
+}
+
+.overlay[data-floating] .scroll {
+  padding-block-start: 0;
+}
+
+@media (pointer: fine) {
+  .overlay[data-floating] .toolbarActions [data-size="touch"] {
+    gap: 0;
+    padding-inline: var(--space-xs);
+  }
+}
+
+.backdrop[data-floating] {
+  background: transparent;
 }
 
 .backdrop[data-ending-style] {
@@ -419,6 +450,8 @@
 }
 
 .overlay[data-record][data-phone] .scroll {
+  --side-panel-scroll-padding-inline: var(--space-md);
+
   padding-block: var(--space-sm) var(--space-lg);
 }
 

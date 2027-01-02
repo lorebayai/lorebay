@@ -17,7 +17,7 @@ core-feed-goal-passed-on = [qaa] { $goal } passed to { $owner } · { $cause ->
     [person_removed] { $previous } was removed from the organization
    *[role_changed] { $previous } became a Viewer
 }
-core-feed-goal-achieved = [qaa] Achieved
+core-feed-goal-achieved = [qaa] Reached
 core-feed-goal-dropped = [qaa] Dropped
 core-feed-goal-reopened = [qaa] Reopened
 core-feed-goal-terms-changed = [qaa] Changed terms to v{ $version }
@@ -156,7 +156,7 @@ goal-health-update-missing = [qaa] Update missing
 goal-update-done = [qaa] { $agent } reports done · { $passed } of { $total } checked
 
 goal-health-ended = [qaa] { $state ->
-    [achieved] Achieved
+    [achieved] Reached
     [declined] Declined
     [proposed] Returned to proposed
    *[dropped] Dropped
@@ -173,7 +173,7 @@ goal-spend-partly-reported = [qaa] { $total } · spend partly reported
 goal-spend-reports-stopped = [qaa] reports stopped { $days } d ago · { $agent }'s last report · { $date } · { $sponsor } runs { $agent }
 goal-block-select-request = [qaa] Choose the request to answer: { $requests }. Give its ID or key.
 request-withdrawn-goal-ended = [qaa] { $goal } is { $state ->
-    [achieved] achieved
+    [achieved] reached
     [proposed] returned to proposed
    *[dropped] dropped
 }.
@@ -239,7 +239,7 @@ goal-history-update = { $headline } · { $health ->
    *[on_time] { "" }
     }
 goal-history-finished = { $state ->
-    [achieved] Achieved · confirmed by { $actor }
+    [achieved] Reached · confirmed by { $actor }
     [proposed] { $goal } returned to Proposed · Not me by { $actor }
    *[dropped] Dropped by { $actor }: { $reason }
     }

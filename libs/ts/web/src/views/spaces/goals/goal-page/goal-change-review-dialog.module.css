@@ -1,0 +1,115 @@
+.list {
+  display: grid;
+  gap: var(--space-sm);
+  margin: var(--space-xs) 0 0;
+}
+
+.row {
+  display: grid;
+  gap: var(--space-2xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-end: var(--space-sm);
+  text-align: start;
+}
+
+.row:last-child {
+  border-block-end: 0;
+  padding-block-end: 0;
+}
+
+.label {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.value {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.valueBefore {
+  color: var(--color-on-surface-muted);
+}
+
+.valueArrow {
+  color: var(--color-on-surface-muted);
+}
+
+.valueWords {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-lg);
+  overflow-wrap: anywhere;
+}
+
+.valueRemoved {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-lg);
+  overflow-wrap: anywhere;
+}
+
+.valueLarge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2xs) var(--space-xs);
+  margin: 0;
+  font: var(--type-display-lg);
+  font-variation-settings: var(--type-display-lg-variation);
+  letter-spacing: var(--type-display-lg-tracking);
+  overflow-wrap: anywhere;
+}
+
+@media (width < 640px) {
+  .valueLarge {
+    font: var(--type-headline-lg);
+    font-variation-settings: var(--type-headline-lg-variation);
+    letter-spacing: var(--type-headline-lg-tracking);
+  }
+}
+
+.largeBefore {
+  color: var(--color-on-surface-muted);
+}
+
+.largeArrow {
+  color: var(--color-on-surface-muted);
+}
+
+.largeAfter {
+  color: var(--color-on-surface);
+}
+
+.diff {
+  display: grid;
+  gap: var(--space-2xs);
+  margin: 0;
+  font: var(--type-body-lg);
+  overflow-wrap: anywhere;
+}
+
+.diffOld {
+  color: var(--color-on-surface-muted);
+  white-space: pre-wrap;
+}
+
+.diffNew {
+  color: var(--color-on-surface);
+  white-space: pre-wrap;
+}
+
+.removedWord {
+  color: var(--color-on-surface-muted);
+  text-decoration: line-through;
+}
+
+.addedWord {
+  padding: 0 var(--space-2xs);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+  text-decoration: none;
+}

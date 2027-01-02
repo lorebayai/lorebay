@@ -17,7 +17,7 @@ import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { scrollFadeClass, useBlockScrollFade } from "@lorebay/ui/scroll-area";
 import { StateChip } from "@lorebay/ui/state-chip";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { stylesFor } from "../tasks-list/task-appearance";
 import { AddFileButton } from "./add-file";
 import { DetailsTab } from "./details-tab";
@@ -210,6 +210,16 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
   const sheet = useRef<HTMLDivElement>(null);
   const notMeRef = useRef<HTMLButtonElement>(null);
   const open = view.detailsOpen;
+  const { setDetailsOpen } = view;
+  const uploadCount = view.adding?.rows.length ?? 0;
+  const prevUploadCount = useRef(uploadCount);
+  useEffect(() => {
+    if (uploadCount > prevUploadCount.current) {
+      setScreen("files");
+      setDetailsOpen(true);
+    }
+    prevUploadCount.current = uploadCount;
+  }, [uploadCount, setDetailsOpen]);
   const preview = Boolean(
     view.previewFile && !view.onResultPage(view.previewFile),
   );

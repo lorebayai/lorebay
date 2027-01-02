@@ -246,7 +246,7 @@ request-take-back-keeps-claim = Keeps the claim on { $task } ({ $state })
 request-take-back-keeps-goal = Keeps { $goal } { $state ->
     [proposed] proposed
     [active] active
-    [achieved] achieved
+    [achieved] reached
     [dropped] dropped
    *[declined] declined
 }
@@ -361,6 +361,7 @@ request-agent-departure-goals = Goals released
 request-agent-departure-key = { $work } in { $space }
 
 core-validation-failed-gate-needs-goal = Name the goal when naming a gate.
+core-validation-failed-check-needs-goal = Name a goal or a task under a goal when naming a check.
 core-validation-failed-gate-task-goal = The task belongs to another goal.
 core-validation-failed-gate-decider = This gate waits on its designated person; omit to or name that person.
 core-validation-failed-goal-approval-no-gate = { $goal } has no such gate. Its gates: { $gates }.
@@ -373,3 +374,6 @@ core-validation-failed-hand-off-no-deciders = Nobody else may decide this reques
 core-validation-failed-hand-off-deciders = Choose someone who may decide this request: { $people }.
 core-validation-failed-hand-off-deciders-more = Choose someone who may decide this request: { $people }, and { $count } more.
 request-form-words-removed = Question removed · { $asker } needs to ask again
+request-words-removed =
+    .title = Question removed
+request-agent-words-removed = Nothing was recorded. { $request }'s words were removed, so { $asker } needs to ask again.

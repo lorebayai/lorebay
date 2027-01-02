@@ -39,7 +39,7 @@ import {
   type InboxDecisionBinding,
   type InboxViewProps,
 } from "./inbox-model";
-import { requestActor } from "./waiting-list";
+import { requestActor } from "../../../spaces/requests/request-actor";
 import { relayProvenance } from "../../../../relay-provenance";
 import css from "./inbox-view.module.css";
 

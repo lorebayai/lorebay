@@ -343,6 +343,7 @@ macro_rules! isolation_sweep {
             ChangeProfile => $crate::IsolationWriteDriver::Http("POST", "/v1/me/username/accept"),
             ChangeSpace => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}"),
             CancelTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel"),
+            RemoveTaskBlocker => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/blockers/{blocker}"),
             ChangeAccountStop => $crate::IsolationWriteDriver::Library("services/daemon/tests/api"),
             ChangeAppearance => $crate::IsolationWriteDriver::Http("PATCH", "/v1/me/appearance"),
             ChangeLapsedClaims => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api/task_claims.rs"),

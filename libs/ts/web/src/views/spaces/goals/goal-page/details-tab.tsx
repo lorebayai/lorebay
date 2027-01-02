@@ -217,7 +217,7 @@ export interface DetailsTabProps {
     inferred?: boolean;
     narrow?: boolean;
   }[];
-  history?: readonly { title: string; detail: ReactNode }[];
+  history?: readonly { id?: string; title: string; detail: ReactNode }[];
   spend?: Omit<GoalSpendProps, "onStop">;
   periods?: readonly StandingPeriod[];
   hideSpend?: boolean;
@@ -369,8 +369,8 @@ export function DetailsTab({
             {t("web.goalPages.details.versionsAndHistory")}
           </h2>
           <ol className={css.history}>
-            {history.map(({ title, detail }) => (
-              <li key={title} className={css.historyRow}>
+            {history.map(({ id: itemId, title, detail }) => (
+              <li key={itemId ?? title} className={css.historyRow}>
                 {title}
                 <small>{detail}</small>
               </li>

@@ -115,7 +115,7 @@ pub(super) fn assert_request_notice(value: &Value, prefix: &str) {
     );
 }
 
-async fn private_question(server: &Server, agent: &Value) -> Value {
+pub(super) async fn private_question(server: &Server, agent: &Value) -> Value {
     let to = person_id(server, agent, "alice").await;
     call(
         server,
@@ -718,6 +718,58 @@ async fn get_task_outline_shows_only_generic_links_for_shared_channel_sign_in() 
     server.stop().await;
 }
 
+#[tokio::test]
+async fn shared_channel_goal_waiting_conceals_check_id() {
+    let (server, owner, creator) = fixture().await;
+    let shared_agent = connect_shared_agent(&server, &owner).await;
+    let goals_path = namespace_space_path("team/goals");
+    let goal: Value = body(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &goals_path,
+            json!({
+                "title": "Shared check wait",
+                "outcome": "Ready",
+                "checks": [{"wording": "The route works"}],
+                "due": "2099-12-31"
+            }),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let check_id = goal["terms"]["checks"][0]["id"].as_str().unwrap();
+    let task = call(
+        &server,
+        &creator,
+        "start_task",
+        json!({"space_id": server.space_id(), "title": "Route planning", "goal_id": goal["id"]}),
+    )
+    .await;
+    let asked = call(
+        &server,
+        &creator,
+        "ask_question",
+        json!({"task_id": task["task_id"], "question": "Which lane?", "check_id": check_id}),
+    )
+    .await;
+    let owner_goal = list_page(&server, &owner, &format!("{goals_path}/G-1"), &[]).await;
+    assert_eq!(owner_goal["waiting"][0]["request"]["id"], asked["id"]);
+    assert_eq!(owner_goal["waiting"][0]["check_id"], check_id);
+
+    for hidden in [
+        list_page(&server, &shared_agent, &format!("{goals_path}/G-1"), &[]).await["waiting"]
+            .clone(),
+        list_page(&server, &shared_agent, &goals_path, &[]).await["items"][0]["waiting"].clone(),
+    ] {
+        assert!(hidden[0]["say"].is_string(), "{hidden}");
+        assert!(hidden[0].get("check_id").is_none(), "{hidden}");
+    }
+    server.stop().await;
+}
+
 async fn seed_outline_suggestions_mcp(
     server: &Server,
     owner: &Value,
@@ -1208,6 +1260,40 @@ pub(crate) fn assert_shared_decision_link(server: &Server, error: &Value, reques
         error["detail"],
         format!("Decide in Lorebay; this sign-in cannot relay. Open in Lorebay: {address}")
     );
+}
+
+#[tokio::test]
+async fn shared_channel_erased_question_keeps_concealed_refusal() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let id = question["id"].as_str().unwrap();
+    super::erased_questions::erase_question_field(&server.directory, id, "prompt").await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let error = call_error(
+        &server,
+        &shared,
+        "answer_request",
+        json!({
+            "request_id": id,
+            "option": question["words"]["options"][0]["id"],
+            "quote": "Choose left"
+        }),
+    )
+    .await;
+    assert_eq!(error["code"], "request.relay_not_allowed");
+    assert_shared_decision_link(&server, &error, id);
+    assert!(
+        !error["detail"].as_str().unwrap().contains("alice"),
+        "{error}"
+    );
+    assert!(
+        !error["detail"]
+            .as_str()
+            .unwrap()
+            .contains("words were removed"),
+        "{error}"
+    );
+    server.stop().await;
 }
 
 #[tokio::test]

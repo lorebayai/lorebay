@@ -2,8 +2,11 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { EntityPicker } from "@lorebay/ui/entity-picker";
+import { useFormats } from "@lorebay/ui/format";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   Select,
   SelectContent,
@@ -13,8 +16,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@lorebay/ui/select";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Cancel, DecisionShell } from "../decision-shell/decision-shell";
+import css from "../decision-shell/decision-shell.module.css";
+import { firstPeriodEnd, type Period } from "../new-goal/period-preview";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
@@ -102,6 +107,123 @@ export function OfferOwnership({
         })}
       </p>
     </DecisionShell>
+  );
+}
+
+const periodLabels = {
+  day: "web.goalPages.actions.everyDay",
+  week: "web.goalPages.actions.everyWeek",
+  two_weeks: "web.goalPages.actions.everyTwoWeeks",
+  month: "web.goalPages.actions.everyMonth",
+} as const;
+
+interface MakeRepeatProps {
+  context: string;
+  /** The reader's civil day, YYYY-MM-DD. */
+  today: string;
+  budget?: string;
+  confirmationWaits: boolean;
+  phone: boolean;
+  busy?: boolean;
+  outcome?: WriteOutcome;
+  onClose: () => void;
+  onPeriodChange?: () => void;
+  onConfirm: (period: Period) => void;
+}
+
+export function MakeRepeat({
+  context,
+  today,
+  budget,
+  confirmationWaits,
+  phone,
+  busy,
+  outcome,
+  onClose,
+  onPeriodChange,
+  onConfirm,
+}: MakeRepeatProps) {
+  const t = useTranslations();
+  const format = useFormats();
+  const id = useId();
+  const [period, setPeriod] = useState<Period>("week");
+  return (
+    <ConfirmDialog
+      open
+      presentation={phone ? "sheet" : "dialog"}
+      title={t("web.goalPages.actions.makeRepeatTitle", {
+        name: isolate(context),
+      })}
+      description={
+        <>
+          <span className={css.sentence}>
+            {t("web.goalPages.actions.makeRepeatLoses")}
+          </span>
+          {budget && (
+            <span className={css.sentence}>
+              {t.rich("web.goalPages.actions.makeRepeatBudget", {
+                // The message ends the sentence; budget words may too.
+                budget: budget.replace(/\.$/u, ""),
+                v: bdi,
+              })}
+            </span>
+          )}
+          {confirmationWaits && (
+            <span className={css.sentence}>
+              {t("web.goalPages.actions.makeRepeatRequest")}
+            </span>
+          )}
+        </>
+      }
+      cancelLabel={t("web.goalPages.actions.cancel")}
+      confirmLabel={t("web.goalPages.actions.makeRepeat")}
+      confirmLoading={busy}
+      onOpenChange={(next, details) => {
+        if (next) return;
+        if (busy) {
+          details.cancel();
+        } else if (details.returnValue === "confirm") {
+          // The box stays until the server answers.
+          details.cancel();
+          onConfirm(period);
+        } else onClose();
+      }}
+    >
+      <div className={css.field}>
+        <Select
+          presentation={phone ? "sheet" : undefined}
+          value={period}
+          onValueChange={(next) => {
+            if (!next) return;
+            setPeriod(next);
+            onPeriodChange?.();
+          }}
+        >
+          <SelectLabel>{t("web.goalPages.actions.repeats")}</SelectLabel>
+          <SelectTrigger size="lg" aria-describedby={`${id}-end`}>
+            <SelectValue>{t(periodLabels[period])}</SelectValue>
+          </SelectTrigger>
+          <SelectContent sheetTitle={t("web.goalPages.actions.repeats")}>
+            <SelectList>
+              {Object.entries(periodLabels).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {t(label)}
+                </SelectItem>
+              ))}
+            </SelectList>
+          </SelectContent>
+        </Select>
+        <span id={`${id}-end`} className={css.periodEnd}>
+          {t("web.goalPages.actions.firstPeriodEnds", {
+            date: format.dateTime(firstPeriodEnd(today, period), {
+              month: "long",
+              day: "numeric",
+            }),
+          })}
+        </span>
+      </div>
+      <OutcomeLine outcome={outcome} />
+    </ConfirmDialog>
   );
 }
 

@@ -1471,18 +1471,38 @@ export const crewPricingWait = {
   ),
 };
 
+const askedBy = (asker: string) => ({
+  asker,
+  askerId: asker.toLowerCase(),
+  askerHarness: agent(asker)?.harness,
+});
+const miles = {
+  person: "Miles Carter",
+  personId: "miles",
+  goal: launchGoal.name,
+};
+const priya = {
+  person: "Priya Nair",
+  personId: "priya",
+  goal: launchGoal.name,
+};
+
 export const waitingOnPeople: readonly PeopleRequest[] = [
   ...requests
     .filter(({ target }) => target.spaceId === "crew")
-    .map((request) => ({ request, person: "You", goal: launchGoal.name })),
+    .map((request) => ({
+      request: { ...request, askerHarness: agent(request.asker)?.harness },
+      person: "You",
+      personId: world.me.personal,
+      goal: launchGoal.name,
+    })),
   {
-    person: "Miles",
-    goal: launchGoal.name,
+    ...miles,
     canDecide: true,
     request: {
       id: "R-37",
       kind: "Review",
-      asker: "Lark",
+      ...askedBy("Lark"),
       age: "2 d",
       minutes: 2880,
       question: "Review the Fleet support wording in the Crew FAQ.",
@@ -1490,16 +1510,67 @@ export const waitingOnPeople: readonly PeopleRequest[] = [
     },
   },
   {
-    person: "Priya",
-    goal: launchGoal.name,
+    ...miles,
+    request: {
+      id: "R-71",
+      kind: "Question",
+      ...askedBy("Harbor"),
+      age: "1 d",
+      minutes: 1500,
+      blocking: true,
+      question: "Should the Fleet email name the support hours?",
+      target: task("T-22"),
+    },
+  },
+  {
+    ...miles,
+    request: {
+      id: "R-72",
+      kind: "Question",
+      ...askedBy("Scout"),
+      age: "35 min",
+      minutes: 35,
+      question: "Which photo leads the Fleet page?",
+      target: task("T-19"),
+    },
+  },
+  {
+    ...priya,
     request: {
       id: "R-38",
       kind: "Question",
-      asker: "Lark",
+      ...askedBy("Lark"),
       age: "4 h",
       minutes: 240,
       question: "Does this launch checklist cover the Help Center update?",
       target: goalTarget(launchGoal),
+    },
+  },
+  {
+    ...priya,
+    request: {
+      id: "R-73",
+      kind: "Review",
+      ...askedBy("Quill"),
+      age: "5 h",
+      minutes: 300,
+      question: "Review the returns wording on the order page.",
+      target: task("T-89"),
+    },
+  },
+  {
+    person: "Aleksandrs Konstantīns von Überlingen-Fernández",
+    personId: "aleksandrs",
+    goal: launchGoal.name,
+    request: {
+      id: "R-74",
+      kind: "Approval",
+      ...askedBy("Scout"),
+      age: "3 d",
+      minutes: 4320,
+      question:
+        "Approve sending the Fleet launch note to every workshop on the list?",
+      target: task("T-22"),
     },
   },
 ];
@@ -1508,12 +1579,13 @@ export const askedByYou: readonly PeopleRequest[] = [
     ({ request, person }) => request.asker === "Lark" && person !== "You",
   ),
   {
-    person: "Miles",
+    person: miles.person,
+    personId: miles.personId,
     goal: interviewTask.goal,
     request: {
       id: "R-39",
       kind: "Question",
-      asker: "Lark",
+      ...askedBy("Lark"),
       age: "3 h",
       minutes: 180,
       question: "Which customers should we interview first?",

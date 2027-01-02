@@ -126,6 +126,36 @@ export class TaskPage {
     expectedMeta: string,
     scope: Page | Locator = this.page,
   ): Promise<void> {
+    const wordsSheet = scope.locator("[data-result-review-sheet]");
+    const legacy = scope.locator(
+      "[data-result-checks], [data-result-decision-bar]",
+    );
+    await expect(wordsSheet.or(legacy).first()).toBeVisible();
+    if (await wordsSheet.isVisible()) {
+      await wordsSheet
+        .getByRole("button", { name: new RegExp(checkWhat, "u") })
+        .first()
+        .click();
+      const checkView = scope.locator("[data-check-review]");
+      await checkView
+        .getByRole("button", { name: "Pass", exact: true })
+        .click();
+      const noteField = checkView.getByRole("textbox", {
+        name: "What did you see?",
+      });
+      await expect(noteField.or(wordsSheet).first()).toBeVisible();
+      if (await noteField.isVisible()) {
+        await noteField.fill(expectedMeta);
+        await checkView
+          .getByRole("button", { name: "Pass check", exact: true })
+          .click();
+      }
+      await expect(wordsSheet).toBeVisible();
+      await expect(
+        wordsSheet.getByRole("button", { name: new RegExp(checkWhat, "u") }),
+      ).toContainText(/You passed it/u);
+      return;
+    }
     const container = await this.openTested(scope);
     await container
       .getByRole("button", { name: new RegExp(checkWhat, "u") })
@@ -235,7 +265,30 @@ export class TaskPage {
     version: number,
     scope: Page | Locator = this.page,
   ): Promise<void> {
+    const wordsSheet = scope.locator("[data-result-review-sheet]");
     const bar = scope.locator("[data-result-decision-bar]");
+    await expect(
+      wordsSheet.or(bar).or(scope.locator("[data-task-view]")).first(),
+    ).toBeVisible();
+    if (await wordsSheet.isVisible()) {
+      const readRest = wordsSheet.getByRole("button", {
+        name: "Read the rest",
+        exact: true,
+      });
+      for (let step = 0; step < 20 && (await readRest.isVisible()); step++) {
+        await readRest.click();
+      }
+      // Keyboard activation avoids the pointer-only accidental-press guard without a sleep.
+      await wordsSheet
+        .getByRole("button", { name: "Looks good", exact: true })
+        .press("Enter");
+      await expect(
+        wordsSheet.getByRole("button", {
+          name: /^(?:Looks good|Read the rest|Ask for changes)/u,
+        }),
+      ).toHaveCount(0);
+      return;
+    }
     if (await bar.isVisible()) {
       const readRest = bar.getByRole("button", {
         name: "Read the rest",
@@ -266,6 +319,26 @@ export class TaskPage {
     reasonChip: string,
     scope: Page | Locator = this.page,
   ): Promise<void> {
+    const wordsSheet = scope.locator("[data-result-review-sheet]");
+    const bar = scope.locator("[data-result-decision-bar]");
+    await expect(
+      wordsSheet.or(bar).or(scope.locator("[data-task-view]")).first(),
+    ).toBeVisible();
+    if (await wordsSheet.isVisible()) {
+      await wordsSheet
+        .getByRole("button", { name: "Decline", exact: true })
+        .click();
+      const dialog = this.page.getByRole("dialog");
+      await expect(dialog).toBeVisible();
+      await dialog
+        .getByRole("button", { name: reasonChip, exact: true })
+        .click();
+      await dialog
+        .getByRole("button", { name: "Decline", exact: true })
+        .click();
+      await expect(dialog).toBeHidden();
+      return;
+    }
     const sheet = await this.openReviewSheet(version, scope);
     await sheet.getByRole("radio", { name: "Decline", exact: true }).click();
     await sheet.getByRole("button", { name: reasonChip, exact: true }).click();

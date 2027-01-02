@@ -67,6 +67,8 @@ type OverlayProps = PanelProps & {
   trigger?: ReactElement<Record<string, unknown>>;
   /** Runs once the panel finishes opening or closing. */
   onOpenChangeComplete?: (open: boolean) => void;
+  /** Stands in from the screen's edges and leaves the page undimmed; a phone keeps the full screen. */
+  floating?: boolean;
 } & (
     | { variant: "overlay" }
     | {
@@ -634,6 +636,7 @@ function OverlayPanel(props: OverlayProps) {
   const title = useRef<HTMLHeadingElement>(null);
   const scrollTitle = useOverflowProps("inline");
   const record = displayed.variant === "record";
+  const floating = (displayed.floating && !phone) || undefined;
   const heading = record && (
     <h2
       className={styles.recordTitle}
@@ -665,7 +668,7 @@ function OverlayPanel(props: OverlayProps) {
       }}
     >
       {trigger != null && <DrawerTrigger render={trigger} />}
-      <DrawerBackdrop className={styles.backdrop} />
+      <DrawerBackdrop className={styles.backdrop} data-floating={floating} />
       <DrawerContent
         aria-label={label}
         className={cx(styles.overlay, className)}
@@ -675,6 +678,7 @@ function OverlayPanel(props: OverlayProps) {
         }
         data-variant="overlay"
         data-record={variant === "record" || undefined}
+        data-floating={floating}
         data-phone={phone || undefined}
         finalFocus={returnFocus ? () => returnFocus.current : undefined}
       >

@@ -2,12 +2,14 @@
 
 import type { SceneNavigation } from "../shell/route-navigation";
 import type { DecisionReview } from "../api/decision-review";
+import type { DropPreviewEffects } from "../api/goals";
 import type { BoundRequestAuthority } from "../views/spaces/requests/step-up/model";
 import type { GoalConfirmation } from "../api/goal-confirmation";
 import { everySurface } from "./frame";
 import { copyText } from "../shell/copy-text";
 
 import { AgentMark } from "@lorebay/ui/agent-mark";
+import { Button } from "@lorebay/ui/button";
 import { agent, longUploadStem, world } from "@lorebay/ui/story-data";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { UPLOAD_PART_BYTES } from "../api/files";
@@ -20,9 +22,12 @@ import {
 import { ConfirmAchievedView } from "../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import { ReasonDecision } from "../views/spaces/goals/confirm-achieved/reason-decision";
 import {
+  MakeRepeat,
   OfferOwnership,
   StopGoalWork,
 } from "../views/spaces/goals/goal-page/goal-actions";
+import { GoalChangeReviewDialog } from "../views/spaces/goals/goal-page/goal-change-review-dialog";
+import { GoalDropDialogView } from "../views/spaces/goals/goal-page/goal-drop-dialog";
 import {
   Cancel,
   DecisionShell,
@@ -82,12 +87,21 @@ export function startDialog(state: string): GoalSampleDialog | undefined {
   if (state === "stop-sponsor") return { kind: "stop" };
   switch (state) {
     case "drop-dialog":
+    case "drop-preview-full":
+    case "drop-preview-empty":
+    case "drop-preview-error":
+    case "drop-version-changed":
       return { kind: "drop" };
     case "stop-dialog":
       return { kind: "stop" };
     case "offer-dialog":
       return { kind: "offer" };
+    case "repeat-dialog":
+      return { kind: "make-repeat" };
     case "edit-dialog":
+    case "edit-review":
+    case "edit-settings":
+    case "edit-stale":
       return { kind: "edit" };
     default:
       return undefined;
@@ -100,6 +114,44 @@ const contextFor = (sample: ReturnType<typeof goalSample>) =>
 const formErrors = {
   checks: "Add at least one check.",
 };
+
+function DropDialogStory({
+  goalTitle,
+  effects,
+  initialReason = "",
+  previewError,
+  changedNotice,
+  phone,
+  onClose,
+  onConfirm,
+}: {
+  goalTitle: string;
+  effects?: DropPreviewEffects;
+  initialReason?: string;
+  previewError?: string;
+  changedNotice?: string;
+  phone: boolean;
+  onClose: () => void;
+  onConfirm: (reason: string) => void;
+}) {
+  const [reason, setReason] = useState(initialReason);
+  return (
+    <GoalDropDialogView
+      goalTitle={goalTitle}
+      reason={reason}
+      onReasonChange={setReason}
+      effects={effects}
+      previewError={previewError}
+      changedNotice={changedNotice}
+      onRetryPreview={previewError ? onClose : undefined}
+      phone={phone}
+      onClose={onClose}
+      onConfirm={() => {
+        onConfirm(reason);
+      }}
+    />
+  );
+}
 
 interface GoalDecisionStoryProps {
   state: string;
@@ -280,13 +332,63 @@ export function GoalDecisionStory({
     const save = (draft: SavedGoalTerms) => {
       onSave(draft);
     };
+    if (state === "edit-review") {
+      return (
+        <GoalChangeReviewDialog
+          goalTitle={sample.title}
+          rows={[
+            {
+              id: "due",
+              label: "Due date",
+              before: "Dec 10",
+              after: "Dec 17",
+              emphasis: "large",
+            },
+            {
+              id: "check-wording",
+              label: "Check",
+              before: sample.checks[0]?.title ?? "",
+              after: `${sample.checks[0]?.title ?? ""} (confirmed by ${sample.owner})`,
+              emphasis: "words",
+            },
+            {
+              id: "check-decider",
+              label: "Who decides",
+              before: sample.owner,
+              after: world.people[1]?.name ?? sample.owner,
+            },
+            {
+              id: "check-add",
+              label: "New check",
+              before: "",
+              after: sample.checks[1]?.title ?? "",
+              emphasis: "added",
+            },
+            ...(sample.checks[2]
+              ? [
+                  {
+                    id: "check-remove",
+                    label: "Check removed",
+                    before: sample.checks[2].title,
+                    after: "",
+                    emphasis: "removed" as const,
+                  },
+                ]
+              : []),
+          ]}
+          phone={phone}
+          onBack={close}
+          onConfirm={close}
+        />
+      );
+    }
     if (dialog?.kind === "edit") {
       const initial = {
         title: sample.title,
         outcome: sample.outcome,
         due: sample.due.date,
         checks: sample.checks.map((check, index) => ({
-          wording: check.title,
+          wording: state === "edit-settings" && index === 0 ? "" : check.title,
           proof:
             sample.editorTerms?.checks[index]?.proof ??
             (proposal && proposalCheckProof(proposal, check.id)) ??
@@ -304,6 +406,31 @@ export function GoalDecisionStory({
           owner={sample.owner}
           members={world.people}
           repeats={Boolean(sample.period)}
+          allowRepeating={false}
+          allowGates={false}
+          allowOffer={false}
+          fixedSchedule={Boolean(sample.period)}
+          showSettings={state === "edit-settings"}
+          context={sample.title}
+          submitError={
+            state === "edit-stale" ? (
+              <>
+                <span>
+                  Someone changed this goal while you were editing. Your typed
+                  changes are still here. Load latest replaces what you typed.
+                </span>
+                <Button type="button" size="touch" onClick={close}>
+                  Load latest
+                </Button>
+              </>
+            ) : undefined
+          }
+          serverErrors={
+            state === "edit-settings"
+              ? { checkErrors: { 0: "Enter the check wording." } }
+              : undefined
+          }
+          serverErrorsVersion={state === "edit-settings" ? 1 : 0}
           initial={initial}
           onClose={close}
           onAction={(record, fields) => {
@@ -509,25 +636,58 @@ export function GoalDecisionStory({
         }}
       />
     );
-  if (dialog.kind === "drop")
+  if (dialog.kind === "drop") {
+    const full = state === "drop-preview-full";
+    const empty = state === "drop-preview-empty";
+    const errored = state === "drop-preview-error";
+    const stale = state === "drop-version-changed";
+    const dropEffects: DropPreviewEffects | undefined = errored
+      ? undefined
+      : empty
+        ? {
+            canceled_tasks: 0,
+            told_tasks: 0,
+            withdrawn_requests: 0,
+            released_agent: null,
+          }
+        : {
+            canceled_tasks: full || stale ? 3 : 1,
+            told_tasks: full || stale ? 2 : 1,
+            withdrawn_requests: full || stale ? 2 : 0,
+            released_agent: sample.hasAgent ? sample.agent : null,
+          };
     return (
-      <ReasonDecision
-        title={`Drop ${sample.title}?`}
-        context={sample.key}
+      <DropDialogStory
+        goalTitle={sample.title}
+        effects={dropEffects}
+        previewError={errored ? "Couldn’t check what changes." : undefined}
+        changedNotice={
+          stale
+            ? "This goal changed just now. Look again before you drop it."
+            : undefined
+        }
+        initialReason={
+          full || stale ? "We launch with the partner plan instead" : ""
+        }
         phone={phone}
-        label="Reason"
-        submit="Drop this goal"
         onClose={onClose}
-        onSend={(reason) => {
+        onConfirm={(reason) => {
           onReason("drop", reason);
         }}
-      >
-        <p>
-          {sample.hasAgent && `Takes ${sample.agent} off ${sample.key}. `}
-          Cancels planned work and tells the agents on working tasks.
-        </p>
-        {finalSpend && <p>{finalSpend}</p>}
-      </ReasonDecision>
+      />
+    );
+  }
+  if (dialog.kind === "make-repeat")
+    return (
+      <MakeRepeat
+        context={sample.title}
+        today={today}
+        budget="$40"
+        confirmationWaits
+        phone={phone}
+        onClose={onClose}
+        onConfirm={onClose}
+      />
     );
   if (dialog.kind === "offer")
     return (

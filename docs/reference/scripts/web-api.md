@@ -9,7 +9,7 @@ Public endpoints are mounted under `bases.api` (which defaults to
 Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
 are mounted directly at the Internal listener root.
 
-Default endpoints enabled in `lorebayd`: **288** (237 public, 51 internal).
+Default endpoints enabled in `lorebayd`: **289** (238 public, 51 internal).
 Conditional endpoints (disabled by default): **1** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
@@ -25,7 +25,7 @@ called out in Notes. Errors return `application/problem+json`.
 - [Agents and sign-ins](#agents-and-sign-ins) (24)
 - [Namespaces and spaces](#namespaces-and-spaces) (45)
 - [Goals](#goals) (37)
-- [Tasks](#tasks) (24)
+- [Tasks](#tasks) (25)
 - [Files and previews](#files-and-previews) (19)
 - [Knowledge](#knowledge) (25)
 - [Personal context](#personal-context) (7)
@@ -230,6 +230,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}` | `change_task` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept` | `accept_task` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor` | `ask_sponsor` | Bearer | Public | 201, 400, 401, 403, 404, 409, 413, 415, 422, 500, 503 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/blockers/{blocker}` | `remove_task_blocker` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel` | `cancel_task` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints` | `add_checkpoint` | Bearer | Public | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim` | `claim_task` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |

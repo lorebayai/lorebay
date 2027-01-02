@@ -220,7 +220,10 @@ function RunTally({
         >
           {chapters.map(({ number, label }) => (
             <li key={number}>
-              <Tag>{String(number)}</Tag> <span>{label}</span>
+              <Tag>
+                {t("ui.spaceOverview.liveNow.chapterNumber", { number })}
+              </Tag>{" "}
+              <span>{label}</span>
             </li>
           ))}
         </ul>
@@ -244,7 +247,6 @@ function RunTally({
               state={check.state}
               size="md"
               aria-label={t("ui.spaceOverview.liveNow.checkLabel", {
-                key: check.key,
                 text: `\u2068${check.text}\u2069`,
                 state: checkPipWords(t, check),
               })}
@@ -313,7 +315,7 @@ function FoldedTasks({
     >
       {tasks.map(({ key, title, reportedAt, waitingOn, headline }) => (
         <li key={key}>
-          <Tag>{key}</Tag> <bdi>{title}</bdi>
+          <bdi>{title}</bdi>
           <Dot />
           {waitingOn ? (
             <StatusLabel
@@ -417,7 +419,6 @@ function DetailedRun({
         <strong className={styles.title} dir="auto">
           {item.title}
         </strong>
-        <Tag>{item.key}</Tag>
         <AgentMark
           name={agent.name}
           letter={agent.letter}

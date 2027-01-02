@@ -102,6 +102,7 @@ async fn seed_question(
         if_no_answer: None,
         task_id: None,
         wait: false,
+        check: None,
     };
     let asked = state
         .run_write(async |w| ask_question(w, &f.agent, SPACE, ask).await)

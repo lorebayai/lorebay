@@ -13,6 +13,7 @@ import type { KindActor } from "@lorebay/ui/kind-mark";
 import { DotValues } from "@lorebay/ui/ltr-value";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import type { Receipt, Request } from "../../../spaces/requests/request";
+import { requestActor } from "../../../spaces/requests/request-actor";
 import { AskerLine } from "../../../spaces/requests/request-byline";
 import type { ReactNode, RefObject } from "react";
 import type { Activity } from "./activity";
@@ -26,36 +27,6 @@ import {
 } from "./inbox-model";
 import { ReceiptGapMotion } from "./row-motion";
 import css from "./inbox-view.module.css";
-
-function agentTint(name: string): 1 | 2 | 3 {
-  let sum = 0;
-  for (const ch of name) sum += ch.codePointAt(0) ?? 0;
-  const pick = sum % 3;
-  return pick === 0 ? 1 : pick === 1 ? 2 : 3;
-}
-
-export function requestActor(
-  request: Request,
-  actors: Readonly<Record<string, KindActor>>,
-): KindActor {
-  const known = actors[request.asker];
-  if (request.person || known?.type === "person") {
-    return {
-      ...known,
-      name: request.who ?? known?.name ?? request.asker,
-      type: "person",
-    };
-  }
-  const isAgent =
-    known?.type === "agent" || Boolean(request.askerId || request.askerHarness);
-  return {
-    ...known,
-    name: request.who ?? known?.name ?? request.asker,
-    type: known?.type ?? (isAgent ? "agent" : undefined),
-    tint: known?.tint ?? (isAgent ? agentTint(request.asker) : undefined),
-    harness: known?.harness ?? request.askerHarness,
-  };
-}
 
 export function WaitingList({
   top,
