@@ -961,7 +961,8 @@ impl ServerBuilder {
         }
         Root::new(&self.config.storage.root).context("invalid storage.root")?;
         for admin in &self.config.server_admins {
-            TenantSlug::try_from(admin.username.clone()).with_context(|| {
+            // Without the database, an existing mapped ID-shaped username cannot be told from a new one; startup refuses new ones.
+            TenantSlug::stored(admin.username.clone()).with_context(|| {
                 format!(
                     "invalid username for Server admin {} ({})",
                     admin.name, admin.username
