@@ -732,7 +732,10 @@ notifications-digest-clear-updates = { $count ->
         [one] new update
        *[other] new updates
     }
-notifications-digest-see-them = See them
+notifications-digest-see-them = { $count ->
+        [one] See it
+       *[other] See them
+    }
 notifications-digest-nothing-waiting = Nothing is waiting on you.
 notifications-digest-result-name = { $title }
 notifications-digest-result-maker = { $agent }

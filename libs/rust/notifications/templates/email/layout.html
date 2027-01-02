@@ -128,7 +128,7 @@ endif %} {% endmacro %} {% macro goal_checks(checks) %}
   bgcolor="#e6e2db"
   style="
     width: 100%;
-    margin: 8px 0 0;
+    margin: 14px 0 0;
     border-collapse: separate;
     border-radius: 3px;
     background-color: #e6e2db;
@@ -169,10 +169,10 @@ endif %} {% endmacro %} {% macro goal_checks(checks) %}
     <td
       valign="top"
       style='
-        padding: 0;
+        padding: 2px 0 0;
         {% if checks.is_some() %}padding-{{ data.end() }}: 12px;{% endif %}
         font:
-          700 18px/1.3 "Helvetica Neue",
+          700 18px/24px "Helvetica Neue",
           Helvetica,
           Arial,
           sans-serif;
@@ -200,7 +200,7 @@ endif %} {% endmacro %} {% macro goal_checks(checks) %}
         white-space: nowrap;
         text-align: {{ data.end() }};
         font:
-          700 24px/1.1 "Times New Roman",
+          700 24px/22px "Times New Roman",
           Times,
           serif;
       '
@@ -622,13 +622,13 @@ endif %} {% endmacro %} {% macro goal_checks(checks) %}
                   cellspacing="0"
                   border="0"
                   width="100%"
-                  style="width: 100%; margin: 24px 0 0"
+                  style="width: 100%; margin: 40px 0 0"
                 >
                   {% for row in digest.primary %}
                   <tr>
                     <td
                       style="
-                        padding: {% if loop.first %}0{% else %}16px{% endif %} 0 {% if loop.last %}0{% else %}16px{% endif %};
+                        padding: {% if loop.first %}0{% else if row.is_goal %}24px{% else %}16px{% endif %} 0 {% if loop.last %}0{% else if row.is_goal %}24px{% else %}16px{% endif %};
                         {% if !loop.first %}border-top: 1px solid #e6e2db;{% endif %}
                         overflow-wrap: anywhere;
                       "
@@ -638,7 +638,7 @@ endif %} {% endmacro %} {% macro goal_checks(checks) %}
                       row.status_lead.is_some() || row.subtitle.is_some() %}
                       <p
                         style="
-                          margin: 8px 0 0;
+                          margin: 14px 0 0;
                           color: #536468;
                           font-size: 16px;
                           line-height: 1.4;
@@ -646,7 +646,7 @@ endif %} {% endmacro %} {% macro goal_checks(checks) %}
                         "
                       >
                         {% if let Some(lead) = row.status_lead %}<span
-                          style="{% if row.status_danger %}font-weight: 700; color: #b42318;{% else %}color: #536468;{% endif %}"
+                          style="{% if row.status_danger %}font-weight: 700; color: #b82c41;{% else %}color: #536468;{% endif %}"
                           >{{ lead|marked(data.locale)|whole_keys }}</span
                         >{% if row.subtitle.is_some() %} {% endif %}{% endif
                         %}{% if let Some(subtitle) = row.subtitle %}{{
@@ -833,7 +833,7 @@ endif %} {% endmacro %} {% macro goal_checks(checks) %}
                         "
                       >
                         {% if let Some(lead) = row.status_lead %}<span
-                          style="{% if row.status_danger %}font-weight: 700; color: #b42318;{% else %}color: #536468;{% endif %}"
+                          style="{% if row.status_danger %}font-weight: 700; color: #b82c41;{% else %}color: #536468;{% endif %}"
                           >{{ lead|marked(data.locale)|whole_keys }}</span
                         >{% if row.subtitle.is_some() %} {% endif %}{% endif
                         %}{% if let Some(subtitle) = row.subtitle %}{{
@@ -943,7 +943,7 @@ endif %} {% endmacro %} {% macro goal_checks(checks) %}
                         "
                       >
                         {% if let Some(lead) = row.status_lead %}<span
-                          style="{% if row.status_danger %}font-weight: 700; color: #b42318;{% else %}color: #536468;{% endif %}"
+                          style="{% if row.status_danger %}font-weight: 700; color: #b82c41;{% else %}color: #536468;{% endif %}"
                           >{{ lead|marked(data.locale)|whole_keys }}</span
                         >{% if row.subtitle.is_some() %} {% endif %}{% endif
                         %}{% if let Some(subtitle) = row.subtitle %}{{

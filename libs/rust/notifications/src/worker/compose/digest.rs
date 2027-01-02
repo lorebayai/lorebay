@@ -25,8 +25,8 @@ use crate::{
     DigestUpdates, Fields, Link, NotificationCandidate, NotificationFacts, NotificationReadKind,
     NotificationReader, NotificationSource, RenderContext, RenderedText, SPACES_ADDED,
     SPACES_FORMER_OWNER_RETURNED, SPACES_REMOVED, TaskNames, UpdateKind, added_to, addition,
-    delivered_result, email_quote, failed_task, format_email_quote, is_erased, messages,
-    open_label, readable_fields, result_agent, with_moment_facts,
+    delivered_result, email_quote, failed_task, format_email_quote, is_erased, large_words,
+    messages, open_label, readable_fields, result_agent, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -497,7 +497,7 @@ impl Gathering<'_> {
                     name: message!(
                         messages,
                         "notifications-digest-result-name",
-                        title = MessageValue::Text(title.to_owned())
+                        title = MessageValue::Text(large_words(title, context.quote.line))
                     ),
                     maker,
                     url,
@@ -892,9 +892,17 @@ impl Digest {
         };
         let preheader = clear_preheader(&primary, updates, contributions)
             .unwrap_or_else(|| self.cadence.quiet_line());
+        let button_count = match &heading {
+            Heading::Count { count, .. } => count.clone(),
+            Heading::Words(_) => count_value(1),
+        };
         let button = self.all_updates(context).map(|link| {
             Button::builder()
-                .label(message!(messages, "notifications-digest-see-them"))
+                .label(message!(
+                    messages,
+                    "notifications-digest-see-them",
+                    count = button_count
+                ))
                 .url(link.url)
                 .build()
         });
@@ -932,7 +940,14 @@ impl Digest {
         let health = weekly_health_totals(contributions, &ranked);
         let (subject, heading) = self.weekly_heading(health);
         let button = self.weekly_button(context, &ranked, health.off_track);
-        let primary = ranked.iter().map(|entry| goal_row(entry.goal)).collect();
+        let mut primary: Vec<_> = ranked.iter().map(|entry| goal_row(entry.goal)).collect();
+        primary.extend(
+            contributions
+                .goals
+                .iter()
+                .filter_map(|space| space.more.as_ref())
+                .map(contribution_row),
+        );
         let inbox = self.waiting_url(context);
         // Weekly counts cover only Inbox news; outside-goal work prints per space below.
         let inbox_counts = DigestCounts {
@@ -1620,7 +1635,7 @@ fn weekly_sections(
     let rows: Vec<_> = contributions
         .goals
         .iter()
-        .flat_map(|space| space.more.iter().chain(space.outside.iter()))
+        .filter_map(|space| space.outside.as_ref())
         .map(contribution_row)
         .collect();
     if !rows.is_empty() {

@@ -461,6 +461,7 @@ async fn digest_names_finished_task_by_its_title() -> Result<()> {
         let text = finished_task_digest(db, &harness, directory, event, QuietDays::Skip).await?;
 
         assert!(text.contains("1 new result"), "{text}");
+        assert!(text.contains("See it"), "{text}");
         assert!(text.contains("Ship it"), "{text}");
         assert!(text.contains("Nothing is waiting on you."), "{text}");
         assert!(
@@ -993,7 +994,7 @@ async fn digest_weekly_caps_waiting_unheads_outside_and_styles_zero_check_goal()
                 total_goals: 2,
                 done: 2,
                 failed: 0,
-                more: Some(digest_section("+1 more in Ops")?),
+                more: Some(digest_section("1 more goal in Ops")?),
                 outside: Some(digest_section("Ops: 2 tasks done")?),
             }],
         })),
@@ -1011,14 +1012,17 @@ async fn digest_weekly_caps_waiting_unheads_outside_and_styles_zero_check_goal()
         "{}",
         email.text
     );
+    let more_pos = email.text.find("1 more goal in Ops").context("more goal")?;
+    let wait_pos = email.text.find("Waiting on you").context("waiting")?;
+    assert!(more_pos < wait_pos, "{}", email.text);
     assert!(!email.html.contains(">Ops</h2>"), "{}", email.html);
     assert!(email.text.contains("Ops: 2 tasks done"), "{}", email.text);
     assert!(!email.text.contains("2 results to see"), "{}", email.text);
     let zero_pos = email.html.find("No checks").context("zero goal")?;
     let head = &email.html[zero_pos.saturating_sub(600)..zero_pos];
-    assert!(head.contains("700 18px/1.3"), "{head}");
+    assert!(head.contains("700 18px/24px"), "{head}");
     assert!(!email.text.contains("other update"), "{}", email.text);
-    assert!(email.html.contains("#b42318"), "{}", email.html);
+    assert!(email.html.contains("#b82c41"), "{}", email.html);
     assert!(email.html.contains("Off track."), "{}", email.html);
     Ok(())
 }
