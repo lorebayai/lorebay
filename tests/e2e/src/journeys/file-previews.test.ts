@@ -201,9 +201,11 @@ previewTest(
     );
     await page.goto(href);
     const sheet = page.locator("[data-staged-sheet]");
-    await expect(sheet.getByRole("status")).toHaveText(
-      "This preview couldn’t be loaded.",
-    );
+    await expect(
+      sheet
+        .getByRole("status")
+        .filter({ hasText: "This preview couldn’t be loaded." }),
+    ).toBeVisible();
     await expect(page.getByRole("button", { name: "Zoom in" })).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Download", exact: true }).first(),

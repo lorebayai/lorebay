@@ -13,6 +13,7 @@ import {
   DeletedVersionAction,
   DeletedVersionView,
   deletedVersionSentence,
+  nonBreakingDate,
 } from "../../views/spaces/files/file-view/deleted-version-view";
 import type { NewestLiveFile } from "../handlers/file-version";
 import { formats, useFormats } from "@lorebay/ui/format";
@@ -334,10 +335,10 @@ export function FileUnavailable({
     const useDeletedSentence = isDeleted && Boolean(by || reason || date);
     const title =
       tombstoneCode === "file_gone.removed"
-        ? t("web.files.fileView.goneRemovedTitle", { version })
+        ? t("web.files.fileView.goneRemovedTitle")
         : tombstoneCode === "file_gone.erased"
-          ? t("web.files.fileView.goneErasedTitle", { version })
-          : t("web.files.fileView.goneVersionTitle", { version });
+          ? t("web.files.fileView.goneErasedTitle")
+          : t("web.files.fileView.goneVersionTitle");
     const panelBack = layout === "panel" && phone ? closePanel : undefined;
     const resolvedOnBack = layout === "panel" ? panelBack : onBack;
     const resolvedBackHref = layout === "panel" ? undefined : backHref;
@@ -368,7 +369,9 @@ export function FileUnavailable({
               href={newestHref}
               label={
                 newestDate
-                  ? t("web.files.fileView.goneOpenNewest", { date: newestDate })
+                  ? t("web.files.fileView.goneOpenNewest", {
+                      date: nonBreakingDate(newestDate),
+                    })
                   : t("web.files.fileView.goneOpenNewestVersion", {
                       version: newest.number,
                     })

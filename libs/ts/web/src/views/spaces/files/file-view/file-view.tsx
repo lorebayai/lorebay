@@ -31,6 +31,7 @@ import {
   DeletedVersionAction,
   DeletedVersionView,
   deletedVersionSentence,
+  nonBreakingDate,
 } from "./deleted-version-view";
 import {
   ImageCompare,
@@ -559,7 +560,7 @@ function DeleteVersionDialog({
         targetDate
           ? t("web.files.fileView.deleteVersionTitle", {
               file: file.title,
-              date: targetDate,
+              date: nonBreakingDate(targetDate),
             })
           : t("web.files.fileView.deleteTitle", { version })
       }
@@ -3308,7 +3309,7 @@ function FileRecordView({
               label={
                 newest.date
                   ? t("web.files.fileView.goneOpenNewest", {
-                      date: newest.date,
+                      date: nonBreakingDate(newest.date),
                     })
                   : t("web.files.fileView.goneOpenNewestVersion", {
                       version: newest.number,

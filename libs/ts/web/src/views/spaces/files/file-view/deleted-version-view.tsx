@@ -11,6 +11,10 @@ import { ArrowLeft } from "lucide-react";
 import type { ReactNode } from "react";
 import css from "./file-view.module.css";
 
+export function nonBreakingDate(date: string): string {
+  return date.replaceAll(" ", "\u00a0");
+}
+
 export function DeletedVersionView({
   fileTitle,
   filename,
@@ -81,7 +85,7 @@ export function DeletedVersionView({
       <div className={css.goneBody} data-phone={phone || undefined}>
         <GonePage
           headingLevel={phone && hasHeader ? 2 : headingLevel}
-          title={title ?? t("web.files.fileView.goneVersionTitle", { version })}
+          title={title ?? t("web.files.fileView.goneVersionTitle")}
           line={line}
           action={action}
           detailsLabel={t("web.files.fileView.deleteSeeDetails")}
