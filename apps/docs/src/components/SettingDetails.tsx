@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Translate, { translate } from "@docusaurus/Translate";
 import useDocusaurusContext from "@docusaurus/useDocusaurusContext";
 import { Button } from "@lorebay/ui/button";
@@ -16,6 +16,7 @@ const COPIED_MS = 2000;
 
 function CopyLine({ text }: { text: string }): ReactNode {
   const [outcome, setOutcome] = useState<"copied" | "failed">();
+  const line = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!outcome) return;
     const timer = setTimeout(() => {
@@ -37,13 +38,14 @@ function CopyLine({ text }: { text: string }): ReactNode {
       await navigator.clipboard.writeText(text);
       setOutcome("copied");
     } catch {
+      if (line.current) getSelection()?.selectAllChildren(line.current);
       setOutcome("failed");
     }
   }
 
   return (
     <div className={styles.box}>
-      <code className={styles.line} dir="ltr">
+      <code ref={line} className={styles.line} dir="ltr">
         {breakable(text)}
       </code>
       <Button
