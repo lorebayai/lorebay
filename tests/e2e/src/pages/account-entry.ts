@@ -66,8 +66,8 @@ export class SignUpPage {
     ).toBeVisible();
   }
 
-  /** Expects the sign-up page to omit email sign-up while keeping any offered provider buttons. */
-  async expectEmailFormUnavailable(expectProviders: boolean): Promise<void> {
+  /** Expects the sign-up page to omit email sign-up while keeping offered provider buttons. */
+  async expectEmailFormUnavailable(): Promise<void> {
     await expect(
       this.page.getByRole("heading", {
         name: "Create your account",
@@ -76,11 +76,9 @@ export class SignUpPage {
     ).toBeVisible();
     await expect(this.createAccount()).toHaveCount(0);
     await expect(this.page.getByLabel("Email", { exact: true })).toHaveCount(0);
-    if (expectProviders) {
-      await expect(
-        this.page.getByRole("button", { name: /^Continue with /u }).first(),
-      ).toBeVisible();
-    }
+    await expect(
+      this.page.getByRole("button", { name: /^Continue with /u }).first(),
+    ).toBeVisible();
   }
 
   async submitSignUp(
@@ -277,8 +275,8 @@ export class EmailLinkPage {
     await expect(this.expired()).toBeVisible();
   }
 
-  /** Expects the ended-link page copy and optionally follows Send a new link to `newLinkPath`. */
-  async expectEnded(newLinkPath?: string): Promise<void> {
+  /** Expects the ended-link page copy and follows Send a new link to `newLinkPath`. */
+  async expectEnded(newLinkPath: string): Promise<void> {
     await this.expectExpired();
     await expect(
       this.page.getByText("It works once, for a short time.", { exact: true }),
@@ -288,12 +286,10 @@ export class EmailLinkPage {
       exact: true,
     });
     await expect(sendNew).toBeVisible();
-    if (newLinkPath !== undefined) {
-      await sendNew.click();
-      await this.page.waitForURL((url) =>
-        sameAddress(url, at(this.web, newLinkPath)),
-      );
-    }
+    await sendNew.click();
+    await this.page.waitForURL((url) =>
+      sameAddress(url, at(this.web, newLinkPath)),
+    );
   }
 
   /** Waits for an email-change confirmation outcome and reports whether the other address still needs confirmation. */

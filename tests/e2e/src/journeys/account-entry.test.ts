@@ -58,7 +58,7 @@ async function checkUnavailableSignUp(
       needsAll("surface.social_sign_in");
     if (hasProviders) {
       await signInPage.openSignUp();
-      await signUpPage.expectEmailFormUnavailable(true);
+      await signUpPage.expectEmailFormUnavailable();
     } else {
       await signInPage.expectNoSignUp();
       await signUpPage.open();
