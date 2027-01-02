@@ -243,12 +243,11 @@ export function ResultReviewSheet({
   if (unavailableHidden) {
     metaSentences.push(t("web.tasks.taskPage.hiddenTextScanUnavailable"));
   }
-  if (metaSentences.length === 0) {
-    if (!view.canAccept && view.acceptanceAuthority) {
-      metaSentences.push(view.acceptanceAuthority);
-    } else if (scene.noReviewerReason) {
-      metaSentences.push(withTrailingPeriod(scene.noReviewerReason));
-    }
+  if (!view.canAccept && view.acceptanceAuthority) {
+    metaSentences.push(view.acceptanceAuthority);
+  }
+  if (scene.noReviewerReason) {
+    metaSentences.push(withTrailingPeriod(scene.noReviewerReason));
   }
   const showAskForReview =
     !accepted && view.canRequestReview && view.reviewers.length > 0;

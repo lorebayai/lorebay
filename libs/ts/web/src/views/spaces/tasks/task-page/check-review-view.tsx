@@ -293,6 +293,13 @@ export function CheckReviewView({
   if (!item) return null;
 
   const { independent, claims } = splitCheckOutcomes(item, view.scene.agent);
+  const claimUsesItemFile = claims.some((claim) => Boolean(claim.useItemFile));
+  const hasUncoveredItemEvidence =
+    !claimUsesItemFile &&
+    (Boolean(item.evidenceFileKey || item.evidenceTombstone) ||
+      (Boolean(item.evidence) &&
+        !independent.some((entry) => entry.evidence === item.evidence) &&
+        !claims.some((entry) => entry.evidence === item.evidence)));
   const hasAnyEvidence = Boolean(
     item.evidence ||
     item.evidenceFileKey ||
@@ -575,24 +582,24 @@ export function CheckReviewView({
                 </li>
               ))}
 
-              {claims.length === 0 &&
-                hasAnyEvidence &&
-                (Boolean(item.evidenceFileKey || item.evidenceTombstone) ||
-                  (Boolean(item.evidence) &&
-                    !independent.some(
-                      (entry) => entry.evidence === item.evidence,
-                    ))) && (
-                  <li className={css.outcome}>
-                    <EvidenceContent
-                      item={item}
-                      rawEvidence={item.evidence}
-                      view={view}
-                      scope={scope}
-                      useItemFile
-                      onOpenFile={onBack}
-                    />
-                  </li>
-                )}
+              {hasUncoveredItemEvidence && (
+                <li
+                  className={
+                    independent.length > 0 && claims.length === 0
+                      ? [css.outcome, css.divider].filter(Boolean).join(" ")
+                      : css.outcome
+                  }
+                >
+                  <EvidenceContent
+                    item={item}
+                    rawEvidence={item.evidence}
+                    view={view}
+                    scope={scope}
+                    useItemFile
+                    onOpenFile={onBack}
+                  />
+                </li>
+              )}
             </ul>
           </div>
         )}
