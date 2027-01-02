@@ -67,11 +67,18 @@ export function mergeEmailChange(
 }
 
 export type ProfileSave =
-  | { field: ProfileField | "photo"; state: "saving" }
+  | {
+      field: ProfileField | "photo";
+      state: "saving";
+      progress?: number;
+      indeterminate?: boolean;
+    }
   | {
       field: ProfileField | "photo";
       state: "error";
       message: string;
+      code?: string;
+      retryable?: boolean;
       suggestion?: string;
     }
   | { field: ProfileField | "photo"; state: "saved"; message: string };

@@ -383,6 +383,26 @@ export const TimeZoneSavedPhone: Story = {
   ...story("zone-updated", true),
   name: "Time zone saved on a phone",
 };
+export const PhotoSending: Story = {
+  ...story("photo-sending"),
+  name: "Photo sending",
+};
+export const PhotoSendingPhone: Story = {
+  ...story("photo-sending", true),
+  name: "Photo sending on a phone",
+};
+export const PhotoNoConnection: Story = {
+  ...story("photo-network"),
+  name: "Photo connection failure",
+};
+export const PhotoNoConnectionPhone: Story = {
+  ...story("photo-network", true),
+  name: "Photo connection failure on a phone",
+};
+export const PhotoTooBig: Story = {
+  ...story("photo-too-big"),
+  name: "Photo too big",
+};
 export const PhotoSaveFailed: Story = {
   ...story("photo-error"),
   name: "Photo save failed",

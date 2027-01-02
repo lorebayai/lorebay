@@ -8,7 +8,7 @@ import {
   type FileInputValueChangeDetails,
   type FileRejection,
 } from "@ui-sdk/react/file-input";
-import { CircleAlert, ImageIcon, Upload } from "lucide-react";
+import { CircleAlert, Ellipsis, ImageIcon, Upload, X } from "lucide-react";
 import {
   useEffect,
   useId,
@@ -24,6 +24,15 @@ import { cx } from "../../styles/cx";
 import { nativeFocusOriginProps } from "../../styles/focus-origin";
 import { Avatar, AvatarFallback } from "../avatar";
 import { Button } from "../button";
+import {
+  Drawer,
+  DrawerBackdrop,
+  DrawerContent,
+  DrawerDescription,
+  DrawerTitle,
+  DrawerTrigger,
+} from "../drawer";
+import { IconButton } from "../icon-button";
 import { VisuallyHidden } from "../visually-hidden";
 import styles from "./file-input.module.css";
 
@@ -50,6 +59,10 @@ interface FileInputSharedLabels {
   /** The file rule below the action. */
   hint: string;
   remove: string;
+  removeAriaLabel?: (name: string) => string;
+  retry?: string;
+  retryAriaLabel?: (name: string) => string;
+  moreActions?: (name: string) => string;
   /** Shown while the caller uploads the selected image. */
   uploading: string;
   /** The accessible name of the upload progress bar. */
@@ -100,6 +113,9 @@ type FileInputSharedProps = Omit<
   maxSize?: number;
   /** A fraction from 0 to 1 while the caller is uploading the selected image. */
   progress?: number;
+  /** Shows animated progress without a percentage when total size isn't reported. */
+  indeterminate?: boolean;
+  onRetry?: () => void;
   error?: string;
 };
 
@@ -116,7 +132,7 @@ export type FileInputProps = FileInputSharedProps &
     | {
         variant: "logo";
         labels: FileInputLogoLabels;
-        size?: never;
+        size?: "desktop" | "phone";
         fallbackAppearance?: never;
         emptyAction?: never;
         renderAdjust?: never;
@@ -238,24 +254,36 @@ function FileInputDropzone({ className, ...props }: FileInputDropzoneProps) {
 function PhotoProgress({
   label,
   progress,
+  indeterminate,
 }: {
   label: string;
   progress: number;
+  indeterminate: boolean;
 }) {
   return (
     <>
       <VisuallyHidden>
-        <progress aria-label={label} max={1} value={progress} />
+        <progress
+          aria-label={label}
+          max={1}
+          value={indeterminate ? undefined : progress}
+        />
       </VisuallyHidden>
-      <svg className={styles.ring} aria-hidden="true">
+      <svg
+        className={styles.ring}
+        data-indeterminate={indeterminate || undefined}
+        aria-hidden="true"
+      >
         <circle cx="50%" cy="50%" />
-        {progress > 0 && (
+        {(indeterminate || progress > 0) && (
           <circle
             className={styles.ringValue}
             cx="50%"
             cy="50%"
             pathLength="100"
-            strokeDasharray={`${String(progress * 100)} 100`}
+            strokeDasharray={
+              indeterminate ? "28 72" : `${String(progress * 100)} 100`
+            }
           />
         )}
       </svg>
@@ -275,6 +303,8 @@ export function FileInput({
   maxSize = defaultImageMaxSize,
   disabled,
   progress,
+  indeterminate = false,
+  onRetry,
   error,
   onFocusCapture,
   size,
@@ -289,22 +319,29 @@ export function FileInput({
   const [rejection, setRejection] = useState({ image, message: "" });
   if (rejection.image !== image) setRejection({ image, message: "" });
   const { src, unreadable } = usePreview(image);
-  const message =
-    error ||
+  const clientMessage =
     (rejection.image === image ? rejection.message : "") ||
     (image && unreadable ? labels.errors.unreadable({ name: image.name }) : "");
-  const uploading = progress !== undefined && Boolean(image) && !message;
+  const message = error || clientMessage;
+  const hasImage = Boolean(image && !unreadable);
+  const uploading = progress !== undefined && hasImage && !message;
   const fraction = Math.min(1, Math.max(0, progress ?? 0));
-  const ready = Boolean(image && !uploading && !message);
-  const logoRow = variant === "logo" && (ready || uploading);
+  const ready = hasImage && !uploading;
+  const logoRow = variant === "logo" && hasImage;
+  const logoCallerError = logoRow && Boolean(error);
+  const bottomMessage = logoCallerError ? clientMessage : message;
+  const phoneLogo = variant === "logo" && size === "phone";
   const hintId = useId();
   const labelId = useId();
   const errorId = useId();
-  const describedBy = message && variant !== "logo" ? errorId : hintId;
+  const rowNameId = useId();
+  const describedBy = bottomMessage && variant !== "logo" ? errorId : hintId;
   const primaryAction = useRef<HTMLButtonElement>(null);
+  const logoRowRef = useRef<HTMLDivElement>(null);
   const focusedAction = useRef<HTMLElement>(null);
   const selection = useRef(0);
   const reportValueChange = useRef(onValueChange);
+  const [sheetOpen, setSheetOpen] = useState(false);
   // A rejected replacement leaves the committed file available for submission.
   const files = image && !("src" in image) && !unreadable ? [image] : [];
 
@@ -320,16 +357,21 @@ export function FileInput({
 
   useLayoutEffect(() => {
     const last = focusedAction.current;
-    if (!last || last.isConnected || !primaryAction.current) return;
+    if (!last || last.isConnected) return;
     focusedAction.current = null;
     if (last.ownerDocument.activeElement === last.ownerDocument.body) {
-      primaryAction.current.focus({ preventScroll: true });
+      if (variant === "logo" && uploading) {
+        logoRowRef.current?.focus({ preventScroll: true });
+      } else {
+        primaryAction.current?.focus({ preventScroll: true });
+      }
     }
-  }, [logoRow, message, ready, uploading]);
+  }, [logoRow, message, ready, uploading, variant]);
 
   function changeImage(next: FileInputImage | null) {
     selection.current += 1;
     setRejection({ image, message: "" });
+    setSheetOpen(false);
     if (value === undefined) setUncontrolledImage(next);
     reportValueChange.current?.(next);
   }
@@ -373,7 +415,7 @@ export function FileInput({
     <Button
       ref={logoRow ? primaryAction : undefined}
       variant="ghost"
-      size={variant === "logo" ? "sm" : "md"}
+      size="md"
       disabled={disabled}
       onClick={() => {
         changeImage(null);
@@ -431,22 +473,20 @@ export function FileInput({
                   ? labels.hint
                   : over
                     ? labels.dropHint
-                    : uploading && image
-                      ? labels.uploadingFile(image.name)
-                      : labels.hint}
+                    : labels.hint}
               </p>
             );
             const alert = (
               <p id={errorId} role="alert" className={styles.error}>
-                {message && (
+                {bottomMessage && (
                   <>
                     <Icon icon={CircleAlert} className={styles.errorIcon} />
-                    <span>{message}</span>
+                    <span>{bottomMessage}</span>
                   </>
                 )}
               </p>
             );
-            const preview = image && src && !message && (
+            const preview = image && src && !unreadable && (
               <img
                 className={styles.image}
                 src={src}
@@ -461,32 +501,171 @@ export function FileInput({
             );
 
             if (variant === "logo") {
+              const rowStatus = error
+                ? error
+                : uploading
+                  ? labels.uploading
+                  : image
+                    ? fileSize(formats, image.size)
+                    : undefined;
+              const rowRetryLabel = labels.retry;
+              const canRetry = Boolean(error && onRetry && rowRetryLabel);
               return (
                 <>
                   <p className={styles.logoLabel} id={labelId}>
                     {label}
                   </p>
                   {logoRow && image ? (
-                    <div className={styles.logoRow}>
-                      <span className={styles.thumb}>
+                    <div
+                      ref={logoRowRef}
+                      className={styles.logoRow}
+                      data-phone={phoneLogo || undefined}
+                      data-has-action={
+                        (!phoneLogo && canRetry) || undefined
+                      }
+                      tabIndex={-1}
+                    >
+                      <span className={styles.thumb} aria-hidden="true">
                         {preview || <Icon icon={ImageIcon} />}
                       </span>
                       <span className={styles.filename}>
-                        <b>{image.name}</b>
-                        <small>
-                          {uploading
-                            ? labels.uploading
-                            : fileSize(formats, image.size)}
-                        </small>
+                        <bdi id={rowNameId} className={styles.rowName}>
+                          {image.name}
+                        </bdi>
+                        {rowStatus && (
+                          <span
+                            className={cx(
+                              styles.rowStatus,
+                              Boolean(error) && styles.rowError,
+                            )}
+                            role={error ? "alert" : undefined}
+                          >
+                            {error && (
+                              <VisuallyHidden>
+                                <bdi>{image.name}</bdi>{" "}
+                              </VisuallyHidden>
+                            )}
+                            <span>{rowStatus}</span>
+                          </span>
+                        )}
                       </span>
-                      {remove}
+                      {!uploading &&
+                        (phoneLogo ? (
+                          <Drawer
+                            side="bottom"
+                            open={sheetOpen}
+                            onOpenChange={setSheetOpen}
+                          >
+                            <DrawerTrigger
+                              render={
+                                <IconButton
+                                  ref={primaryAction}
+                                  className={styles.rowEnd}
+                                  icon={Ellipsis}
+                                  size="touch"
+                                  disabled={disabled}
+                                  label={
+                                    labels.moreActions?.(image.name) ??
+                                    labels.remove
+                                  }
+                                />
+                              }
+                            />
+                            <DrawerBackdrop />
+                            <DrawerContent className={styles.logoSheet}>
+                              <DrawerTitle>
+                                <bdi>{image.name}</bdi>
+                              </DrawerTitle>
+                              {rowStatus && (
+                                <DrawerDescription
+                                  className={cx(
+                                    styles.sheetReason,
+                                    Boolean(error) && styles.rowError,
+                                  )}
+                                >
+                                  {rowStatus}
+                                </DrawerDescription>
+                              )}
+                              <div className={styles.sheetActions}>
+                                {canRetry && (
+                                  <Button
+                                    variant="primary"
+                                    size="touch"
+                                    aria-label={labels.retryAriaLabel?.(
+                                      image.name,
+                                    )}
+                                    onClick={() => {
+                                      setSheetOpen(false);
+                                      onRetry?.();
+                                    }}
+                                  >
+                                    {rowRetryLabel}
+                                  </Button>
+                                )}
+                                <Button
+                                  variant="secondary"
+                                  size="touch"
+                                  aria-label={labels.removeAriaLabel?.(
+                                    image.name,
+                                  )}
+                                  onClick={() => {
+                                    changeImage(null);
+                                  }}
+                                >
+                                  {labels.remove}
+                                </Button>
+                              </div>
+                            </DrawerContent>
+                          </Drawer>
+                        ) : (
+                          <>
+                            {canRetry && (
+                              <Button
+                                className={styles.rowAction}
+                                variant="secondary"
+                                disabled={disabled}
+                                aria-label={labels.retryAriaLabel?.(image.name)}
+                                onClick={onRetry}
+                              >
+                                {rowRetryLabel}
+                              </Button>
+                            )}
+                            <IconButton
+                              ref={primaryAction}
+                              className={styles.rowEnd}
+                              icon={X}
+                              disabled={disabled}
+                              label={
+                                labels.removeAriaLabel?.(image.name) ??
+                                labels.remove
+                              }
+                              onClick={() => {
+                                changeImage(null);
+                              }}
+                            />
+                          </>
+                        ))}
                       {uploading && (
-                        <progress
+                        <div
                           className={styles.bar}
+                          role="progressbar"
                           aria-label={labels.progress}
-                          max={1}
-                          value={fraction}
-                        />
+                          aria-valuenow={
+                            indeterminate
+                              ? undefined
+                              : Math.round(fraction * 100)
+                          }
+                          data-indeterminate={indeterminate || undefined}
+                        >
+                          <span
+                            className={styles.barFill}
+                            style={
+                              indeterminate
+                                ? undefined
+                                : { transform: `scaleX(${String(fraction)})` }
+                            }
+                          />
+                        </div>
                       )}
                     </div>
                   ) : (
@@ -495,11 +674,11 @@ export function FileInput({
                       ref={primaryAction}
                       className={styles.zone}
                       aria-describedby={
-                        message
+                        bottomMessage
                           ? `${labelId} ${hintId} ${errorId}`
                           : `${labelId} ${hintId}`
                       }
-                      aria-invalid={message ? true : undefined}
+                      aria-invalid={bottomMessage ? true : undefined}
                     >
                       <span className={styles.zoneIcon}>
                         <Icon icon={Upload} className={styles.logoUploadIcon} />
@@ -552,6 +731,7 @@ export function FileInput({
                     <PhotoProgress
                       label={labels.progress}
                       progress={fraction}
+                      indeterminate={indeterminate}
                     />
                   )}
                 </div>
@@ -579,6 +759,19 @@ export function FileInput({
                           ? labels.replace
                           : labels.upload}
                     </FileInputTrigger>
+                    {error && onRetry && labels.retry && !state.disabled && (
+                      <Button
+                        variant="secondary"
+                        aria-label={
+                          image
+                            ? labels.retryAriaLabel?.(image.name)
+                            : undefined
+                        }
+                        onClick={onRetry}
+                      >
+                        {labels.retry}
+                      </Button>
+                    )}
                     {ready && image && src && !state.disabled
                       ? renderAdjust?.({ image, src })
                       : null}

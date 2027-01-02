@@ -891,11 +891,9 @@ export function ProfileView(props: ProfileViewProps) {
   const offlinePhotoSave = {
     field: "photo",
     state: "error",
-    message:
-      refusalText(t, {
-        messageKey: connectionMissingKey,
-        detail: connectionMissing,
-      }) ?? connectionMissing,
+    code: "network",
+    retryable: true,
+    message: t("web.account.profile.photo.noConnection"),
   } as const;
   if (state === "deleted")
     return (
