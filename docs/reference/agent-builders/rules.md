@@ -182,7 +182,7 @@ These top-level member names are reserved even when absent:
 | `code` | Required stable `<category>.<reason>` string in snake case |
 | `status` | Required HTTP status code (`400`–`599`) |
 | `detail` | Required plain-language sentence describing the refusal |
-| `exit_code` | Integer CLI exit code on `/v1` routes |
+| `exit_code` | Integer CLI exit code on `/v1` routes, except BFF-only routes, which omit it |
 | `errors` | Non-empty array of field errors (`field`, `code`, `detail`) when present |
 | `suggestion` | Suggested next step or value when applicable |
 | `challenge` | Opaque step-up challenge on `session.fresh_sign_in_required` when issued |
