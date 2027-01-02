@@ -539,10 +539,10 @@ pub async fn preview_agent_departure(
     transaction: &DatabaseTransaction,
     tenant: &str,
     input: &AgentDepartureInput,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> Result<AgentDeparture, AgentMembershipError> {
     let now = super::request_decide::live_database_now(transaction).await?;
-    let catalogs = lorebay_messages::Catalogs::new(&[&crate::MESSAGES]);
-    preview_departure(transaction, tenant, input, (None, now), &catalogs).await
+    preview_departure(transaction, tenant, input, (None, now), catalogs).await
 }
 
 pub(super) async fn preview_departure(
@@ -1501,6 +1501,7 @@ pub async fn preview_sponsored_agent_departure(
     tenant: &str,
     person: &str,
     scope: (Option<Uuid>, AgentMembershipEffect),
+    catalogs: &lorebay_messages::Catalogs,
 ) -> Result<AgentDeparture, AgentMembershipError> {
     let agents = sponsored_members(transaction, tenant, person, scope.0)
         .await?
@@ -1516,8 +1517,7 @@ pub async fn preview_sponsored_agent_departure(
     )
     .await?;
     let now = super::request_decide::live_database_now(transaction).await?;
-    let catalogs = lorebay_messages::Catalogs::new(&[&crate::MESSAGES]);
-    rows.effective_counts(transaction, now, &catalogs).await
+    rows.effective_counts(transaction, now, catalogs).await
 }
 
 pub async fn remove_agent(
@@ -1707,7 +1707,13 @@ async fn remove_agent_in(
         apply_agent_removal(write, caller, &member, &departure).await?
     } else {
         write.finish_without_record();
-        preview_agent_departure(write.transaction(), &caller.tenant_id, &departure).await?
+        preview_agent_departure(
+            write.transaction(),
+            &caller.tenant_id,
+            &departure,
+            &write.state().settings().catalogs,
+        )
+        .await?
     };
     Ok(AgentRemoval {
         outcome: if confirm { "done" } else { "preview" }.into(),
@@ -3140,6 +3146,7 @@ async fn replay_agent_removal(
                             state.settings().core.texts.reason,
                         )
                         .await?,
+                        &state.settings().catalogs,
                     )
                     .await?
                 };

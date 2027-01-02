@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use lorebay_messages::Catalogs;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1249,15 +1250,14 @@ impl PreviewRouting {
     }
 }
 
+pub(crate) type SpacePromotions = BTreeMap<Uuid, Vec<(Uuid, SpaceRole)>>;
+
 pub(crate) async fn preview_departure_handoffs(
     transaction: &DatabaseTransaction,
     pending: &[space_person_request::Model],
     roster: Vec<member::Model>,
     departing: Uuid,
-    (promotions, catalogs): (
-        &BTreeMap<Uuid, Vec<(Uuid, SpaceRole)>>,
-        &lorebay_messages::Catalogs,
-    ),
+    (promotions, catalogs): (&SpacePromotions, &Catalogs),
 ) -> anyhow::Result<BTreeMap<Uuid, SpacePassingCounts>> {
     let routing = PreviewRouting::read(transaction, pending).await?;
     let mut rosters = SpaceRosters::new();

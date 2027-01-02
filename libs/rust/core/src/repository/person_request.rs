@@ -999,6 +999,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             || model.why.is_set()
             || model.meanwhile.is_set()
             || model.if_no_answer_text.is_set()
+            || model.host_words.is_set()
             || model.options.is_set()
             || model.values.is_set()
         {
@@ -1815,6 +1816,7 @@ fn active_request_hold() -> SelectStatement {
 
 pub(crate) fn folded_request_text(model: &ActiveModel) -> String {
     let mut fields = Vec::new();
+    let host_words = model.host_words.try_as_ref().and_then(Option::as_ref);
     let options = model.options.try_as_ref().and_then(Option::as_ref);
     let values = model.values.try_as_ref().and_then(Option::as_ref);
     match model.kind.try_as_ref().map(String::as_str) {
@@ -1830,14 +1832,15 @@ pub(crate) fn folded_request_text(model: &ActiveModel) -> String {
                 .filter_map(|field| field.try_as_ref().and_then(Option::as_deref))
                 .map(str::to_owned),
             );
-            fields.extend(
-                options
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|option| option["label"].as_str())
-                    .map(str::to_owned),
-            );
+            for key in ["prompt", "why", "meanwhile", "if_no_answer_text"] {
+                push_coded_values(&mut fields, host_words.and_then(|w| w.get(key)));
+            }
+            for option in options.and_then(Value::as_array).into_iter().flatten() {
+                if let Some(label) = option["label"].as_str() {
+                    fields.push(label.to_owned());
+                }
+                push_coded_object_values(&mut fields, option, "label_values");
+            }
         }
         Some("approval") => {
             fields.extend(
@@ -1846,15 +1849,19 @@ pub(crate) fn folded_request_text(model: &ActiveModel) -> String {
                     .filter_map(|field| field.try_as_ref().and_then(Option::as_deref))
                     .map(str::to_owned),
             );
-            fields.extend(
-                values
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|value| [value["name"].as_str(), value["value"].as_str()])
-                    .flatten()
-                    .map(str::to_owned),
-            );
+            for key in ["prompt", "meanwhile"] {
+                push_coded_values(&mut fields, host_words.and_then(|w| w.get(key)));
+            }
+            for value in values.and_then(Value::as_array).into_iter().flatten() {
+                for key in ["name", "value"] {
+                    if let Some(text) = value[key].as_str() {
+                        fields.push(text.to_owned());
+                    }
+                }
+                for key in ["name_values", "value_values"] {
+                    push_coded_object_values(&mut fields, value, key);
+                }
+            }
         }
         Some("result") => {
             fields.extend(model.prompt.try_as_ref().and_then(Option::as_ref).cloned());
@@ -1864,6 +1871,22 @@ pub(crate) fn folded_request_text(model: &ActiveModel) -> String {
         _ => {}
     }
     folded_text(fields.iter().map(|field| Some(field.as_str())))
+}
+
+fn push_coded_values(fields: &mut Vec<String>, entry: Option<&Value>) {
+    if let Some(entry) = entry {
+        push_coded_object_values(fields, entry, "values");
+    }
+}
+
+fn push_coded_object_values(fields: &mut Vec<String>, object: &Value, key: &str) {
+    if let Some(map) = object.get(key).and_then(Value::as_object) {
+        for value in map.values() {
+            if let Some(text) = value.as_str() {
+                fields.push(text.to_owned());
+            }
+        }
+    }
 }
 
 fn achievement_text(values: Option<&Value>) -> Vec<String> {

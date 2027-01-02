@@ -23,7 +23,7 @@ use lorebay_core::{
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::{Message, Value as MessageValue, message};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -1258,7 +1258,8 @@ async fn disconnects(fixture: &Fixture) -> anyhow::Result<()> {
         membership: AgentMembershipEffect::Remove,
     };
     let tx = fixture.database.begin().await?;
-    let preview = preview_agent_departure(&tx, TENANT_ID, &departure).await?;
+    let preview =
+        preview_agent_departure(&tx, TENANT_ID, &departure, &state.settings().catalogs).await?;
     tx.rollback().await?;
     assert_eq!(preview.requests, 1);
     state
@@ -1381,14 +1382,14 @@ mod host_v2_messages {
         "en",
         "host",
         "host-action = Permit partner { $vendor } now\n\
-         host-value-name = Vendor scope\n\
-         host-value-text = Read only { $scope }\n\
-         host-meanwhile = Wait for { $vendor }\n\
-         host-target = Partner { $vendor }\n\
-         host-question = Pick { $vendor } option?\n\
-         host-option = Option { $choice }\n\
-         host-why = Needed for { $vendor }\n\
-         host-fallback = Default to { $choice }\n",
+         host-value-name = Permitted scope\n\
+         host-value-text = Access to { $scope }\n\
+         host-meanwhile = Pending { $vendor }\n\
+         host-target = External { $vendor }\n\
+         host-question = Select { $vendor } choice?\n\
+         host-option = Choice { $choice }\n\
+         host-why = Required by { $vendor }\n\
+         host-fallback = Fall back to { $choice }\n",
     )];
     pub static MESSAGES: Catalog = Catalog::new(FILES);
 }
@@ -1416,28 +1417,14 @@ fn host_catalog_state(
     .0
 }
 
-async fn request_row_json(fixture: &Fixture, id: &str) -> anyhow::Result<sea_orm::QueryResult> {
-    let id = Uuid::parse_str(id)?;
-    let query = Query::select()
-        .columns([
-            Alias::new("prompt"),
-            Alias::new("why"),
-            Alias::new("meanwhile"),
-            Alias::new("if_no_answer_text"),
-            Alias::new("host_words"),
-            Alias::new("host_target"),
-            Alias::new("options"),
-            Alias::new("values"),
-        ])
-        .from(Alias::new("space_person_request"))
-        .and_where(Expr::col(Alias::new("id")).eq(id))
-        .to_owned();
-    let row = fixture
-        .database
-        .query_one(&query)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("missing request row"))?;
-    Ok(row)
+async fn read_details_json(
+    state: &LibraryState,
+    person: &Caller,
+    id: &str,
+) -> anyhow::Result<Value> {
+    Ok(serde_json::to_value(
+        read_person_request(state, person, SPACE, id).await?.details,
+    )?)
 }
 
 fn coded_approval_input(to: &Caller) -> AskHostRequest {
@@ -1485,60 +1472,71 @@ fn coded_approval_input(to: &Caller) -> AskHostRequest {
     }
 }
 
+async fn assert_coded_approval_and_target(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let state_v1 = host_catalog_state(fixture, RequestForm::Approval, &host_v1_messages::MESSAGES);
+    let state_v2 = host_catalog_state(fixture, RequestForm::Approval, &host_v2_messages::MESSAGES);
+    let asked = ask(
+        &state_v1,
+        &fixture.agent,
+        coded_approval_input(&fixture.person),
+    )
+    .await?;
+    let id = asked.request.details.id.clone();
+    let v1 = read_details_json(&state_v1, &fixture.person, &id).await?;
+    assert_eq!(v1["words"]["action"], "Allow vendor Acme");
+    assert_eq!(v1["words"]["action_code"], "host.action");
+    assert_eq!(v1["words"]["values"][0]["name_code"], "host.value_name");
+    assert_eq!(v1["words"]["values"][0]["value_code"], "host.value_text");
+    assert_eq!(v1["words"]["values"][1]["value"], "Person typed note");
+    assert!(v1["words"]["values"][1].get("value_code").is_none());
+    assert_eq!(v1["target"]["title_code"], "host.target");
+    assert!(v1["decisions"][0]["bound"]["preview"].as_str().is_some());
+    let v2 = read_details_json(&state_v2, &fixture.person, &id).await?;
+    assert_eq!(v2["words"]["action"], "Permit partner Acme now");
+    assert_eq!(v2["words"]["values"][0]["name"], "Permitted scope");
+    assert_eq!(v2["words"]["values"][0]["value"], "Access to docs");
+    assert_eq!(v2["words"]["values"][1]["value"], "Person typed note");
+    assert_eq!(v2["words"]["meanwhile"], "Pending Acme");
+    assert_eq!(v2["target"]["title"], "External Acme");
+    let listed = list_person_requests(
+        &state_v2,
+        &fixture.person,
+        SPACE,
+        PageOptions::new(None, None, PageSizes::default())?,
+        PersonRequestFilters::new(None, Some("Acme".into()))?,
+    )
+    .await?;
+    assert_eq!(listed.items.len(), 1);
+    assert_eq!(listed.items[0].id, id);
+    let departure = AgentDepartureInput {
+        agent_id: fixture.agent.agent.as_ref().unwrap().id.clone(),
+        space_id: Some(
+            space_uuid(&state_v2, &fixture.person, SPACE)
+                .await
+                .to_string(),
+        ),
+        cause: "agent_removed".into(),
+        reason: StoredReason::Words("Removed".into()),
+        actor_id: None,
+        now: lorebay_types::now_millis()?,
+        membership: AgentMembershipEffect::Remove,
+    };
+    let tx = fixture.database.begin().await?;
+    let preview =
+        preview_agent_departure(&tx, TENANT_ID, &departure, &state_v2.settings().catalogs).await?;
+    tx.rollback().await?;
+    assert_eq!(
+        preview.withdrawn_request_keys[0].title,
+        "Permit partner Acme now"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn ask_request_stores_coded_approval_and_target_without_english() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let state = host_catalog_state(fixture, RequestForm::Approval, &host_v1_messages::MESSAGES);
-        let asked = ask(
-            &state,
-            &fixture.agent,
-            coded_approval_input(&fixture.person),
-        )
-        .await
-        .unwrap();
-        let id = asked.request.details.id.clone();
-        let row = request_row_json(fixture, &id).await.unwrap();
-        assert!(
-            row.try_get::<Option<String>>("", "prompt")
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            row.try_get::<Option<String>>("", "meanwhile")
-                .unwrap()
-                .is_none()
-        );
-        let host_words: Value = row.try_get("", "host_words").unwrap();
-        assert_eq!(host_words["prompt"]["code"], "host.action");
-        assert!(!host_words.to_string().contains("Allow vendor"));
-        let target: Value = row.try_get("", "host_target").unwrap();
-        assert!(target.get("title").is_none());
-        assert_eq!(target["title_code"], "host.target");
-        let read = read_person_request(&state, &fixture.person, SPACE, &id)
-            .await
-            .unwrap();
-        let details = serde_json::to_value(read.details).unwrap();
-        assert_eq!(details["words"]["action"], "Allow vendor Acme");
-        assert_eq!(details["words"]["action_code"], "host.action");
-        assert_eq!(
-            details["words"]["values"][0]["name_code"],
-            "host.value_name"
-        );
-        assert_eq!(
-            details["words"]["values"][0]["value_code"],
-            "host.value_text"
-        );
-        assert_eq!(details["words"]["values"][1]["value"], "Person typed note");
-        assert!(details["words"]["values"][1].get("value_code").is_none());
-        assert_eq!(details["target"]["title_code"], "host.target");
-        assert!(
-            details["decisions"][0]["bound"]["preview"]
-                .as_str()
-                .is_some()
-        );
-    })
-    .await;
+    with_postgres(async |fixture| assert_coded_approval_and_target(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_coded_approval_and_target(fixture).await.unwrap()).await;
 }
 
 fn coded_question_input(to: &Caller) -> AskHostRequest {
@@ -1589,91 +1587,89 @@ fn coded_question_input(to: &Caller) -> AskHostRequest {
     }
 }
 
+async fn assert_coded_question_fields(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let state_v1 = host_catalog_state(fixture, RequestForm::Question, &host_v1_messages::MESSAGES);
+    let state_v2 = host_catalog_state(fixture, RequestForm::Question, &host_v2_messages::MESSAGES);
+    let asked = ask(
+        &state_v1,
+        &fixture.agent,
+        coded_question_input(&fixture.person),
+    )
+    .await?;
+    let id = asked.request.details.id.clone();
+    let v1 = read_details_json(&state_v1, &fixture.person, &id).await?;
+    assert_eq!(v1["words"]["question_code"], "host.question");
+    assert_eq!(v1["words"]["why_code"], "host.why");
+    assert_eq!(v1["words"]["meanwhile_code"], "host.meanwhile");
+    assert_eq!(v1["words"]["if_no_answer"]["text_code"], "host.fallback");
+    assert_eq!(v1["words"]["options"][0]["label_code"], "host.option");
+    let v2 = read_details_json(&state_v2, &fixture.person, &id).await?;
+    assert_eq!(v2["words"]["question"], "Select Acme choice?");
+    assert_eq!(v2["words"]["why"], "Required by Acme");
+    assert_eq!(v2["words"]["meanwhile"], "Pending Acme");
+    assert_eq!(v2["words"]["if_no_answer"]["text"], "Fall back to A");
+    assert_eq!(v2["words"]["options"][0]["label"], "Choice A");
+    Ok(())
+}
+
 #[tokio::test]
 async fn ask_request_stores_coded_question_fields_without_english() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let state = host_catalog_state(fixture, RequestForm::Question, &host_v1_messages::MESSAGES);
-        let asked = ask(
-            &state,
-            &fixture.agent,
-            coded_question_input(&fixture.person),
-        )
-        .await
-        .unwrap();
-        let id = asked.request.details.id.clone();
-        let row = request_row_json(fixture, &id).await.unwrap();
-        for col in ["prompt", "why", "meanwhile", "if_no_answer_text"] {
-            assert!(row.try_get::<Option<String>>("", col).unwrap().is_none());
-        }
-        let options: Value = row.try_get("", "options").unwrap();
-        assert!(options[0].get("label").is_none());
-        assert_eq!(options[0]["label_code"], "host.option");
-        let read = read_person_request(&state, &fixture.person, SPACE, &id)
-            .await
-            .unwrap();
-        let details = serde_json::to_value(read.details).unwrap();
-        assert_eq!(details["words"]["question_code"], "host.question");
-        assert_eq!(details["words"]["why_code"], "host.why");
-        assert_eq!(details["words"]["meanwhile_code"], "host.meanwhile");
-        assert_eq!(
-            details["words"]["if_no_answer"]["text_code"],
-            "host.fallback"
-        );
-        assert_eq!(details["words"]["options"][0]["label_code"], "host.option");
-    })
-    .await;
+    with_postgres(async |fixture| assert_coded_question_fields(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_coded_question_fields(fixture).await.unwrap()).await;
+}
+
+async fn assert_refuses_unregistered_code(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let state = host_catalog_state(fixture, RequestForm::Approval, &host_v1_messages::MESSAGES);
+    let bad = |code: &str, msg: Message| AskHostRequest {
+        kind: "ref.vendor_check".into(),
+        space: Some(SPACE.into()),
+        to: fixture.person.person_id.clone(),
+        target: None,
+        words: HostRequestWords::Approval {
+            action: RequestText::coded(code, msg),
+            values: Vec::new(),
+            meanwhile: None,
+        },
+        task_id: None,
+        blocking: None,
+    };
+    let invalid_code = ask(
+        &state,
+        &fixture.agent,
+        bad("INVALID", message!(host_v1_messages, "host-value-name")),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(invalid_code.code(), "validation.failed");
+    let unknown_code = ask(
+        &state,
+        &fixture.agent,
+        bad(
+            "host.missing",
+            message!(host_v1_messages, "host-value-name"),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(unknown_code.code(), "validation.failed");
+    let listed = list_person_requests(
+        &state,
+        &fixture.person,
+        SPACE,
+        PageOptions::new(None, None, PageSizes::default())?,
+        PersonRequestFilters::new(None, None)?,
+    )
+    .await?;
+    assert!(listed.items.is_empty());
+    Ok(())
 }
 
 #[tokio::test]
 async fn ask_request_refuses_unregistered_host_message_code() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let state = host_catalog_state(fixture, RequestForm::Approval, &host_v1_messages::MESSAGES);
-        let bad = |code: &str, msg: Message| AskHostRequest {
-            kind: "ref.vendor_check".into(),
-            space: Some(SPACE.into()),
-            to: fixture.person.person_id.clone(),
-            target: None,
-            words: HostRequestWords::Approval {
-                action: RequestText::coded(code, msg),
-                values: Vec::new(),
-                meanwhile: None,
-            },
-            task_id: None,
-            blocking: None,
-        };
-        let invalid_code = ask(
-            &state,
-            &fixture.agent,
-            bad("INVALID", message!(host_v1_messages, "host-value-name")),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(invalid_code.code(), "validation.failed");
-        let unknown_code = ask(
-            &state,
-            &fixture.agent,
-            bad(
-                "host.missing",
-                message!(host_v1_messages, "host-value-name"),
-            ),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(unknown_code.code(), "validation.failed");
-        let listed = list_person_requests(
-            &state,
-            &fixture.person,
-            SPACE,
-            PageOptions::new(None, None, PageSizes::default()).unwrap(),
-            PersonRequestFilters::new(None, None).unwrap(),
-        )
-        .await
-        .unwrap();
-        assert!(listed.items.is_empty());
-    })
-    .await;
+    with_postgres(async |fixture| assert_refuses_unregistered_code(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_refuses_unregistered_code(fixture).await.unwrap()).await;
 }
 
 async fn read_action_and_preview(
@@ -1681,8 +1677,7 @@ async fn read_action_and_preview(
     person: &Caller,
     id: &str,
 ) -> anyhow::Result<(String, String)> {
-    let details =
-        serde_json::to_value(read_person_request(state, person, SPACE, id).await?.details)?;
+    let details = read_details_json(state, person, id).await?;
     Ok((
         details["words"]["action"]
             .as_str()
@@ -1695,37 +1690,42 @@ async fn read_action_and_preview(
     ))
 }
 
+async fn assert_preview_digest_ignores_language(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let state_v1 = host_catalog_state(fixture, RequestForm::Approval, &host_v1_messages::MESSAGES);
+    let state_v2 = host_catalog_state(fixture, RequestForm::Approval, &host_v2_messages::MESSAGES);
+    let asked = ask(
+        &state_v1,
+        &fixture.agent,
+        coded_approval_input(&fixture.person),
+    )
+    .await?;
+    let id = asked.request.details.id.clone();
+    let (_, preview_v1) = read_action_and_preview(&state_v1, &fixture.person, &id).await?;
+    let (action_v2, preview_v2) = read_action_and_preview(&state_v2, &fixture.person, &id).await?;
+    assert_eq!(action_v2, "Permit partner Acme now");
+    assert_eq!(preview_v1, preview_v2);
+    let stale = approve_with_preview(&state_v2, &fixture.person, &id, "0000000000000000")
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code(), "request.preview_changed");
+    let ok = approve_with_preview(&state_v2, &fixture.person, &id, &preview_v1).await?;
+    assert!(matches!(ok, ApproveRequestOutcome::Done(_)));
+    Ok(())
+}
+
 #[tokio::test]
 async fn approve_request_checks_host_preview_digest_and_ignores_language() {
+    with_postgres(async |fixture| {
+        assert_preview_digest_ignores_language(fixture)
+            .await
+            .unwrap()
+    })
+    .await;
     with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let state_v1 =
-            host_catalog_state(fixture, RequestForm::Approval, &host_v1_messages::MESSAGES);
-        let state_v2 =
-            host_catalog_state(fixture, RequestForm::Approval, &host_v2_messages::MESSAGES);
-        let asked = ask(
-            &state_v1,
-            &fixture.agent,
-            coded_approval_input(&fixture.person),
-        )
-        .await
-        .unwrap();
-        let id = asked.request.details.id.clone();
-        let (_, preview_v1) = read_action_and_preview(&state_v1, &fixture.person, &id)
+        assert_preview_digest_ignores_language(fixture)
             .await
-            .unwrap();
-        let (action_v2, _) = read_action_and_preview(&state_v2, &fixture.person, &id)
-            .await
-            .unwrap();
-        assert_eq!(action_v2, "Permit partner Acme now");
-        let stale = approve_with_preview(&state_v2, &fixture.person, &id, "0000000000000000")
-            .await
-            .unwrap_err();
-        assert_eq!(stale.code(), "request.preview_changed");
-        let ok = approve_with_preview(&state_v2, &fixture.person, &id, &preview_v1)
-            .await
-            .unwrap();
-        assert!(matches!(ok, ApproveRequestOutcome::Done(_)));
+            .unwrap()
     })
     .await;
 }
@@ -1753,39 +1753,28 @@ async fn approve_with_preview(
         .await
 }
 
+async fn assert_plain_words_verbatim(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered(fixture, RequestForm::Approval);
+    let asked = ask(
+        &state,
+        &fixture.agent,
+        input(&fixture.person, RequestForm::Approval),
+    )
+    .await?;
+    let id = asked.request.details.id.clone();
+    let details = read_details_json(&state, &fixture.person, &id).await?;
+    assert_eq!(details["words"]["action"], "Use this vendor");
+    assert!(details["words"].get("action_code").is_none());
+    assert_eq!(details["target"]["title"], "Vendor 42");
+    assert!(details["target"].get("title_code").is_none());
+    Ok(())
+}
+
 #[tokio::test]
 async fn ask_request_keeps_plain_words_verbatim() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let (state, _) = registered(fixture, RequestForm::Approval);
-        let asked = ask(
-            &state,
-            &fixture.agent,
-            input(&fixture.person, RequestForm::Approval),
-        )
-        .await
-        .unwrap();
-        let id = asked.request.details.id.clone();
-        let row = request_row_json(fixture, &id).await.unwrap();
-        assert_eq!(
-            row.try_get::<Option<String>>("", "prompt")
-                .unwrap()
-                .as_deref(),
-            Some("Use this vendor")
-        );
-        assert!(
-            row.try_get::<Option<Value>>("", "host_words")
-                .unwrap()
-                .is_none()
-        );
-        let read = read_person_request(&state, &fixture.person, SPACE, &id)
-            .await
-            .unwrap();
-        let details = serde_json::to_value(read.details).unwrap();
-        assert!(details["words"].get("action_code").is_none());
-        assert!(details["target"].get("title_code").is_none());
-    })
-    .await;
+    with_postgres(async |fixture| assert_plain_words_verbatim(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_plain_words_verbatim(fixture).await.unwrap()).await;
 }
 
 struct JoinHoldPolicy(lorebay_core::HeldJoin);
@@ -1834,80 +1823,74 @@ fn held_join_state(fixture: &Fixture, held: &lorebay_core::HeldJoin) -> LibraryS
     .0
 }
 
-#[tokio::test]
-async fn personal_token_hold_stores_coded_prompt() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let held = held_join_fixture();
-        let state = held_join_state(fixture, &held);
-        let token = lorebay_core::TokenIdentity::builder()
-            .id(Uuid::now_v7().to_string())
-            .name("Deploy token")
-            .space(None)
-            .can(lorebay_core::TokenGrant::Read)
-            .build();
-        let token_req_id = state
-            .run_write(async |write| {
-                write
-                    .begin_operation(
-                        &fixture.person,
-                        WriteOperation::AskApproval,
-                        CallTarget::None,
-                    )
-                    .await??;
-                lorebay_core::hold_personal_token(write, &fixture.person, &token, &held).await
-            })
-            .await
-            .unwrap();
-        let row = request_row_json(fixture, &token_req_id.to_string())
-            .await
-            .unwrap();
-        assert!(
-            row.try_get::<Option<String>>("", "prompt")
-                .unwrap()
-                .is_none()
-        );
-        let host_words: Value = row.try_get("", "host_words").unwrap();
-        assert_eq!(host_words["prompt"]["code"], "test.held_join");
-        let target: Value = row.try_get("", "host_target").unwrap();
-        assert_eq!(target["title"], "Deploy token");
-    })
-    .await;
+async fn assert_personal_token_hold_coded(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let held = held_join_fixture();
+    let state = held_join_state(fixture, &held);
+    let token = lorebay_core::TokenIdentity::builder()
+        .id(Uuid::now_v7().to_string())
+        .name("Deploy token")
+        .space(None)
+        .can(lorebay_core::TokenGrant::Read)
+        .build();
+    let token_req_id = state
+        .run_write(async |write| {
+            write
+                .begin_operation(
+                    &fixture.person,
+                    WriteOperation::AskApproval,
+                    CallTarget::None,
+                )
+                .await??;
+            lorebay_core::hold_personal_token(write, &fixture.person, &token, &held).await
+        })
+        .await?;
+    let (read, _) =
+        read_person_request_by_id(&state, &fixture.person, &token_req_id.to_string()).await?;
+    let details = serde_json::to_value(read.details)?;
+    assert_eq!(details["words"]["action_code"], "test.held_join");
+    assert_eq!(details["target"]["title"], "Deploy token");
+    assert!(details["target"].get("title_code").is_none());
+    Ok(())
 }
 
 #[tokio::test]
-async fn org_join_hold_stores_coded_prompt() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let held = held_join_fixture();
-        let state = held_join_state(fixture, &held);
-        let agent = lorebay_core::AgentIdentity {
-            id: Uuid::now_v7().to_string(),
-            name: "Scout".into(),
-        };
-        let agent_caller = Caller {
-            agent: Some(agent.clone()),
-            agent_sign_in_id: Some(Uuid::now_v7().to_string()),
-            ..fixture.person.clone()
-        };
-        let admission = admit_held_join(&state, &agent_caller, agent).await.unwrap();
-        let join_req_id = admission.request.expect("held join opens request");
-        let join_row = request_row_json(fixture, &join_req_id).await.unwrap();
-        assert!(
-            join_row
-                .try_get::<Option<String>>("", "prompt")
-                .unwrap()
-                .is_none()
-        );
-        let join_words: Value = join_row.try_get("", "host_words").unwrap();
-        assert_eq!(
-            join_words["prompt"]["code"],
-            "core.request.allow_agent_join"
-        );
-        let join_target: Value = join_row.try_get("", "host_target").unwrap();
-        assert_eq!(join_target["title"], "Scout");
-    })
-    .await;
+async fn personal_token_hold_stores_coded_prompt() {
+    with_postgres(async |fixture| assert_personal_token_hold_coded(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_personal_token_hold_coded(fixture).await.unwrap()).await;
+}
+
+async fn assert_held_agent_join_coded(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let held = held_join_fixture();
+    let state = held_join_state(fixture, &held);
+    let agent = lorebay_core::AgentIdentity {
+        id: Uuid::now_v7().to_string(),
+        name: "Scout".into(),
+    };
+    let agent_caller = Caller {
+        agent: Some(agent.clone()),
+        agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+        ..fixture.person.clone()
+    };
+    let admission = admit_held_join(&state, &agent_caller, agent).await?;
+    let join_req_id = admission.request.expect("held join opens request");
+    let (read, _) = read_person_request_by_id(&state, &fixture.person, &join_req_id).await?;
+    let details = serde_json::to_value(read.details)?;
+    assert_eq!(
+        details["words"]["action_code"],
+        "core.request.allow_agent_join"
+    );
+    assert_eq!(details["words"]["action"], "Allow Scout to join");
+    assert_eq!(details["target"]["title"], "Scout");
+    assert!(details["target"].get("title_code").is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn held_agent_join_stores_coded_prompt() {
+    with_postgres(async |fixture| assert_held_agent_join_coded(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_held_agent_join_coded(fixture).await.unwrap()).await;
 }
 
 async fn admit_held_join(

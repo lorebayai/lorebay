@@ -1164,7 +1164,7 @@ async fn assert_departure_previews(fix: &Fixture, h: &Harness, rev: &str) {
     let reason = StoredReason::Words("check".into());
     let b = b.cause("agent_removed").reason(reason).actor_id(None);
     let inp = b.now(0).membership(AgentMembershipEffect::Remove).build();
-    let prev = preview_agent_departure(&tx, &p.tenant_id, &inp)
+    let prev = preview_agent_departure(&tx, &p.tenant_id, &inp, &fix.state.settings().catalogs)
         .await
         .unwrap();
     tx.commit().await.unwrap();

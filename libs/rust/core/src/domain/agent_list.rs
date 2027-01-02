@@ -179,6 +179,14 @@ pub struct ResolvedRequestTarget {
     #[schema(required = true)]
     pub short_link: Option<String>,
     pub title: String,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub title_code: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub title_values: Option<serde_json::Map<String, serde_json::Value>>,
     pub version: i64,
 }
 
@@ -1127,6 +1135,8 @@ fn map_resolved_agent_request(
         key: target.key,
         short_link: target.short_link,
         title: target.title,
+        title_code: target.title_code,
+        title_values: target.title_values,
         version: target.version.unwrap_or(1),
     });
     let asker = match item.asker {

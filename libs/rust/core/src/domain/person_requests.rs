@@ -542,7 +542,8 @@ fn decode_request_text(
     match text {
         crate::RequestText::Plain(plain) => Ok(DecodedText::plain(plain)),
         crate::RequestText::Coded { code, words } => {
-            let stored = StoredText::validate(catalogs, &code, &words, field)?;
+            let stored = StoredText::validate(catalogs, &code, &words, field)
+                .map_err(|error| PersonRequestError::Internal(anyhow::anyhow!("{error}")))?;
             Ok(DecodedText::coded(&stored, catalogs))
         }
     }
