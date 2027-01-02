@@ -127,6 +127,7 @@ export type FileInputProps = FileInputSharedProps &
         size?: "desktop" | "phone";
         fallbackAppearance?: "hollow" | "filled";
         emptyAction?: ReactNode;
+        hideRemove?: boolean;
         renderAdjust?: (preview: FileInputPreview) => ReactNode;
       }
     | {
@@ -135,6 +136,7 @@ export type FileInputProps = FileInputSharedProps &
         size?: "desktop" | "phone";
         fallbackAppearance?: never;
         emptyAction?: never;
+        hideRemove?: never;
         renderAdjust?: never;
       }
   );
@@ -309,6 +311,7 @@ export function FileInput({
   onFocusCapture,
   size,
   emptyAction,
+  hideRemove = false,
   renderAdjust,
   ...props
 }: FileInputProps) {
@@ -737,7 +740,7 @@ export function FileInput({
                   <p className={styles.person} id={labelId}>
                     {label}
                   </p>
-                  <div className={styles.actions}>
+                  <div className={styles.actions} data-actions="">
                     <FileInputTrigger
                       ref={primaryAction}
                       render={
@@ -773,7 +776,7 @@ export function FileInput({
                     {ready && image && src && !state.disabled
                       ? renderAdjust?.({ image, src })
                       : null}
-                    {ready && remove}
+                    {ready && !hideRemove && remove}
                     {!ready && !uploading && !state.disabled && emptyAction}
                   </div>
                   {(!message || over) && hint}

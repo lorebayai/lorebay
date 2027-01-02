@@ -41,6 +41,7 @@ export function ProfilePhotoEditor({
   container,
   save,
   onSave,
+  onRetry,
   onClose,
   finalFocus,
 }: {
@@ -52,6 +53,7 @@ export function ProfilePhotoEditor({
   container: HTMLElement;
   save?: ProfileSave;
   onSave: (file: File | null) => void;
+  onRetry?: () => void;
   onClose: () => void;
   finalFocus: () => HTMLElement | null;
 }) {
@@ -178,7 +180,9 @@ export function ProfilePhotoEditor({
   const canRetry =
     save?.state === "error" &&
     Boolean(save.retryable) &&
-    (lastSubmitted?.kind === "upload" || displayedSelected instanceof File);
+    (Boolean(onRetry) ||
+      lastSubmitted?.kind === "upload" ||
+      displayedSelected instanceof File);
 
   return (
     <Dialog
@@ -230,6 +234,7 @@ export function ProfilePhotoEditor({
             </div>
           ) : (
             <FileInput
+              className={styles.photoInput}
               label={name}
               labels={photoLabels}
               fallbackAppearance="filled"
@@ -237,6 +242,9 @@ export function ProfilePhotoEditor({
               value={displayedSelected}
               disabled={saving}
               size={compact ? "phone" : "desktop"}
+              hideRemove={Boolean(
+                photo && !(displayedSelected instanceof File),
+              )}
               progress={isUploading ? (save.progress ?? 0) : undefined}
               indeterminate={
                 isUploading
@@ -253,6 +261,7 @@ export function ProfilePhotoEditor({
                             ? displayedSelected
                             : undefined;
                       if (file) onSave(file);
+                      else onRetry?.();
                     }
                   : undefined
               }

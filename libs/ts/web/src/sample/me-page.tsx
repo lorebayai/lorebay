@@ -696,6 +696,17 @@ export function ProfileStory({
             onPanelChange={closeOrOpen}
             onSaveField={commitField}
             onSavePhoto={savePhoto}
+            onRetryPhoto={
+              scenario === "photo-network" || scenario === "photo-error"
+                ? () => {
+                    setSave({
+                      field: "photo",
+                      state: "saving",
+                      progress: 0.62,
+                    });
+                  }
+                : undefined
+            }
             exportHref={profileExportHref()}
             downloadRefusal={downloadRefusal}
             deletionRefusal={

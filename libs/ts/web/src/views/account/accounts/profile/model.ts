@@ -250,6 +250,7 @@ type ProfileState =
       onDismissZoneOffer: (zone: string) => void;
       onSaveField: (field: ProfileField, value: string) => void;
       onSavePhoto?: (file: File | null) => void;
+      onRetryPhoto?: () => void;
       /** The photo server's maximum file size in bytes. Defaults to 5,000,000 bytes. */
       photoMaxSize?: number;
       exportHref?: string;

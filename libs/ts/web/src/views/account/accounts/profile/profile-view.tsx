@@ -977,6 +977,13 @@ export function ProfileView(props: ProfileViewProps) {
                 if (lifecycle.open && photo?.state === "ready")
                   photo.onSavePhoto?.(file);
               }}
+              onRetry={
+                photo?.state === "ready" && photo.onRetryPhoto
+                  ? () => {
+                      if (lifecycle.open) photo.onRetryPhoto?.();
+                    }
+                  : undefined
+              }
               onClose={() => {
                 if (
                   lifecycle.open &&
