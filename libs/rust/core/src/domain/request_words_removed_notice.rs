@@ -1,4 +1,5 @@
-use lorebay_messages::Catalogs;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
@@ -7,14 +8,13 @@ use super::person_request_list::effective_requests;
 use super::request_decide::live_database_now;
 use super::request_reads::conceals_request_details;
 use super::space_access::{
-    READ_ROLES, check_space_unlocked, read_operation_allowed, require_active_person,
-    token_outside_space,
+    READ_ROLES, readable_space_roles, require_active_person, token_outside_space,
 };
 use super::stored::require_stored_id;
 use crate::entity::space_person_request;
-use crate::repository::PersonRequestRepository;
+use crate::repository::{PersonRequestRepository, SpaceRepository};
 use crate::{
-    CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, PersonRequestError,
+    Allowance, CallContext, CallOperation, CallTarget, Caller, LibraryState, PersonRequestError,
     SpaceAccessError, TargetKind, TenantError, require_live_tenant,
 };
 
@@ -46,10 +46,9 @@ pub async fn claim_words_removed_notices(
     state
         .run_write(async |write| {
             write.begin_server_operation()?;
-            let catalogs = write.handle().catalogs();
             let result = claim_locked(
                 state,
-                (write.transaction(), catalogs),
+                write.transaction(),
                 caller,
                 (tenant_id, agent_id),
                 &candidate_ids,
@@ -63,7 +62,7 @@ pub async fn claim_words_removed_notices(
 
 async fn claim_locked(
     state: &LibraryState,
-    (tx, catalogs): (&DatabaseTransaction, &Catalogs),
+    tx: &DatabaseTransaction,
     caller: &Caller,
     (tenant_id, agent_id): (Uuid, Uuid),
     candidate_ids: &[Uuid],
@@ -75,9 +74,7 @@ async fn claim_locked(
     }
     let now = live_database_now(tx).await?;
     let effective = effective_requests(tx, &locked, now).await?;
-    let concealed = conceals_request_details(state, tx, caller).await?;
-    let read_handle = OperationHandle::Read(tx, catalogs);
-    let mut sentences = Vec::new();
+    let mut open_candidates = Vec::new();
     let mut clear_ids = Vec::new();
     for row in effective {
         if !row.words_removed_notice_pending
@@ -86,11 +83,16 @@ async fn claim_locked(
         {
             continue;
         }
-        let Some(number) = open_removed_question_number(&row) else {
-            clear_ids.push(row.id);
-            continue;
-        };
-        if !concealed && can_read_notice(state, read_handle, caller, &row).await? {
+        match open_removed_question_number(&row) {
+            Some(number) => open_candidates.push((row, number)),
+            None => clear_ids.push(row.id),
+        }
+    }
+    let mut sentences = Vec::new();
+    if !open_candidates.is_empty() && !conceals_request_details(state, tx, caller).await? {
+        for (row, number) in
+            readable_candidates(state, tx, caller, tenant_id, open_candidates).await?
+        {
             sentences.push(removed_question_sentence(number));
             clear_ids.push(row.id);
         }
@@ -122,51 +124,112 @@ fn open_removed_question_number(row: &space_person_request::Model) -> Option<i64
         .flatten()
 }
 
-async fn can_read_notice(
+async fn readable_candidates(
     state: &LibraryState,
-    read_handle: OperationHandle<'_>,
+    tx: &DatabaseTransaction,
     caller: &Caller,
-    row: &space_person_request::Model,
-) -> Result<bool, PersonRequestError> {
-    let tx = read_handle.transaction();
-    if let Some(space_id) = row.space_id {
-        let space = space_id.to_string();
-        match check_space_unlocked(
-            OperationAccess::Read(read_handle),
-            caller,
-            &space,
-            READ_ROLES,
-        )
-        .await
-        {
-            Ok(_) => {}
-            Err(SpaceAccessError::Database(error)) => return Err(error.into()),
-            Err(SpaceAccessError::Internal(error)) => return Err(error.into()),
-            Err(SpaceAccessError::Tenant(TenantError::Database(error))) => {
-                return Err(error.into());
-            }
-            Err(SpaceAccessError::Tenant(TenantError::Internal(error))) => {
-                return Err(error.into());
-            }
-            Err(_) => return Ok(false),
-        }
-        if !read_operation_allowed(tx, state, caller, CallTarget::Space(&space), "get_request")
+    tenant_id: Uuid,
+    open_candidates: Vec<(space_person_request::Model, i64)>,
+) -> Result<Vec<(space_person_request::Model, i64)>, PersonRequestError> {
+    let space_ids: Vec<Uuid> = open_candidates
+        .iter()
+        .filter_map(|(row, _)| row.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let live_space_ids: Vec<Uuid> = if space_ids.is_empty() {
+        Vec::new()
+    } else {
+        SpaceRepository::builder()
+            .connection(tx)
+            .build()
+            .live_by_ids_in_tenant(tenant_id, space_ids)
             .await?
-        {
-            return Ok(false);
-        }
-    } else if token_outside_space(tx, caller, None).await?.is_some() {
-        return Ok(false);
+            .into_iter()
+            .map(|space| space.id)
+            .collect()
+    };
+    let roles = if live_space_ids.is_empty() {
+        HashMap::new()
+    } else {
+        readable_space_roles(tx, caller, &live_space_ids).await?
+    };
+    let outside_token_ok = if open_candidates.iter().any(|(row, _)| row.space_id.is_none()) {
+        token_outside_space(tx, caller, None).await?.is_none()
+    } else {
+        false
+    };
+    let accessible: Vec<_> = open_candidates
+        .into_iter()
+        .filter(|(row, _)| match row.space_id {
+            Some(space_id) => roles
+                .get(&space_id)
+                .is_some_and(|role| READ_ROLES.contains(role)),
+            None => outside_token_ok,
+        })
+        .collect();
+    if accessible.is_empty() {
+        return Ok(Vec::new());
     }
-    let request_id = row.id.to_string();
-    Ok(read_operation_allowed(
-        tx,
-        state,
-        caller,
-        CallTarget::Object(TargetKind::Request, &request_id),
-        "get_request",
-    )
-    .await?)
+    filter_by_policy_batch(state, tx, caller, accessible).await
+}
+
+async fn filter_by_policy_batch(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    accessible: Vec<(space_person_request::Model, i64)>,
+) -> Result<Vec<(space_person_request::Model, i64)>, PersonRequestError> {
+    let space_strs: Vec<(Uuid, String)> = accessible
+        .iter()
+        .filter_map(|(row, _)| row.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|id| (id, id.to_string()))
+        .collect();
+    let request_strs: Vec<(Uuid, String)> = accessible
+        .iter()
+        .map(|(row, _)| (row.id, row.id.to_string()))
+        .collect();
+    let mut calls = Vec::with_capacity(space_strs.len() + request_strs.len());
+    for (_, space) in &space_strs {
+        calls.push(
+            CallContext::builder()
+                .caller(caller)
+                .operation(CallOperation::Read("get_request"))
+                .target(CallTarget::Space(space))
+                .build(),
+        );
+    }
+    for (_, request) in &request_strs {
+        calls.push(
+            CallContext::builder()
+                .caller(caller)
+                .operation(CallOperation::Read("get_request"))
+                .target(CallTarget::Object(TargetKind::Request, request))
+                .build(),
+        );
+    }
+    let allowances = state.allow_caller_policy_batch(tx, &calls).await?;
+    let (space_answers, request_answers) = allowances.split_at(space_strs.len());
+    let allowed_spaces: HashSet<Uuid> = space_strs
+        .iter()
+        .zip(space_answers)
+        .filter_map(|((id, _), answer)| matches!(answer, Allowance::Allowed).then_some(*id))
+        .collect();
+    let allowed_requests: HashSet<Uuid> = request_strs
+        .iter()
+        .zip(request_answers)
+        .filter_map(|((id, _), answer)| matches!(answer, Allowance::Allowed).then_some(*id))
+        .collect();
+    Ok(accessible
+        .into_iter()
+        .filter(|(row, _)| {
+            row.space_id
+                .is_none_or(|space_id| allowed_spaces.contains(&space_id))
+                && allowed_requests.contains(&row.id)
+        })
+        .collect())
 }
 
 fn removed_question_sentence(number: i64) -> String {
