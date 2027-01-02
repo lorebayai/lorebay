@@ -80,6 +80,7 @@ import {
 import css from "./entry-editor.module.css";
 
 const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
+const isolate = (value: string) => `\u2068${value}\u2069`;
 const summaryMaxLength = 120;
 const summaryWarnLength = 100;
 function normalizeTitle(value: string) {
@@ -497,8 +498,13 @@ export function EntryEditor({
   const [namingFolder, setNamingFolder] = useState(namesFolder);
   const baseOptions = availableFolders.map((item) =>
     typeof item === "string"
-      ? { key: item, label: item, path: undefined }
-      : { key: optionKey(item.path), label: item.label, path: item.path },
+      ? { key: item, label: item, name: undefined, path: undefined }
+      : {
+          key: optionKey(item.path),
+          label: item.label,
+          name: item.name,
+          path: item.path,
+        },
   );
   const folderOptions = [
     ...baseOptions,
@@ -507,7 +513,12 @@ export function EntryEditor({
         (name) =>
           !baseOptions.some((option) => option.label === name && !option.path),
       )
-      .map((name) => ({ key: `custom:${name}`, label: name, path: undefined })),
+      .map((name) => ({
+        key: `custom:${name}`,
+        label: name,
+        name: undefined,
+        path: undefined,
+      })),
   ];
   const labelCounts = new Map<string, number>();
   for (const option of folderOptions) {
@@ -519,6 +530,12 @@ export function EntryEditor({
       ? optionKey(draft.folderPath)
       : (folderOptions.find((option) => option.label === draft.folder)?.key ??
         draft.folder);
+  const selectedOption = folderOptions.find(
+    (option) => option.key === selectedFolderKey,
+  );
+  const selectedFolderName =
+    selectedOption?.name ?? draft.folder.split(" / ").at(-1) ?? draft.folder;
+  const fullFolderLabel = selectedOption?.label ?? draft.folder;
   const attachmentInput = useRef<HTMLInputElement>(null);
   const optionsTrigger = useRef<HTMLButtonElement>(null);
   const placementId = useId();
@@ -687,13 +704,23 @@ export function EntryEditor({
           }
         >
           <SelectValue placeholder={t("web.library.editor.folderPlaceholder")}>
-            {namingFolder
-              ? t("web.library.editor.newFolderOption")
-              : draft.folder.trim()
-                ? creating
-                  ? t("web.library.editor.folderIn", { folder: draft.folder })
-                  : draft.folder
-                : undefined}
+            {namingFolder ? (
+              t("web.library.editor.newFolderOption")
+            ) : draft.folder.trim() ? (
+              <span
+                title={
+                  fullFolderLabel !== selectedFolderName
+                    ? isolate(fullFolderLabel)
+                    : undefined
+                }
+              >
+                {creating
+                  ? t("web.library.editor.folderIn", {
+                      folder: selectedFolderName,
+                    })
+                  : selectedFolderName}
+              </span>
+            ) : undefined}
           </SelectValue>
         </SelectTrigger>
         <SelectContent className={css.sheetInset}>

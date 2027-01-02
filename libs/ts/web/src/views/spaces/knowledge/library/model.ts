@@ -291,6 +291,7 @@ export function knowledgeLinks(
 export interface KnowledgeFolderOption {
   path: readonly string[];
   label: string;
+  name?: string;
 }
 
 export function knowledgeFolderOptions(
@@ -309,12 +310,15 @@ export function knowledgeFolderOptions(
         const nextPath = [...path, child.id];
         const names = [...ancestors, child.name];
         return [
-          { path: nextPath, label: names.join(" / ") },
+          { path: nextPath, label: names.join(" / "), name: child.name },
           ...options(child, nextPath, names),
         ];
       });
   }
-  return [{ path: [], label: root.name }, ...options(root, [], [])];
+  return [
+    { path: [], label: root.name, name: root.name },
+    ...options(root, [], []),
+  ];
 }
 
 export function entryCount(folder: Folder) {

@@ -59,6 +59,8 @@ Stories in Storybook
 - Changed since opened · keep my draft
 - Publish confirmation
 - Non-Latin combining marks
+- Nested folder picker
+- Nested folder picker on a phone
 
 ## Editor on a phone
 

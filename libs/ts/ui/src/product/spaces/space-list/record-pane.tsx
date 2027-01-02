@@ -33,6 +33,10 @@ import {
   DialogTitle,
 } from "../../../primitives/dialog";
 import { IconButton } from "../../../primitives/icon-button";
+import {
+  scrollFadeClass,
+  useBlockScrollFade,
+} from "../../../primitives/scroll-area";
 import css from "./space-list.module.css";
 
 export function RecordLayout({
@@ -286,9 +290,11 @@ export function Modal({
   question?: boolean;
 }) {
   const t = useTranslations();
+  const bodyFadeRef = useBlockScrollFade(Boolean(scrollBody && children));
   const body = children && (
     <div
-      className={css.modalBody}
+      ref={bodyFadeRef}
+      className={cx(css.modalBody, scrollBody && scrollFadeClass)}
       role={scrollBody ? "region" : undefined}
       aria-label={
         scrollBody ? t("ui.spaceParts.recordPane.details") : undefined
