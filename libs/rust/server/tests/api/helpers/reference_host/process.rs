@@ -217,6 +217,24 @@ pub(crate) fn ensure_example_built() -> Result<PathBuf> {
                             .success(),
                         "reference host build failed"
                     );
+                    let metadata = BuildCommand::new("cargo")
+                        .args([
+                            "metadata",
+                            "--locked",
+                            "--offline",
+                            "--no-deps",
+                            "--format-version",
+                            "1",
+                            "--manifest-path",
+                        ])
+                        .arg(root.join("Cargo.toml"))
+                        .output()?;
+                    ensure!(metadata.status.success(), "reference host metadata failed");
+                    let metadata: Value = serde_json::from_slice(&metadata.stdout)?;
+                    let target = metadata["target_directory"]
+                        .as_str()
+                        .context("missing Cargo target directory")?;
+                    return Ok(Path::new(target).join("debug/examples/reference_host"));
                 }
                 let exe = env::current_exe().context("test binary path")?;
                 exe.ancestors()
