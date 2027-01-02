@@ -3772,8 +3772,11 @@ components:
   task-review-quote-phone: {size: 1.6875rem, typography: "600 var(--task-review-quote-phone-size)/1.15 var(--font-fraunces)"}
   task-review-quote-phone-long: {size: 1.4375rem, typography: "600 var(--task-review-quote-phone-long-size)/1.2 var(--font-fraunces)"}
   task-review-check-title: {size: 2.125rem, typography: "600 var(--task-review-check-title-size)/1.16 var(--font-fraunces)"}
+  task-review-check-title-long: {size: 1.625rem, typography: "600 var(--task-review-check-title-long-size)/1.2 var(--font-fraunces)"}
   task-review-check-title-wide: {size: 2.5rem, typography: "600 var(--task-review-check-title-wide-size)/1.14 var(--font-fraunces)"}
+  task-review-check-title-wide-long: {size: 1.875rem, typography: "600 var(--task-review-check-title-wide-long-size)/1.18 var(--font-fraunces)"}
   task-review-check-title-phone: {size: 1.75rem, typography: "600 var(--task-review-check-title-phone-size)/1.18 var(--font-fraunces)"}
+  task-review-check-title-phone-long: {size: 1.375rem, typography: "600 var(--task-review-check-title-phone-long-size)/1.22 var(--font-fraunces)"}
   task-review-evidence-mono: {size: 0.9375rem, typography: "400 var(--task-review-evidence-mono-size)/1.55 var(--font-ibm-plex-mono)"}
   task-review-field-text: {size: 1rem, typography: "400 var(--task-review-field-text-size)/1.5 var(--font-instrument-sans)"}
   task-review-count: {size: 1.625rem, typography: "600 var(--task-review-count-size)/1.1 var(--font-fraunces)"}
