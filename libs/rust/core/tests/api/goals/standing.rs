@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use chrono::DateTime;
 use lorebay_core::{
     Caller, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm,
     GoalError, GoalHealthValue, GoalHistoryInput, GoalOutline, GoalOutlineContent,
@@ -21,7 +22,7 @@ use super::findings::{fail, pass};
 use super::health::tick;
 use super::pursuit::{at, clocked, drop_key, pursue, read, release};
 use super::rounds::{round_input, send_round};
-use super::updates::{report, send};
+use super::updates::{Zone, report, send};
 use super::{databases, input};
 use crate::helpers::{Fixture, Gates, SPACE, page, target, wait_for_events};
 use crate::request_reads::RequestReadExt;
@@ -887,6 +888,41 @@ async fn assert_period_1_split_ten(state: &LibraryState, person: &Caller) {
 }
 
 #[tokio::test]
+async fn list_goals_returns_open_period_bounded_in_the_owners_time_zone() {
+    databases(async |f| {
+        f.space().await;
+        let set = DateTime::parse_from_rfc3339("2027-03-10T03:00:00Z").unwrap();
+        let state = f.state_with(Gates {
+            clock: Some(Arc::new(StepClock::at(SystemTime::from(set)))),
+            person_time_zones: Some(Arc::new(Zone("America/New_York"))),
+            ..Gates::default()
+        });
+        let mut goal = input();
+        goal.due.clear();
+        goal.period = Some("week".into());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, goal).await)
+            .await
+            .unwrap();
+        let listed = list_goals(&state, &f.person, SPACE, GoalQuery::default(), page())
+            .await
+            .unwrap();
+        let summary = serde_json::to_value(&listed.items[0]).unwrap();
+        // Set on March 9 in New York, and the clocks spring forward before the due day.
+        assert_eq!(
+            summary["standing"]["current"],
+            serde_json::json!({
+                "number": 1,
+                "starts_at": "2027-03-10T03:00:00.000Z",
+                "due_at": "2027-03-17T03:59:59.999Z",
+                "zone": "America/New_York",
+            })
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn dropping_standing_goals_preserves_due_boundaries_and_folds_future_periods() {
     for run_tick in [true, false] {
         databases(async |f| {
@@ -922,13 +958,24 @@ async fn dropping_standing_goals_preserves_due_boundaries_and_folds_future_perio
         })
         .await;
     }
+}
+
+#[tokio::test]
+async fn dropping_an_updated_period_ends_it_early_and_folds_it() {
     databases(async |f| {
         let (state, clock) = setup(f).await;
         pursue(&state, &f.agent, "G-1").await.unwrap();
         send(&state, &f.agent, report(GoalHealthValue::OnTrack))
             .await
             .unwrap();
+        let standing = read(&state, &f.person, "G-1").await.standing.unwrap();
+        assert!(
+            standing.current.is_some(),
+            "an update leaves the period open"
+        );
         drop_key(&state, &f.person, "G-1").await;
+        let standing = read(&state, &f.person, "G-1").await.standing.unwrap();
+        assert!(standing.current.is_none());
         let history = super::history::history(&state, &f.person, None).await;
         assert_eq!(history.items.len(), 1);
         assert!(history.items[0].heading.ended_at.unwrap() < history.items[0].heading.due_at);

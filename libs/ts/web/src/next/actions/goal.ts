@@ -8,6 +8,7 @@ import {
 import {
   getGoalHistory,
   getGoalPage,
+  makeGoalStanding,
   recordFinding,
   reportFindingUpload,
   setGoal,
@@ -287,13 +288,33 @@ export async function notYetGoalAction(
   });
 }
 
+const makeStandingSchema = target.extend({
+  period: makeGoalStanding.input.shape.period,
+  idempotencyKey: id,
+});
+
+export async function makeGoalStandingAction(
+  input: z.input<typeof makeStandingSchema>,
+): Promise<ActionResult<{ done: true }>> {
+  const parsed = makeStandingSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...body } = parsed.data;
+  return runGoalAction(async () => {
+    await call(makeGoalStanding, body, { idempotencyKey });
+    return { done: true as const };
+  });
+}
+
 const setGoalActionSchema = setGoalInput.extend({
   namespace: z.uuid(),
   space: z.uuid(),
   idempotencyKey: z.uuidv7(),
   title: z.string().trim().min(1),
   outcome: z.string().trim().min(1),
-  due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
+  due: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/u)
+    .optional(),
 });
 
 export type SetGoalActionInput = z.input<typeof setGoalActionSchema>;

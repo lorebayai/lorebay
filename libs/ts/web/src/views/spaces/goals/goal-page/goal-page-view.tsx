@@ -92,7 +92,10 @@ export interface GoalPageViewProps extends SceneNavigation {
   spaceName?: string;
   backHref?: string;
   dateLabel?: string;
+  /** The day an open period's successor starts, as shown. */
+  repeatsOn?: string;
   periods?: readonly StandingPeriod[];
+  periodUnit?: string;
   tasksCount?: number;
   readyInfo?: GoalReadyInfo;
   liveSpendLines?: readonly string[];
@@ -115,7 +118,12 @@ export interface GoalPageViewProps extends SceneNavigation {
   commentCount?: number;
   onComments?: () => void;
   menu?: readonly {
-    id?: "copy_link" | "copy_done_condition" | "open_live_view" | "history";
+    id?:
+      | "copy_link"
+      | "copy_done_condition"
+      | "open_live_view"
+      | "history"
+      | "make_repeat";
     label: string;
     run: () => void;
   }[];
@@ -630,6 +638,7 @@ function GoalPage(input: GoalPageViewProps) {
           date: dueFormat.monthDay(due.date),
         })
       : undefined);
+  const periodUnit = props.periodUnit ?? "week";
   const recentPeriods = periods?.slice(-8) ?? [];
   const periodsHeld = recentPeriods.filter(
     ({ outcome }) => outcome === "held",
@@ -656,7 +665,7 @@ function GoalPage(input: GoalPageViewProps) {
 
   const earlierWeeksFold = hasPeriods && periods && (
     <GoalFold
-      title={t("web.goalPages.page.earlierWeeksFold")}
+      title={t("web.goalPages.page.earlierWeeksFold", { unit: periodUnit })}
       count={periods.length}
       open={openFolds.periods}
       onOpenChange={(open) => {
@@ -784,6 +793,23 @@ function GoalPage(input: GoalPageViewProps) {
   );
   const phoneDateText = dateText?.replace(/^(Due|Every) /u, (match) =>
     match.toLowerCase(),
+  );
+  const phoneStatus = !props.repeatsOn ? (
+    <>
+      {status.word}
+      {phoneDateText ? `, ${phoneDateText}` : ""}
+    </>
+  ) : hasPeriods ? (
+    t.rich("web.goalPages.page.statusAgain", {
+      status: () => status.word,
+      date: props.repeatsOn,
+    })
+  ) : (
+    t.rich("web.goalPages.page.statusRepeats", {
+      status: () => status.word,
+      code: periodUnit,
+      date: props.repeatsOn,
+    })
   );
   const statusAdditionalBlock = status.additional && (
     <div className={css.additionalReasons}>
@@ -985,13 +1011,13 @@ function GoalPage(input: GoalPageViewProps) {
                     <GoalPeriods periods={periods} phone />
                     <h2>
                       {t("web.goalPages.page.periodsPhoneSummary", {
+                        unit: periodUnit,
                         held: periodsHeld,
                         total: periodsTotal,
                       })}
                     </h2>
                     <p data-tone={status.tone === "off" ? "off" : undefined}>
-                      {status.word}
-                      {phoneDateText ? `, ${phoneDateText}` : ""}
+                      {phoneStatus}
                     </p>
                     {isWarningTone && status.reason && <p>{status.reason}</p>}
                     {statusAdditionalBlock}
@@ -1005,19 +1031,11 @@ function GoalPage(input: GoalPageViewProps) {
                   <>
                     <GoalProgressRing states={pipStates} />
                     <h2 data-long={title.length > 40 || undefined}>
-                      {title.length > 40 ? (
-                        title
-                      ) : (
-                        <>
-                          {status.word}
-                          {phoneDateText ? `, ${phoneDateText}` : ""}
-                        </>
-                      )}
+                      {title.length > 40 ? title : phoneStatus}
                     </h2>
                     {title.length > 40 && (
                       <p data-tone={status.tone === "off" ? "off" : undefined}>
-                        {status.word}
-                        {phoneDateText ? `, ${phoneDateText}` : ""}
+                        {phoneStatus}
                       </p>
                     )}
                     {status.reason && (
@@ -1159,14 +1177,13 @@ function GoalPage(input: GoalPageViewProps) {
               {receiptBlock}
               {hasPeriods && periods && (
                 <>
-                  {!status.reason && (
-                    <p className={css.statusReason}>
-                      {t("web.goalPages.page.periodsGoodSummary", {
-                        held: periodsHeld,
-                        total: periodsTotal,
-                      })}
-                    </p>
-                  )}
+                  <p className={css.statusReason}>
+                    {t("web.goalPages.page.periodsGoodSummary", {
+                      unit: periodUnit,
+                      held: periodsHeld,
+                      total: periodsTotal,
+                    })}
+                  </p>
                   <GoalPeriods periods={periods} phone={false} />
                 </>
               )}

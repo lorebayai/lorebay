@@ -580,6 +580,17 @@ export const OfferDialogPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const RepeatDialog: Story = {
+  name: "Make a goal repeat",
+  args: { state: "repeat-dialog" },
+};
+
+export const RepeatDialogPhone: Story = {
+  name: "Make a goal repeat on a phone",
+  args: { state: "repeat-dialog", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const EditDialog: Story = {
   name: "Edit goal",
   args: { state: "edit-dialog" },
