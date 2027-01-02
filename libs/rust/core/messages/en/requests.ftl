@@ -373,3 +373,6 @@ core-validation-failed-hand-off-no-deciders = Nobody else may decide this reques
 core-validation-failed-hand-off-deciders = Choose someone who may decide this request: { $people }.
 core-validation-failed-hand-off-deciders-more = Choose someone who may decide this request: { $people }, and { $count } more.
 request-form-words-removed = Question removed · { $asker } needs to ask again
+request-words-removed =
+    .title = Question removed
+request-agent-words-removed = Nothing was recorded. { $request }'s words were removed, so { $asker } needs to ask again.

@@ -2564,3 +2564,80 @@ async fn ask_approval_hides_file_when_get_file_is_denied() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn erased_held_pick_projects_open_before_settlement() {
+    with_postgres(async |fixture| erased_held_pick_pre_job_reads(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| erased_held_pick_pre_job_reads(fixture).await.unwrap()).await;
+}
+
+async fn erased_held_pick_pre_job_reads(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let holder = browser(&fixture.person);
+    let asked = hold_question(fixture, &holder).await?;
+    let id = &asked.request.details.id;
+    let task_id = serde_json::to_value(&asked.request)?["task"]["task_id"]
+        .as_str()
+        .context("task id")?
+        .to_owned();
+    let words = serde_json::to_value(asked.request.details.words.as_ref().unwrap())?;
+    let option = words["options"][0]["id"].as_str().unwrap();
+    answer(
+        fixture,
+        &holder,
+        id,
+        json!({"option": option, "hold": true}),
+    )
+    .await?;
+    super::relays::erase_question_field(fixture, &fixture.state, id, "options.1.label").await;
+    backdate(fixture, id).await?;
+
+    let read = read_person_request(&fixture.state, &holder, SPACE, id).await?;
+    assert_eq!(read.details.status, PersonRequestStatus::Pending);
+    assert!(read.details.resolution.is_none());
+    assert_eq!(read.details.hold.as_ref().unwrap().state, "taken_back");
+
+    assert_erased_pre_job_lists(fixture, &holder, id).await?;
+    let task =
+        lorebay_core::read_task_by_id(&fixture.state, &fixture.agent, &task_id, None).await?;
+    assert_eq!(task.task.state.as_str(), "waiting");
+    Ok(())
+}
+
+async fn assert_erased_pre_job_lists(
+    fixture: &Fixture,
+    holder: &Caller,
+    id: &str,
+) -> anyhow::Result<()> {
+    let waiting = list_waiting_requests(
+        &fixture.state,
+        holder,
+        page(),
+        WaitingRequestFilters::default(),
+        Some("UTC"),
+    )
+    .await?;
+    assert!(waiting.items.iter().any(|item| item.id == id));
+    assert_eq!(waiting.head.as_ref().unwrap().total, 1);
+    assert!(waiting.resolved.as_ref().is_none_or(Vec::is_empty));
+
+    let list = |status| async move {
+        list_person_requests(
+            &fixture.state,
+            holder,
+            SPACE,
+            page(),
+            PersonRequestFilters::new(Some(status), None)?,
+        )
+        .await
+    };
+    let pending = list(PersonRequestStatus::Pending).await?;
+    assert!(
+        pending
+            .items
+            .iter()
+            .any(|item| item.id == id && item.status == PersonRequestStatus::Pending)
+    );
+    assert!(list(PersonRequestStatus::Resolved).await?.items.is_empty());
+    Ok(())
+}

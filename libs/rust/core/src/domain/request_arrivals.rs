@@ -1749,7 +1749,12 @@ async fn apply_due_holds(
     let mut picked = HashSet::new();
     for pick in due {
         if pick.hold.kind == "pick" {
-            picked.insert(pick.hold.request_id);
+            if !requests
+                .get(&pick.hold.request_id)
+                .is_some_and(|row| row.kind == "question" && row.words_removed)
+            {
+                picked.insert(pick.hold.request_id);
+            }
         } else if let Some(row) = requests.get_mut(&pick.hold.request_id) {
             apply_due_void(row, pick.hold.holder_person_id);
             if let Some(deadline) = pick.effective.expired_at() {
@@ -2238,7 +2243,9 @@ fn request_row_reaches_caller(
 }
 
 fn is_hold_expired(req: &space_person_request::Model, expired_picks: &HashSet<Uuid>) -> bool {
-    req.host_kind.is_none() && expired_picks.contains(&req.id)
+    req.host_kind.is_none()
+        && !(req.kind == "question" && req.words_removed)
+        && expired_picks.contains(&req.id)
 }
 
 fn arrival_lookups<'a>(
