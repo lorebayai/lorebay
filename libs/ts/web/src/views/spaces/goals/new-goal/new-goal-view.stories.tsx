@@ -28,13 +28,23 @@ export const NewGoal: Story = { name: "New goal", args: { state: "new-goal" } };
 export const ChineseShortName: Story = {
   args: { state: "new-goal" },
   async play({ canvasElement }) {
-    const page = within(canvasElement.ownerDocument.body);
-    const outcome = page.getByRole("textbox", { name: "What should be true?" });
+    const dialog = within(
+      await within(canvasElement.ownerDocument.body).findByRole("dialog", {
+        name: "New goal",
+      }),
+    );
+    const outcome = dialog.getByRole("textbox", {
+      name: "What should be true?",
+    });
+    const typed = chineseSample.goalName + chineseSample.goalEnding;
     await userEvent.click(outcome);
-    await userEvent.paste(chineseSample.goalName + chineseSample.goalEnding);
-    await expect(
-      page.getByText(chineseSample.goalName, { exact: true }),
-    ).toBeVisible();
+    await userEvent.paste(typed);
+    await waitFor(() =>
+      expect(
+        dialog.getByText(chineseSample.goalName, { exact: true }),
+      ).toBeVisible(),
+    );
+    await expect(outcome).toHaveValue(typed);
   },
 };
 

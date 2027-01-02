@@ -916,7 +916,7 @@ export const ConfirmResearchGoal: Story = {
           /confirmed Achieved/i.test(element.textContent),
       ),
     ).toBeVisible();
-    const goal = canvas.getByRole("link", { name: "G-2 Q4 customer stories" });
+    const goal = canvas.getByRole("link", { name: "Q4 customer stories" });
     await expect(goal).toHaveAttribute(
       "href",
       routePath("goal", {

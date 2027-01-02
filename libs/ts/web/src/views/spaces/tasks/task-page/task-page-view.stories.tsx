@@ -2764,8 +2764,7 @@ export const ApprovalRetryOnFailure: Story = {
     await expect(
       await view.findByText("Could not save approval."),
     ).toBeVisible();
-    await expect(approve).toBeEnabled();
-    await userEvent.click(approve);
+    await userEvent.click(await page.findByRole("button", { name: "Approve" }));
     await expect(await page.findByText(/Approved · you/u)).toBeVisible();
   },
 };

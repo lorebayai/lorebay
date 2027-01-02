@@ -938,6 +938,7 @@ function FileRecordView({
   const comparing = !!first && !!last && first.number !== last.number;
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [stagedNumber, setStagedNumber] = useState<number>();
   const [scrollSection, setScrollSection] = useState<{
     section: "versions" | "details";
     count: number;
@@ -1519,6 +1520,18 @@ function FileRecordView({
               !copy.picture &&
               !copy.preview &&
               !doc))));
+  // A preview turning ready replaces the sheet; Details the person opened there must stay open.
+  if (stagedNumber !== (staged ? currentNumber : undefined)) {
+    setStagedNumber(staged ? currentNumber : undefined);
+    if (stagedNumber === currentNumber && detailsOpen && !comparing && !panel) {
+      setDetailsOpen(false);
+      // Versions opened from the menu is the later choice.
+      if (!sidePanel) {
+        setPanelOpener("menu");
+        setSidePanel("details");
+      }
+    }
+  }
   const hasWaitingVersion = file.versions.some(
     (version) =>
       !version.deleted && !version.tombstone && version.verdict === "to review",
