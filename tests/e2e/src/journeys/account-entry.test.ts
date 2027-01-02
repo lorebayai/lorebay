@@ -167,9 +167,19 @@ async function completeNoJsSignUp(
   expect(await dupSignUp.expectReceipt(email)).toBe(receipt);
 
   const originalPage = await (await openContext()).newPage();
-  await new SignInPage(originalPage, web).signIn(email, password);
+  const originalSignIn = new SignInPage(originalPage, web);
+  const hasPassword = test.needs("sign_in_methods.password");
+  if (hasPassword) {
+    await originalSignIn.signIn(email, password);
+  } else {
+    await originalSignIn.open();
+    await originalSignIn.expectPasswordUnavailable();
+  }
   if (discovery.surfaces.includes("profile")) {
-    const profile = new ProfileSettingsPage(originalPage, web);
+    const profile = new ProfileSettingsPage(
+      hasPassword ? originalPage : noJsPage,
+      web,
+    );
     await profile.open();
     await profile.expectDetails({ name, email });
   }
