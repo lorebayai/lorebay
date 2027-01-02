@@ -4,6 +4,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { listAgents, listSignIns, type AgentListPage } from "../../api/agents";
+import { joinPromptTool } from "../../api/space-settings";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { getConfig } from "../../server/config";
@@ -112,11 +113,24 @@ async function readMyAgents(
   const query = agentsQuery(search, memberSpaces);
 
   const siblings = namespaces.filter((entry) => entry.id !== namespace.id);
+  const preservedNamespace =
+    typeof search.namespace === "string" && search.namespace.trim()
+      ? search.namespace.trim()
+      : undefined;
+  const connectParam =
+    typeof search.connect === "string" ? search.connect : undefined;
+  const connectSpaceId =
+    connectParam && connectParam !== "1" ? connectParam : undefined;
+  const toolParsed =
+    typeof search.tool === "string"
+      ? joinPromptTool.safeParse(search.tool)
+      : undefined;
+  const initialTool = toolParsed?.success ? toolParsed.data : undefined;
   const joinControl = readJoinControl(
     address,
     namespace.id,
     memberSpaces,
-    search.connect,
+    connectSpaceId,
     discovery.capabilities.org_join_prompt,
   );
   const showReturned =
@@ -173,10 +187,7 @@ async function readMyAgents(
     readUnjoinedTools(namespace.id, t),
   ]);
 
-  const preservedNamespace =
-    typeof search.namespace === "string" && search.namespace.trim()
-      ? search.namespace.trim()
-      : undefined;
+  const joinPreservedNamespace = preservedNamespace;
   // A space they may join comes before one of their own.
   const openSpaces =
     memberSpaces.length === 0 &&
@@ -225,15 +236,17 @@ async function readMyAgents(
     initialNowMs: Date.now(),
     initialQuery: query,
     preservedNamespace,
-    source: `${namespace.id}?${toSearch(query, preservedNamespace).toString()}`,
+    source: `${namespace.id}?${toSearch(query, joinPreservedNamespace).toString()}`,
     memberSpaces,
     initialJoin,
+    initialTool,
     connect,
     openSpaces,
     returnedAndFailed,
     unjoinedTools,
     openConnect:
-      initialJoin !== undefined && initialJoin.spaceId === search.connect,
+      initialJoin !== undefined &&
+      (connectParam === "1" || initialJoin.spaceId === connectSpaceId),
     otherNamespaces: siblingCounts,
   };
 }
@@ -276,6 +289,7 @@ async function MyAgentsPage({
     source,
     memberSpaces,
     initialJoin,
+    initialTool,
     connect,
     openSpaces,
     returnedAndFailed,
@@ -321,6 +335,7 @@ async function MyAgentsPage({
         preservedNamespace={preservedNamespace}
         memberSpaces={memberSpaces}
         initialJoin={initialJoin}
+        initialTool={initialTool}
         connect={connect}
         openConnect={openConnect}
         openSpaces={openSpaces}

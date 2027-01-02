@@ -15,9 +15,11 @@ import { FrameOfflineRetry } from "../../shell/offline-retry";
 import { useAppRefresh } from "../../shell/navigation";
 import {
   basedRouteHref,
+  connectToolAddress,
   namespacedHref,
   routeIsVisible,
 } from "../../shell/route-navigation";
+import { useAppNavigate } from "../../shell/navigation";
 import {
   AgentsAtWork,
   ConnectAiCard,
@@ -87,6 +89,7 @@ export function ConnectAi({
     label: joinToolLabel(code, t),
   }));
   const refresh = useAppRefresh();
+  const navigate = useAppNavigate();
   const [chosen, setChosen] = useState<Read>();
   const [admin, setAdmin] = useState(false);
   const [pluginDismissed, setPluginDismissed] = useState<
@@ -104,6 +107,26 @@ export function ConnectAi({
     state.kind === "card" || state.kind === "next" ? state.space : undefined;
   const [connectedAtChoice, setConnectedAtChoice] = useState<string>();
   const choose = (id: string) => {
+    if (
+      routeIsVisible({ released, restrictedTo }, "my_agents") &&
+      (state.kind === "card" || state.kind === "next")
+    ) {
+      const agentsHref = basedRouteHref(webBase, "my_agents");
+      if (agentsHref) {
+        if (space) {
+          navigate(
+            connectToolAddress(agentsHref, namespace.slug, space.id, id),
+          );
+          return;
+        }
+        const url = new URL(agentsHref, window.location.origin);
+        url.searchParams.set("namespace", namespace.slug);
+        url.searchParams.set("connect", "1");
+        url.searchParams.set("tool", id);
+        navigate(url.href);
+        return;
+      }
+    }
     setConnectedAtChoice(state.kind === "next" ? state.tool : undefined);
     void read(id as JoinPromptTool);
   };

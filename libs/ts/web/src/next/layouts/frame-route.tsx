@@ -40,7 +40,12 @@ import {
   withinBasePath,
   withPageQuery,
 } from "../../routes/web-address";
-import { allowedRouteHref, routeIsVisible } from "../../shell/route-navigation";
+import {
+  allowedRouteHref,
+  basedRouteHref,
+  connectToolAddress,
+  routeIsVisible,
+} from "../../shell/route-navigation";
 import { slugFromSpaceHref } from "../../views/spaces/space-address";
 import {
   SpaceCreateDialog,
@@ -1439,6 +1444,13 @@ export default function FrameRoute({
     onNavigate: navigate,
     onSignOut: runSignOut,
     onOpenSpaceJoinPrompt: (id) => {
+      if (routeIsVisible(navigation, "my_agents")) {
+        const agentsHref = basedRouteHref(base, "my_agents");
+        if (agentsHref) {
+          navigate(connectToolAddress(agentsHref, namespace.slug, id));
+          return;
+        }
+      }
       openOnMembers(id, "join");
     },
     onLeaveSpace: personal

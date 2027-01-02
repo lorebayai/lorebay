@@ -175,7 +175,9 @@ export interface JoinCardProps {
 }
 
 export type JoinedAgent = {
+  agentId?: string;
   agentName: string;
+  spaceId?: string;
   spaceName: string;
   harness?: AgentMarkProps["harness"];
   tone?: AgentMarkProps["tone"];
@@ -388,7 +390,7 @@ function ToolSelect({
   );
 }
 
-function PluginSuggestion({
+export function PluginSuggestion({
   request,
   tool = "claude-code",
   phone,

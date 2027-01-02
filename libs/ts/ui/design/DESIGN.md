@@ -2549,22 +2549,6 @@ components:
   widget-grid-story: {width: 1162px}
   widget-grid-story-narrow: {width: 310px}
   widget-grid-story-phone: {width: 358px}
-  setup-picture: {width: 600px}
-  setup-picture-compact: {padding: 22px}
-  setup-picture-window: {width: 260px, height: 170px, rounded: 8px}
-  setup-picture-navigation: {width: 84px}
-  setup-picture-dialog: {width: 200px}
-  setup-picture-dialog-title: {size: 11px}
-  setup-picture-label: {size: 10px}
-  setup-picture-emphasis: {size: 10.5px}
-  setup-picture-control: {rounded: 5px}
-  setup-picture-placeholder: {rounded: 3px}
-  setup-picture-marker: {typography: "600 0.625rem/1 var(--font-ibm-plex-mono)"}
-  setup-picture-step: {size: 22px}
-  setup-picture-target: {size: 1.5px}
-  setup-picture-small-icon: {size: 14px}
-  setup-picture-joined-delay: {size: 80ms}
-  setup-picture-roster-fade: {size: 240ms}
   bulk-action-bar-docked: {height: 52px, rounded: "{spacing.sm}"}
   bulk-action-bar-motion: {size: 200ms}
   bulk-action-bar-phone-header: {height: 56px}
@@ -2725,6 +2709,35 @@ components:
   my-agents-story-shell-narrow: {width: 320px}
   my-agents-story-phone: {width: 346px}
   my-agents-story-phone-narrow: {width: 278px}
+  my-agents-focus: {width: 880px}
+  my-agents-picker: {width: 720px}
+  my-agents-picker-title: {typography: "600 2.5rem/1.08 var(--font-fraunces)"}
+  my-agents-hero-title: {typography: "600 3.25rem/1.08 var(--font-fraunces)"}
+  my-agents-hero-phone-title: {typography: "600 2rem/1.15 var(--font-fraunces)"}
+  my-agents-tool-card: {height: 72px}
+  my-agents-tool-row: {height: 60px}
+  my-agents-tool-logo: {size: 28px}
+  my-agents-dot: {size: 7px}
+  my-agents-action: {width: 200px}
+  my-agents-button: {height: 44px}
+  my-agents-hero-square: {size: 36px}
+  my-agents-hero-phone-square: {size: 38px}
+  my-agents-hero-corner: {size: 16px}
+  my-agents-hero-phone-corner: {size: 18px}
+  my-agents-hero-corner-logo: {size: 11px}
+  my-agents-hero-phone-corner-logo: {size: 12px}
+  connect-agent: {width: 640px}
+  connect-agent-wide: {width: 880px}
+  connect-agent-action: {width: 200px}
+  connect-agent-button: {height: 46px}
+  connect-agent-phone-title: {size: 2.125rem}
+  connect-agent-dot: {size: 8px}
+  connect-agent-gap-hair: {size: 1px}
+  connect-agent-gap-tight: {size: 2px}
+  connect-agent-claude-label: {width: 72px}
+  connect-agent-done-title: {typography: "600 2.125rem/1.15 var(--font-fraunces)"}
+  connect-agent-done-question: {typography: "600 1.625rem/1.25 var(--font-fraunces)"}
+  connect-agent-done-phone-question: {typography: "600 1.875rem/1.15 var(--font-fraunces)"}
   connected-tools-draft: {size: 1.5px}
   connected-tools-undo: {size: 10s}
   connected-tools-state: {height: 400px}
@@ -3147,22 +3160,13 @@ components:
   status-label-avatar: {size: 18px}
   status-label-avatar-initial: {size: 9px}
   harness-logo: {textColor: "{colors.on-surface-muted}", size: 14px}
+  harness-logo-picker: {size: 28px}
+  harness-logo-title: {size: 0.78em}
   agent-row-icon: {size: 18px}
   agent-row-headline: {typography: "600 0.9375rem/1.35 var(--font-instrument-sans)"}
   agent-row-today: {width: 220px}
   connected-tool-row-icon: {size: 18px}
   connected-tool-row-phone: {height: 56px}
-  tool-picker-choice: {width: 124px}
-  tool-picker-step: {size: 22px}
-  tool-picker-dot: {size: 18px}
-  tool-picker-stroke: {size: 1.5px}
-  tool-picker-label-icon: {size: 14px}
-  tool-picker-preview: {height: 72px}
-  tool-picker-preview-sidebar: {width: 22px}
-  tool-picker-compact-label: {width: 110px}
-  tool-picker-step-label: {width: 92px}
-  tool-picker-connection: {width: 480px}
-  tool-picker-connection-row: {rounded: 8px}
   connection-note-icon: {size: 14px}
   connection-note-banner-mark: {size: 36px}
   connection-note-banner-icon: {size: 18px}

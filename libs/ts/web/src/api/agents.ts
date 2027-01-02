@@ -68,12 +68,19 @@ const agentSpace = z.object({
 const agentCurrentTask = z.object({
   task_id: z.string(),
   key: z.string(),
+  title: z.string(),
+  short_link: z.string().nullable().optional(),
   space: z.object({
     id: z.string(),
     slug: z.string(),
     name: z.string(),
   }),
 });
+
+const agentFinishedTask = agentCurrentTask.extend({
+  ended_at: timestamp,
+});
+export type AgentFinishedTask = z.output<typeof agentFinishedTask>;
 
 const agentVendor = z.object({
   code: z.string().nullable(),
@@ -149,6 +156,7 @@ export const listedAgent = z.object({
   spaces: z.array(agentSpace),
   private_spaces: count,
   current_task: agentCurrentTask.nullable(),
+  finished_tasks: z.array(agentFinishedTask).default([]),
   last_task_at: timestamp.nullable(),
   joined_at: timestamp,
   awaiting_first_space: z.boolean(),
