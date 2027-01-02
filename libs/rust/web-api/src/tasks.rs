@@ -4061,7 +4061,15 @@ async fn resolve_pinned_blocker<S: WebApiState>(
             ids.push(task_record(&id)?);
             Ok(Some(id))
         }
-        Err(TaskError::Access(TaskAccessError::NotFound) | TaskError::NotFound) => Ok(None),
+        Err(TaskError::Access(TaskAccessError::NotFound) | TaskError::NotFound) => {
+            // Deleted blockers keep the same idempotency digest when addressed by canonical ID.
+            if let Some(uuid) = decode_task_id(blocker) {
+                ids.push(uuid);
+                Ok(Some(encode_task_id(uuid)))
+            } else {
+                Ok(None)
+            }
+        }
         Err(error) => Err(error.into()),
     }
 }

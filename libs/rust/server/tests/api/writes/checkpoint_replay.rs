@@ -57,6 +57,69 @@ async fn checkpoint_replays_after_deleting_source_named_by_key() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn remove_blocker_replays_after_deleting_blocker_named_by_id() -> Result<()> {
+    let world = start_audited_server().await;
+    let space = create_space(world.public, &world.alice, "Blocker replay").await;
+    let slug = space["slug"].as_str().unwrap();
+    let agent = connect_agent((world.public, world.internal), "alice", slug, "Planner").await;
+    let base = format!("/api/v1/namespaces/team/spaces/{slug}");
+    let parent = json_call(
+        world.public,
+        ("POST", &format!("{base}/tasks")),
+        &agent,
+        json!({"title":"Parent"}),
+        201,
+    )
+    .await;
+    let parent_id = parent["task_id"].as_str().unwrap();
+    let blocker = json_call(
+        world.public,
+        ("POST", &format!("{base}/tasks")),
+        &agent,
+        json!({"title":"Blocker"}),
+        201,
+    )
+    .await;
+    let blocker_id = blocker["task_id"].as_str().unwrap();
+    let blocked = json_call(
+        world.public,
+        ("POST", &format!("{base}/tasks")),
+        &agent,
+        json!({"title":"Blocked","parent":parent_id,"blocked_by":[blocker_id]}),
+        201,
+    )
+    .await;
+    let task_id = blocked["task_id"].as_str().unwrap();
+    json_call(
+        world.public,
+        ("POST", &format!("{base}/tasks/{blocker_id}/cancel")),
+        &agent,
+        json!({"reason":{"code":"duplicate","words":"Duplicate work","of":parent_id},"confirm":true}),
+        200,
+    )
+    .await;
+
+    let route = format!("{base}/tasks/{task_id}/blockers/{blocker_id}");
+    let headers = format!(
+        "Authorization: Bearer {}\r\nIdempotency-Key: {}\r\n",
+        world.alice,
+        Uuid::now_v7()
+    );
+    let first = request_headers(world.public, "DELETE", &route, "", &headers).await;
+    let first = mounted_body(&first, 200);
+    assert_eq!(first["outcome"], "done");
+    assert_eq!(first["task_id"], task_id);
+    assert_eq!(first["blocked_by"], json!([]));
+    delete_task_in_host(&world, slug, blocker_id).await;
+    let repeat = request_headers(world.public, "DELETE", &route, "", &headers).await;
+    let repeat = mounted_body(&repeat, 200);
+    assert_eq!(repeat["outcome"], "done");
+    assert_eq!(repeat["task_id"], task_id);
+    world.shutdown().await;
+    Ok(())
+}
+
 async fn finish_source(public: SocketAddr, agent: &str, base: &str, parent: &str) -> Result<Value> {
     let source = json_call(
         public,
