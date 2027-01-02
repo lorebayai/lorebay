@@ -41,6 +41,7 @@
 }
 
 .chapters {
+  gap: 0;
   padding: 0;
   overflow: clip;
 }
@@ -89,6 +90,13 @@
   inline-size: 18px;
   block-size: 18px;
   color: var(--color-danger);
+}
+
+.liveIcon {
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  color: var(--color-on-surface-muted);
 }
 
 .failedLabel {
@@ -144,9 +152,15 @@
 }
 
 .chapterControl:focus-visible,
-.month > summary:focus-visible {
+.month > summary:focus-visible,
+.event:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: -2px;
+}
+
+.chapterRow:has(.chapterControl:active),
+.month > summary:active {
+  background: var(--color-surface-hover);
 }
 
 .chapterControl[aria-expanded="true"] ~ .chevron,
@@ -214,7 +228,7 @@
   margin: var(--space-xs) 0 0;
 }
 
-.event:hover .eventWords,
+a.event:hover .eventWords,
 .chapterControl:hover ~ .headline q,
 .month > summary:hover strong {
   text-decoration: underline;
@@ -226,6 +240,14 @@
   gap: var(--space-xs);
   min-inline-size: 0;
   overflow-wrap: anywhere;
+}
+
+.eventWords {
+  overflow-wrap: anywhere;
+}
+
+.event > :nth-child(2):empty {
+  visibility: hidden;
 }
 
 @container (inline-size < 39rem) {

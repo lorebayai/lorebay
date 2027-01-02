@@ -9,11 +9,6 @@
   padding-block-start: var(--space-lg);
 }
 
-.failedLabel {
-  color: var(--color-danger);
-  font-weight: 600;
-}
-
 .page:has(.back) {
   gap: var(--space-xs);
   padding-block-start: var(--space-3xs);
@@ -24,12 +19,9 @@
   padding-inline-start: 0;
 }
 
-.notice {
+.notice,
+.empty {
   inline-size: 100%;
-}
-
-.plainChapter > .manualCopy {
-  margin-block-start: var(--space-sm);
 }
 
 .page > header {

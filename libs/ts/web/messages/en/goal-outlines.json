@@ -6,6 +6,7 @@
     "previousTask": "Previous task"
   },
   "history": {
+    "fullHistory": "Full history",
     "noPeriods": "No earlier periods yet.",
     "noChapters": "No chapters yet.",
     "chapters": "Goal chapters",

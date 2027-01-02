@@ -67,6 +67,20 @@ export const LoadingPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const Empty: Story = { args: { state: "empty" } };
+
+export const EmptyPhone: Story = {
+  args: { state: "empty", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Failed: Story = { args: { state: "failed" } };
+
+export const FailedPhone: Story = {
+  args: { state: "failed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const LongHistory: Story = {
   name: "Thirty chapters",
   args: { state: "long-history" },
@@ -202,15 +216,15 @@ export const ChapterWithUnavailableEventCopyRefused: Story = {
       await page.findByRole("region", { name: "History" }),
     );
     const missingEvent =
-      "Checked “Plan limits match the shipped plan sheet” and found a difference";
-    await expect(
-      history.getByText(missingEvent, { exact: false }),
-    ).toBeVisible();
+      /Checked “Plan limits match the shipped plan sheet” and found a difference/u;
+    await expect(history.getByText(missingEvent)).toBeVisible();
     await expect(
       history.queryByRole("link", { name: missingEvent }),
     ).not.toBeInTheDocument();
     await expect(
-      history.getByRole("link", { name: "Ended the Fleet-only rewrite" }),
+      history.getByRole("link", {
+        name: /Ended the Fleet-only rewrite/u,
+      }),
     ).toBeVisible();
     await userEvent.click(history.getByRole("button", { name: "Copy link" }));
     const fallback = await page.findByLabelText("Chapter link to copy by hand");

@@ -160,7 +160,7 @@ export function projectGoalStatus(
   locale: string,
   timeZone: string,
   options?: { onCheckAgain?: () => void },
-): StatusLineProps {
+): StatusLineProps & { word: string } {
   const fmt = formats(locale, timeZone);
   if (goal.state === "achieved") {
     return {

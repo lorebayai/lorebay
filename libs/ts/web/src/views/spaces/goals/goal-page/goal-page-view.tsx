@@ -115,7 +115,7 @@ export interface GoalPageViewProps extends SceneNavigation {
   commentCount?: number;
   onComments?: () => void;
   menu?: readonly {
-    id?: "copy_link" | "copy_done_condition" | "open_live_view";
+    id?: "copy_link" | "copy_done_condition" | "open_live_view" | "history";
     label: string;
     run: () => void;
   }[];
@@ -220,7 +220,9 @@ function GoalPage(input: GoalPageViewProps) {
           ? isReleased("live_view", navigation.released)
           : id === "copy_done_condition"
             ? isReleased("copy_done_condition", navigation.released)
-            : canWrite),
+            : id === "history"
+              ? Boolean(sceneRouteHref(webBase, input, "goal_history", goalKey))
+              : canWrite),
     ),
     pin: readerPin(
       isReleased("pins", navigation.released) ? input.pin : undefined,
@@ -491,7 +493,9 @@ function GoalPage(input: GoalPageViewProps) {
     });
   };
 
-  const hasHistory = Boolean(details.history?.length);
+  const hasHistory =
+    Boolean(details.history?.length) &&
+    !menu?.some(({ id }) => id === "history");
   const pin = props.pin;
   const copyLink = menu?.find(({ id }) => id === "copy_link");
   const openHistory = () => {
