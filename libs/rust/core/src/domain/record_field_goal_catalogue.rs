@@ -105,20 +105,7 @@ pub(super) fn rewrite_json_target(
             item.insert("label".into(), Value::String(text.to_owned()));
             Ok(Some(Value::Array(items)))
         }
-        JsonTarget::ApprovalValue(index) => {
-            let mut items: Vec<Value> = serde_json::from_value(value)?;
-            let Some(item) = items.get_mut(*index).and_then(Value::as_object_mut) else {
-                return Ok(None);
-            };
-            let Some(existing) = item.get("value").and_then(Value::as_str) else {
-                return Ok(None);
-            };
-            if existing.is_empty() {
-                return Ok(None);
-            }
-            item.insert("value".into(), Value::String(text.to_owned()));
-            Ok(Some(Value::Array(items)))
-        }
+        JsonTarget::ApprovalValue(index) => rewrite_approval_value(value, *index, text),
         JsonTarget::ProposalDraft(draft_target) => rewrite_draft(value, draft_target, text),
         JsonTarget::AchievementEvidence {
             check_key,
@@ -130,6 +117,36 @@ pub(super) fn rewrite_json_target(
             text,
         ),
     }
+}
+
+fn rewrite_approval_value(value: Value, index: usize, text: &str) -> Result<Option<Value>> {
+    let mut items: Vec<Value> = match &value {
+        Value::Object(map) => {
+            let Some(raw) = map.get("values").cloned() else {
+                return Ok(None);
+            };
+            serde_json::from_value(raw)?
+        }
+        _ => serde_json::from_value(value.clone())?,
+    };
+    let Some(item) = items.get_mut(index).and_then(Value::as_object_mut) else {
+        return Ok(None);
+    };
+    let Some(existing) = item.get("value").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    if existing.is_empty() {
+        return Ok(None);
+    }
+    item.insert("value".into(), Value::String(text.to_owned()));
+    let updated = Value::Array(items);
+    Ok(Some(match value {
+        Value::Object(mut map) => {
+            map.insert("values".into(), updated);
+            Value::Object(map)
+        }
+        _ => updated,
+    }))
 }
 
 fn rewrite_single_gate(gate: &mut Value, gate_id: &str, text: &str) -> Result<bool> {
@@ -1070,7 +1087,11 @@ fn select_request_approval_value(
         (FieldColumn::Details, row.details.as_ref())
     };
     let raw = raw.context("nothing to erase")?;
-    let Ok(items) = serde_json::from_value::<Vec<Value>>(raw.clone()) else {
+    let items_value = match raw {
+        Value::Object(map) => map.get("values").context("nothing to erase")?.clone(),
+        other => other.clone(),
+    };
+    let Ok(items) = serde_json::from_value::<Vec<Value>>(items_value) else {
         bail!("nothing to erase");
     };
     let val = items

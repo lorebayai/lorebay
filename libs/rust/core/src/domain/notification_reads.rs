@@ -1363,7 +1363,7 @@ pub(super) fn inbox_task_state(state: &str) -> String {
 
 fn inbox_goal_state(state: &str) -> String {
     match state {
-        "achieved" => "Achieved".into(),
+        "achieved" => "Reached".into(),
         "active" => "Active".into(),
         "declined" => "Declined".into(),
         "dropped" => "Dropped".into(),

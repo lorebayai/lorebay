@@ -120,6 +120,9 @@ pub struct AskQuestion {
     #[serde(default)]
     #[builder(default = false)]
     pub wait: bool,
+    #[serde(default)]
+    #[builder(default = None, setter(strip_option))]
+    pub check: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -157,6 +160,9 @@ pub struct AskApproval {
     pub meanwhile: Option<String>,
     #[builder(default = None)]
     pub task_id: Option<Secret<String>>,
+    #[serde(default)]
+    #[builder(default = None, setter(strip_option))]
+    pub check: Option<String>,
 }
 
 /// An agent's ask for a change only its person makes, such as `change_space`; their approval makes it.
@@ -328,10 +334,10 @@ pub(super) async fn open_host_request(
             caller,
             space,
             (AskRecipient::Named(Some(&input.to)), input.task_id.as_ref()),
-            kind.form().as_str(),
+            (kind.form().as_str(), None),
         )
         .await
-        .map(|(row, task, _)| (row, task))?,
+        .map(|(row, task, _, _)| (row, task))?,
         None => opening_in_tenant(write, caller, (&input.to, input.task_id.as_ref()), kind).await?,
     };
     let limits = write.state().settings().core.texts.clone();
@@ -479,7 +485,13 @@ pub async fn offer_task(
         offered_at.to_utc(),
     )?;
     let ask = offer_question(&task_key, recipient, note);
-    prepare_question_with(&mut row, ask, &mut cleaner, ("question", "note"), &limits)?;
+    prepare_question_with(
+        &mut row,
+        ask,
+        &mut cleaner,
+        ("question", "note"),
+        (&limits, None),
+    )?;
     row.take_option_id = first_option_id(&row);
     persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
 }
@@ -538,6 +550,7 @@ fn offer_question(task_key: &str, recipient: Uuid, note: Option<String>) -> AskQ
         if_no_answer: None,
         task_id: None,
         wait: false,
+        check: None,
     }
 }
 
@@ -572,12 +585,12 @@ pub async fn ask_approval(
             CallTarget::Space(space),
         )
         .await??;
-    let (mut row, task, _) = opening(
+    let (mut row, task, _, check_id) = opening(
         write,
         caller,
         space,
         (AskRecipient::Approval(&input), input.task_id.as_ref()),
-        "approval",
+        ("approval", input.check.as_deref()),
     )
     .await?;
     let file = match row.space_id {
@@ -590,7 +603,12 @@ pub async fn ask_approval(
     if let Some(stored) = file {
         row.details = Some(serde_json::to_value(stored).map_err(anyhow::Error::from)?);
     }
-    let cleaner = prepare_approval(&mut row, input, &write.state().settings().core.texts)?;
+    let cleaner = prepare_approval(
+        &mut row,
+        input,
+        &write.state().settings().core.texts,
+        check_id,
+    )?;
     row.blocking = row.gate.is_some()
         || task
             .as_ref()
@@ -1927,18 +1945,20 @@ async fn opening(
     caller: &Caller,
     space: &str,
     (to, task): (AskRecipient<'_>, Option<&Secret<String>>),
-    kind: &str,
+    (kind, check): (&str, Option<&str>),
 ) -> Result<
     (
         space_person_request::Model,
         Option<space_task::Model>,
         Option<space_goal::Model>,
+        Option<Uuid>,
     ),
     PersonRequestError,
 > {
     let under_goal = matches!(&to, AskRecipient::Approval(input) if input.goal.is_some());
     let (authorized, (recipient, gate), goal, mut task) =
         open_ask(write, caller, space, (to, task)).await?;
+    let check_id = resolve_ask_check(write.transaction(), goal.as_ref(), check).await?;
     let space_id = authorized.space.id.to_string();
     if let Some(task) = task.as_mut() {
         super::task_leases::renew(write, caller, task).await?;
@@ -1951,9 +1971,11 @@ async fn opening(
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
-    if let Some(goal) = goal.as_ref().filter(|_| under_goal) {
+    if let Some(goal) = goal.as_ref().filter(|_| under_goal || check_id.is_some()) {
         row.goal_id = Some(goal.id);
-        row.gate = gate;
+        if under_goal {
+            row.gate = gate;
+        }
     }
     if !under_goal
         && task.is_none()
@@ -1962,7 +1984,44 @@ async fn opening(
         row.goal_id = Some(goal.id);
         row.target_version = goal.terms_version;
     }
-    Ok((row, task, goal))
+    Ok((row, task, goal, check_id))
+}
+
+async fn resolve_ask_check(
+    tx: &DatabaseTransaction,
+    goal: Option<&space_goal::Model>,
+    check: Option<&str>,
+) -> Result<Option<Uuid>, PersonRequestError> {
+    let Some(reference) = check else {
+        return Ok(None);
+    };
+    let Some(goal) = goal else {
+        return Err(invalid(
+            "check",
+            message!(messages, "core-validation-failed-check-needs-goal"),
+        ));
+    };
+    super::goals::resolve_check_id(tx, goal, reference, "check")
+        .await
+        .map(Some)
+        .map_err(|error| match error {
+            super::goals::GoalError::Database(err) => PersonRequestError::Database(err),
+            super::goals::GoalError::Validation { detail, .. } => invalid("check", detail),
+            super::goals::GoalError::NotFound => PersonRequestError::NotFound,
+            other => anyhow::Error::from(other).into(),
+        })
+}
+
+pub(in crate::domain) fn request_check_id(row: &space_person_request::Model) -> Option<Uuid> {
+    matches!(row.kind.as_str(), "question" | "approval")
+        .then(|| {
+            row.values
+                .as_ref()?
+                .get("check_id")?
+                .as_str()
+                .and_then(stored_id)
+        })
+        .flatten()
 }
 
 async fn approval_recipient(
@@ -2348,15 +2407,20 @@ async fn write_question(
     } else {
         (AskRecipient::Named(input.to.as_deref()), "question")
     };
-    let (mut row, task, goal) = opening(
+    let (mut row, task, goal, check_id) = opening(
         write,
         caller,
         space,
         (to, input.task_id.as_ref()),
-        "question",
+        ("question", input.check.as_deref()),
     )
     .await?;
-    let cleaner = prepare_question(&mut row, input, field, &write.state().settings().core.texts)?;
+    let cleaner = prepare_question(
+        &mut row,
+        input,
+        field,
+        (&write.state().settings().core.texts, check_id),
+    )?;
     row.blocking &= task
         .as_ref()
         .is_some_and(|task| is_task_holding_caller(caller, task));
@@ -2380,10 +2444,16 @@ fn prepare_question(
     row: &mut space_person_request::Model,
     input: AskQuestion,
     question_field: &'static str,
-    limits: &TextSettings,
+    (limits, check_id): (&TextSettings, Option<Uuid>),
 ) -> Result<TextSanitizer, PersonRequestError> {
     let mut cleaner = TextSanitizer::new();
-    prepare_question_with(row, input, &mut cleaner, (question_field, "why"), limits)?;
+    prepare_question_with(
+        row,
+        input,
+        &mut cleaner,
+        (question_field, "why"),
+        (limits, check_id),
+    )?;
     Ok(cleaner)
 }
 
@@ -2392,7 +2462,7 @@ fn prepare_question_with(
     mut input: AskQuestion,
     cleaner: &mut TextSanitizer,
     (question_field, why_field): (&'static str, &'static str),
-    limits: &TextSettings,
+    (limits, check_id): (&TextSettings, Option<Uuid>),
 ) -> Result<(), PersonRequestError> {
     if input.wait && row.from_task_id.is_none() {
         return Err(invalid(
@@ -2445,6 +2515,9 @@ fn prepare_question_with(
         .map(|fallback| fallback.by.0.fixed_offset());
     row.options = Some(serde_json::Value::Array(options));
     row.blocking = input.wait;
+    if let Some(check_id) = check_id {
+        row.values = Some(serde_json::json!({ "check_id": check_id }));
+    }
     Ok(())
 }
 
@@ -2452,6 +2525,7 @@ fn prepare_approval(
     row: &mut space_person_request::Model,
     mut input: AskApproval,
     limits: &TextSettings,
+    check_id: Option<Uuid>,
 ) -> Result<TextSanitizer, PersonRequestError> {
     let mut cleaner = TextSanitizer::new();
     let label = row.number.map_or_else(
@@ -2491,7 +2565,13 @@ fn prepare_approval(
     }
     row.prompt = Some(input.action);
     row.meanwhile = input.meanwhile;
-    row.values = Some(serde_json::to_value(input.values).map_err(anyhow::Error::from)?);
+    row.values = Some(match check_id {
+        Some(check_id) => serde_json::json!({
+            "values": input.values,
+            "check_id": check_id,
+        }),
+        None => serde_json::to_value(input.values).map_err(anyhow::Error::from)?,
+    });
     Ok(cleaner)
 }
 

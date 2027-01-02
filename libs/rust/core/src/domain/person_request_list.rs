@@ -12,7 +12,7 @@ use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -47,7 +47,7 @@ use super::person_requests::{
 };
 use super::previews::{file_kind, readable_versions};
 use super::request_arrivals_format::passed_reason_message;
-use super::request_ask::{host_request_preview, stored_approval_file};
+use super::request_ask::{host_request_preview, request_check_id, stored_approval_file};
 use super::request_decide::{decision_outcome, live_database_now, own_words, relay_outcome};
 use super::request_not_me::{
     apply_due_void, apply_offer_void_meta, close_void, closing_voids, not_me_command,
@@ -920,6 +920,7 @@ pub struct PersonRequestListItem {
     pub held_space_detail: Option<String>,
     pub fold: Option<RequestFold>,
     pub agent_open_count: Option<i64>,
+    pub check_id: Option<Uuid>,
     pub task: Option<RequestTaskRef>,
     /// The title of the source task when the reader may open it.
     #[serde(skip)]
@@ -2626,6 +2627,7 @@ impl RequestProjection<'_> {
             held_space_detail: self.held_space_detail(row),
             fold: None,
             agent_open_count: self.agent_open_count(row),
+            check_id: request_check_id(row),
             task: self.task(row),
             source_task_title: None,
             source_task_deleted: false,
@@ -5176,29 +5178,10 @@ fn approval_words(
         host_words.meanwhile.as_ref(),
         catalogs,
     );
-    let values = row
-        .values
-        .as_ref()
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let (name, value) = decode_approval_value_item(item, catalogs)?;
-                    Some(ApprovalValueView {
-                        name: name.text,
-                        name_code: name.code,
-                        name_values: name.values,
-                        value: value.text,
-                        value_code: value.code,
-                        value_values: value.values,
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let values = decode_approval_values(row.values.as_ref(), catalogs);
     Ok(ApprovalWords {
         gate: goal
+            .filter(|_| row.gate.is_some() || request_check_id(row).is_none())
             .map(|goal| approval_gate_words(row, goal))
             .transpose()?,
         gate_wording: goal
@@ -5219,10 +5202,45 @@ fn approval_words(
     })
 }
 
+fn decode_approval_values(
+    values: Option<&Value>,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Vec<ApprovalValueView> {
+    values
+        .and_then(|value| {
+            value
+                .as_array()
+                .or_else(|| value.get("values").and_then(Value::as_array))
+        })
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let (name, value) = decode_approval_value_item(item, catalogs)?;
+                    Some(ApprovalValueView {
+                        name: name.text,
+                        name_code: name.code,
+                        name_values: name.values,
+                        value: value.text,
+                        value_code: value.code,
+                        value_values: value.values,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub(super) fn approval_values(
     values: Option<&Value>,
 ) -> Result<Vec<ApprovalValue>, serde_json::Error> {
-    serde_json::from_value(values.cloned().unwrap_or_else(|| json!([])))
+    let Some(values) = values else {
+        return Ok(Vec::new());
+    };
+    if let Some(items) = values.get("values") {
+        return serde_json::from_value(items.clone());
+    }
+    serde_json::from_value(values.clone())
 }
 
 pub(super) async fn effective_requests(

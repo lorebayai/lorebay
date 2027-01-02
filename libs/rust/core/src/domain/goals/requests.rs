@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
@@ -14,6 +14,7 @@ use super::{
 use crate::domain::key::{ItemRef, KeyKind, format_key};
 use crate::domain::people::people_with_former;
 use crate::domain::request_arrivals::NewArrival;
+use crate::domain::request_ask::request_check_id;
 use crate::domain::request_not_me::apply_due_void;
 use crate::domain::request_reads::waiting_notice_parts;
 use crate::domain::stored::{require_stored_id, stored_time};
@@ -355,6 +356,15 @@ pub(super) async fn open_rows(
     Ok((by_goal, names))
 }
 
+pub(super) fn is_check_linked_wait(row: &space_person_request::Model) -> bool {
+    request_check_id(row).is_some()
+}
+
+fn is_goal_block_wait(row: &space_person_request::Model) -> bool {
+    (row.from_task_id.is_none() && matches!(row.kind.as_str(), "blocked_goal" | "ownership"))
+        || is_check_linked_wait(row)
+}
+
 pub(super) async fn waiting(
     tx: &DatabaseTransaction,
     tenant: &str,
@@ -365,7 +375,7 @@ pub(super) async fn waiting(
     let rows = by_goal
         .into_values()
         .flatten()
-        .filter(|row| matches!(row.kind.as_str(), "blocked_goal" | "ownership"))
+        .filter(is_goal_block_wait)
         .collect();
     waiting_from_rows(rows, &names)
 }
@@ -416,7 +426,7 @@ pub(super) fn add_blocks_cached(
     let rows: Vec<_> = cache
         .effective_requests
         .iter()
-        .filter(|r| r.goal_id == Some(row.id) && r.from_task_id.is_none() && r.status == "pending")
+        .filter(|r| r.goal_id == Some(row.id) && r.status == "pending" && is_goal_block_wait(r))
         .cloned()
         .collect();
     let open = waiting_from_rows(rows, &cache.people)?
@@ -437,9 +447,17 @@ fn apply_blocks(
     ),
 ) {
     *health = word_blocks(health.clone(), &open, read_time, (words, Some(slug)));
+    let seen: HashSet<Uuid> = waits
+        .iter()
+        .filter_map(|wait| wait.full().map(|full| full.request.id))
+        .collect();
     waits.extend(
         open.into_iter()
-            .filter(|wait| matches!(wait.kind.as_str(), "blocked_goal" | "ownership"))
+            .filter(|wait| {
+                (matches!(wait.kind.as_str(), "blocked_goal" | "ownership")
+                    || wait.check_id.is_some())
+                    && !seen.contains(&wait.request.id)
+            })
             .map(RequestRead::Full),
     );
 }
@@ -502,6 +520,7 @@ pub(super) fn waiting_row(
     names: &super::words::Names,
 ) -> Result<GoalWaiting, GoalError> {
     let on = row.waits_on.ok_or(GoalError::NotFound)?;
+    let check_id = request_check_id(&row);
     Ok(GoalWaiting {
         request: GoalRequest {
             id: row.id,
@@ -514,6 +533,7 @@ pub(super) fn waiting_row(
         waits_on: super::words::person(names, on)?,
         since: super::words::api_time(row.created_at),
         needs: (row.kind == "blocked_goal").then_some(row.prompt.unwrap_or_default()),
+        check_id,
         seen: row.acknowledged_for.map(|at| {
             message!(
                 messages,

@@ -1874,7 +1874,9 @@ async fn assert_held_agent_join_coded(fixture: &Fixture) -> anyhow::Result<()> {
         ..fixture.person.clone()
     };
     let admission = admit_held_join(&state, &agent_caller, agent).await?;
-    let join_req_id = admission.request.expect("held join opens request");
+    let join_req_id = admission
+        .request
+        .ok_or_else(|| anyhow::anyhow!("held join opens request"))?;
     let (read, _) = read_person_request_by_id(&state, &fixture.person, &join_req_id).await?;
     let details = serde_json::to_value(read.details)?;
     assert_eq!(
