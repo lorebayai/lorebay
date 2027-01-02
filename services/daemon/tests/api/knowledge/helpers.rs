@@ -195,29 +195,3 @@ pub async fn raw(
         .await
         .unwrap()
 }
-
-pub fn text_refusals() -> Vec<(Value, &'static str, &'static str)> {
-    vec![
-        (json!({"summary":""}), "summary", "Must not be empty."),
-        (
-            json!({"summary":"s".repeat(121)}),
-            "summary",
-            "The summary is 121 characters; the limit is 120.",
-        ),
-        (
-            json!({"summary":"🚀".repeat(121)}),
-            "summary",
-            "The summary is 121 characters; the limit is 120.",
-        ),
-        (
-            json!({"content":"a".repeat(CONTENT_LIMIT + 1)}),
-            "content",
-            "The body is 50,001 characters; the limit is 50,000.",
-        ),
-        (
-            json!({"content":"🚀".repeat(CONTENT_LIMIT + 1)}),
-            "content",
-            "The body is 50,001 characters; the limit is 50,000.",
-        ),
-    ]
-}
