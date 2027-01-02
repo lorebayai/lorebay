@@ -29,7 +29,7 @@ use crate::domain::stored::require_stored_id;
 use crate::entity::{consumer_position, event, indexed_change, space_goal, space_task};
 use crate::events::after_position;
 use crate::repository::{GoalSpendReportRepository, GoalUpdateRepository, goal_rank};
-use crate::{Caller, LibraryState, Position};
+use crate::{Caller, LibrarySettings, LibraryState, Position};
 
 const CONSUMER: &str = "catch_up";
 const PROPOSED: &str = "proposed";
@@ -46,6 +46,8 @@ pub struct GoalDigestSpace {
     pub more: usize,
     pub done: i64,
     pub failed: i64,
+    pub done_tasks: Vec<(Uuid, i64)>,
+    pub failed_tasks: Vec<(Uuid, i64)>,
 }
 
 /// Current goal facts with counts of readable changes in the digest window.
@@ -125,7 +127,15 @@ pub async fn read_goal_changes_in(
         .iter()
         .map(|(space, rows)| (space.identity.id, changes(rows, &allowed, &allowed_goals)))
         .collect::<HashMap<_, _>>();
-    let mut goals = goal_rows(&access, &changes, (limit, window.end), &muted_agents).await?;
+    let goals = goal_rows(&access, &changes, (limit, window.end), &muted_agents).await?;
+    Ok(build_digest_spaces(by_space, &changes, goals))
+}
+
+fn build_digest_spaces(
+    by_space: Vec<(FeedSpace, Vec<ChangeCount>)>,
+    changes: &HashMap<Uuid, Changes>,
+    mut goals: HashMap<Uuid, Vec<GoalDigestRow>>,
+) -> Vec<GoalDigestSpace> {
     let mut result = Vec::new();
     for (space, _) in by_space {
         let changes = &changes[&space.identity.id];
@@ -139,11 +149,17 @@ pub async fn read_goal_changes_in(
                 more,
                 done: changes.done,
                 failed: changes.failed,
+                done_tasks: changes.done_tasks.iter().map(|(&id, &n)| (id, n)).collect(),
+                failed_tasks: changes
+                    .failed_tasks
+                    .iter()
+                    .map(|(&id, &n)| (id, n))
+                    .collect(),
             });
         }
     }
     result.sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
-    Ok(result)
+    result
 }
 
 async fn require_fresh(
@@ -213,6 +229,8 @@ struct Changes {
     goals: BTreeMap<Uuid, Counts>,
     done: i64,
     failed: i64,
+    done_tasks: BTreeMap<Uuid, i64>,
+    failed_tasks: BTreeMap<Uuid, i64>,
 }
 
 fn changes(
@@ -229,8 +247,17 @@ fn changes(
             }
         } else {
             match row.subkind.as_str() {
-                RESULT_DELIVERED => changes.done += row.count,
-                TASK_FAILED => changes.failed += row.count,
+                RESULT_DELIVERED => {
+                    changes.done += row.count;
+                    *changes.done_tasks.entry(row.record.record_id).or_default() += row.count;
+                }
+                TASK_FAILED => {
+                    changes.failed += row.count;
+                    *changes
+                        .failed_tasks
+                        .entry(row.record.record_id)
+                        .or_default() += row.count;
+                }
                 _ => {}
             }
         }
@@ -341,27 +368,32 @@ async fn goal_rows(
         .await?;
     Ok(build_goal_rows(
         goals,
-        changes,
-        updates,
-        checks,
-        totals,
-        access.state.settings(),
+        GoalLookup {
+            changes,
+            updates,
+            checks,
+            totals,
+            settings: access.state.settings(),
+        },
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_goal_rows(
-    goals: Vec<space_goal::Model>,
-    changes: &HashMap<Uuid, Changes>,
-    mut updates: HashMap<Uuid, GoalDigestUpdate>,
+struct GoalLookup<'a> {
+    changes: &'a HashMap<Uuid, Changes>,
+    updates: HashMap<Uuid, GoalDigestUpdate>,
     checks: HashMap<Uuid, (usize, usize)>,
     totals: Vec<(Uuid, String, f64)>,
-    settings: &crate::LibrarySettings,
+    settings: &'a LibrarySettings,
+}
+
+fn build_goal_rows(
+    goals: Vec<space_goal::Model>,
+    mut lookup: GoalLookup<'_>,
 ) -> HashMap<Uuid, Vec<GoalDigestRow>> {
     let mut rows = HashMap::<Uuid, Vec<GoalDigestRow>>::new();
     for goal in goals {
-        let counts = &changes[&goal.space_id].goals[&goal.id];
-        let (passed, total) = checks.get(&goal.id).copied().unwrap_or((0, 0));
+        let counts = &lookup.changes[&goal.space_id].goals[&goal.id];
+        let (passed, total) = lookup.checks.get(&goal.id).copied().unwrap_or((0, 0));
         rows.entry(goal.space_id).or_default().push(GoalDigestRow {
             id: goal.id,
             key: format_key(KeyKind::Goal, goal.number),
@@ -374,12 +406,13 @@ fn build_goal_rows(
             state: goal.state,
             checks_passed: i64::try_from(passed).unwrap_or(i64::MAX),
             checks_total: i64::try_from(total).unwrap_or(i64::MAX),
-            short_link: short_link(settings, LinkKind::Goal, &goal.link_token),
-            update: updates.remove(&goal.id),
+            short_link: short_link(lookup.settings, LinkKind::Goal, &goal.link_token),
+            update: lookup.updates.remove(&goal.id),
             results: counts.results,
             answers: counts.answers,
             knowledge: counts.knowledge,
-            spend: totals
+            spend: lookup
+                .totals
                 .iter()
                 .filter(|(id, _, _)| *id == goal.id)
                 .map(|(_, unit, amount)| (unit.clone(), *amount))

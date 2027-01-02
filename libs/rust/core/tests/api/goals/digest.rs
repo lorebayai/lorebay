@@ -68,21 +68,7 @@ async fn digest_returns_checks_links_and_orders_off_track_first() {
             pursue(&state, &f.agent, &format!("G-{n}")).await.unwrap();
         }
         // Make G-1..G-5 busier than G-6, then mark G-6 off track with 0/1 checks.
-        for n in 1..=5 {
-            for version in 1..=2 {
-                let changes = GoalChanges {
-                    version,
-                    title: Some(format!("Busy {n} v{version}")),
-                    ..GoalChanges::default()
-                };
-                state
-                    .run_write(async |w| {
-                        change_goal(w, &f.person, SPACE, &format!("G-{n}"), changes).await
-                    })
-                    .await
-                    .unwrap();
-            }
-        }
+        change_busy_goals(f, &state).await;
         let finding = super::findings::fail();
         state
             .run_write(async |w| {
@@ -108,6 +94,24 @@ async fn digest_returns_checks_links_and_orders_off_track_first() {
         assert!(!first.id.is_nil());
     })
     .await;
+}
+
+async fn change_busy_goals(f: &Fixture, state: &LibraryState) {
+    for n in 1..=5 {
+        for version in 1..=2 {
+            let changes = GoalChanges {
+                version,
+                title: Some(format!("Busy {n} v{version}")),
+                ..GoalChanges::default()
+            };
+            state
+                .run_write(async |w| {
+                    change_goal(w, &f.person, SPACE, &format!("G-{n}"), changes).await
+                })
+                .await
+                .unwrap();
+        }
+    }
 }
 
 #[tokio::test]
