@@ -189,7 +189,7 @@ async fn drop_preview_and_token(
 ) -> Result<(Vec<Message>, DropEffects, String, Confirmation), GoalError> {
     let pursuer = pursuer_name(write, caller, row.id).await?;
     let (preview, effects) = drop_preview_lines(write, row, pursuer.as_ref(), open).await?;
-    let expected = drop_goal_confirmation(row, pursuer.as_ref(), open)?;
+    let expected = drop_goal_confirmation(row, pursuer.as_ref(), open, effects.withdrawn_requests)?;
     let confirmation = expected.encode()?;
     Ok((preview, effects, confirmation, expected))
 }
@@ -198,6 +198,7 @@ fn drop_goal_confirmation(
     row: &space_goal::Model,
     pursuer: Option<&(String, space_goal_pursuit::Model)>,
     open: &[space_task::Model],
+    withdrawn_requests: usize,
 ) -> anyhow::Result<Confirmation> {
     let mut planned_canceled = 0_u64;
     let mut told_tasks = BTreeSet::new();
@@ -217,6 +218,7 @@ fn drop_goal_confirmation(
         target: ConfirmationTarget::Goal(row.id),
         facts: ConfirmationFacts::DropGoal(DropGoalFacts {
             planned_canceled,
+            withdrawn_requests: u64::try_from(withdrawn_requests)?,
             released_agents,
             told_tasks,
         }),

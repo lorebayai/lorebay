@@ -8,15 +8,15 @@ use sea_orm::DatabaseTransaction;
 
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, AskedRequest, CallContext, CallOperation, CallTarget,
-    Caller, CallerPolicy, CreatedTask, GoalDrop, GoalError, GoalState, GoalWrite, LibraryState,
-    NewSpace, NewTask, PageOptions, PersonRequestStatus, REQUEST_WITHDRAWN, Refusal, RefusalKind,
-    RemovalConfirmation, SpaceRole, TASK_CANCELED, TargetKind, Task, TaskChanges, TaskEnding,
-    TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskGroup,
-    TaskGroupQuery, TaskGroups, TaskOffering, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskSettings, TaskState, answer_request, ask_question, change_lapsed_claims, change_task,
-    claim_task, create_space, create_task, deliver_ordinary_arrivals, drop_goal, finish_task,
-    get_goal, list_arrivals, list_namespace_tasks, list_task_groups, plan_task,
-    read_person_request, read_task,
+    Caller, CallerPolicy, CreatedTask, GoalDecline, GoalDrop, GoalError, GoalState, GoalWrite,
+    LibraryState, NewSpace, NewTask, PageOptions, PersonRequestStatus, REQUEST_WITHDRAWN, Refusal,
+    RefusalKind, RemovalConfirmation, SpaceRole, TASK_CANCELED, TargetKind, Task, TaskChanges,
+    TaskEnding, TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind, TaskGoalChange,
+    TaskGroup, TaskGroupQuery, TaskGroups, TaskOffering, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskSettings, TaskState, answer_request, ask_question, change_lapsed_claims,
+    change_task, claim_task, create_space, create_task, decline_goal, deliver_ordinary_arrivals,
+    drop_goal, finish_task, get_goal, list_arrivals, list_namespace_tasks, list_task_groups,
+    plan_task, read_person_request, read_task,
 };
 use lorebay_messages::Message;
 use serde_json::{Value, json};
@@ -1090,6 +1090,70 @@ async fn drop_goal_preview_allows_empty_reason_and_counts_open_requests() {
                 && effects.withdrawn_requests == 1
                 && effects.released_agent.is_none()
         ));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn drop_goal_binds_confirmation_to_withdrawn_requests() {
+    databases(async |f| {
+        f.space().await;
+        let ana = member(f, "Ana", SpaceRole::Contributor).await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let Err(GoalError::DropPreview {
+            confirmation: zero_requests,
+            ..
+        }) = drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Changed mind", false)).await
+        else {
+            panic!("expected drop preview");
+        };
+
+        super::offers::offer(&f.state, &f.person, &ana, None)
+            .await
+            .unwrap();
+        assert_drop_preview_changed(&f.state, &f.person, zero_requests).await;
+
+        let Err(GoalError::DropPreview {
+            effects,
+            confirmation: one_request,
+            ..
+        }) = drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Changed mind", false)).await
+        else {
+            panic!("expected updated drop preview");
+        };
+        assert_eq!(effects.withdrawn_requests, 1);
+
+        let decline = GoalDecline {
+            from_step_up_page: false,
+            request: None,
+            version: None,
+            reason: "Capacity this week".into(),
+            quote: None,
+        };
+        f.state
+            .run_write(async |w| decline_goal(w, &ana, super::pursuit::at("G-1"), decline).await)
+            .await
+            .unwrap();
+
+        let dropped = f
+            .state
+            .run_write(async |w| {
+                drop_goal(
+                    w,
+                    &f.person,
+                    SPACE,
+                    "G-1",
+                    GoalDrop {
+                        reason: "Changed mind".into(),
+                        confirm: RemovalConfirmation::Confirmed(one_request),
+                        revision: None,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_eq!(dropped.state, GoalState::Dropped);
     })
     .await;
 }

@@ -185,11 +185,12 @@ impl DeleteFileFacts {
     }
 }
 
-/// Planned cancellations, released pursuer, and told tasks shown before dropping a goal.
+/// Planned cancellations, withdrawn requests, released pursuer, and told tasks shown before dropping a goal.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DropGoalFacts {
     pub(crate) planned_canceled: u64,
+    pub(crate) withdrawn_requests: u64,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) released_agents: BTreeSet<Uuid>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -199,6 +200,7 @@ pub(crate) struct DropGoalFacts {
 impl DropGoalFacts {
     fn covers(&self, current: &Self) -> bool {
         current.planned_canceled <= self.planned_canceled
+            && current.withdrawn_requests <= self.withdrawn_requests
             && current.released_agents.is_subset(&self.released_agents)
             && current.told_tasks.is_subset(&self.told_tasks)
     }
