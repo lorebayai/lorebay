@@ -3948,7 +3948,7 @@ layout, so they read as the same product.
   follow off-track first with no key or version numbers, no top rule above
   the first goal, underlined title left and `<p> of <t> checks` top-aligned
   right (omitted when zero), the 6px teal bar, and one status line starting
-  with the state (`Off track.` bold in danger red `#b42318`, other states in
+  with the state (`Off track.` bold in danger red `#b82c41`, other states in
   muted ink `#536468`) followed by quoted author words with name or
   `No goal update yet.` / `No goal update since <long date>.` Below sit
   “Waiting on you” (same two-cell rows, daily cap, “more in your Inbox”),
