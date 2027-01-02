@@ -921,7 +921,7 @@ async fn open_suggestion_for_write(
 ) -> Result<(suggestion::Model, SuggestionOwner), SuggestionError> {
     let (row, role) =
         load_suggestion_for_caller(OperationAccess::Write(write), caller, target).await?;
-    lorebay_http::record_write_target(Some(row.id));
+    lorebay_http::record_write_target_if_unset(Some(row.id));
     open_space(write, row.space_id, SpaceEntry::Target(role)).await?;
     let tx = write.transaction();
     // Lock the owner before authorization so a concurrent takeover cannot displace the caller.

@@ -1122,6 +1122,7 @@ pub async fn not_me_request(
         .begin_operation(caller, WriteOperation::NotMeRequest, call)
         .await??;
     let (observed, relay, step) = selected_not_me(write, caller, target, &input).await?;
+    lorebay_http::record_write_target(Some(observed.id));
     if observed.kind == "ownership"
         && matches!(relay.operation.as_str(), "offer_goal" | "accept_goal")
     {

@@ -14,6 +14,8 @@ use crate::{
 };
 
 /// Optional best-effort observer for authenticated agent write outcomes.
+///
+/// A refusal of a call that names its target by key may carry the space or no target.
 pub trait WriteOutcomeObserver: Send + Sync {
     fn observe(&self, outcome: AgentWriteOutcome) -> BoxFuture<'_, anyhow::Result<()>>;
 }

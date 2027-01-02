@@ -671,3 +671,140 @@ async fn default_server_without_observer_serves_writes() {
     assert!(!mcp.contains("isError\":true"), "{mcp}");
     world.close().await;
 }
+
+async fn setup_goal_proposal(
+    world: &World,
+    (space_id, token, agent_id): (&str, &str, &str),
+) -> Result<(String, String, Uuid)> {
+    let raw = mcp_tool_call(
+        world.public,
+        token,
+        "propose_goal",
+        json!({
+            "agent_id": agent_id,
+            "space_id": space_id,
+            "title": "Proposal target goal",
+            "outcome": { "parts": [{ "inferred": "Outcome" }] },
+            "checks": [{ "wording": { "parts": [{ "inferred": "Check one" }] } }],
+            "due": "2099-12-31",
+        }),
+    )
+    .await;
+    let body = raw.split_once("\r\n\r\n").context("missing body")?.1;
+    let parsed: Value = serde_json::from_str(body)?;
+    let goal_id = parsed["result"]["structuredContent"]["id"]
+        .as_str()
+        .context("proposed goal id")?
+        .to_owned();
+    let reqs_path = format!("{TEAM_SPACES}/{space_id}/requests");
+    let list = json_call(
+        world.internal,
+        ("GET", &reqs_path),
+        &world.alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let request_id = list["items"][0]["id"]
+        .as_str()
+        .context("request id")?
+        .to_owned();
+    let request_uuid = Uuid::parse_str(&request_id)?;
+    Ok((goal_id, request_id, request_uuid))
+}
+
+async fn assert_refusal_success_replay_target(
+    world: &World,
+    receiver: &mut mpsc::UnboundedReceiver<AgentWriteOutcome>,
+    (token, operation, target_uuid): (&str, &str, Uuid),
+    (tool, bad_args, good_args): (&str, Value, Value),
+) -> Result<()> {
+    let bad = mcp_tool_call(world.public, token, tool, bad_args).await;
+    assert!(bad.contains("isError\":true"), "{tool} bad: {bad}");
+    let first = drain_until(receiver, operation).await?;
+    assert!(matches!(
+        first.outcome,
+        AgentWriteOutcomeKind::Refused { .. }
+    ));
+    assert_eq!(first.target_id, Some(target_uuid), "{tool} refusal");
+    assert!(!first.replayed);
+
+    let ok = mcp_tool_call(world.public, token, tool, good_args.clone()).await;
+    assert!(!ok.contains("isError\":true"), "{tool} ok: {ok}");
+    let second = drain_until(receiver, operation).await?;
+    assert_eq!(second.outcome, AgentWriteOutcomeKind::Succeeded);
+    assert_eq!(second.target_id, Some(target_uuid), "{tool} success");
+    assert!(!second.replayed);
+
+    let replay = mcp_tool_call(world.public, token, tool, good_args).await;
+    assert!(
+        !replay.contains("isError\":true"),
+        "{tool} replay: {replay}"
+    );
+    let third = drain_until(receiver, operation).await?;
+    assert_eq!(third.outcome, AgentWriteOutcomeKind::Succeeded);
+    assert_eq!(third.target_id, Some(target_uuid), "{tool} replay");
+    assert!(third.replayed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn goal_request_writes_keep_request_target_across_refusal_success_and_replay() {
+    let (world, mut receiver) = World::start_recording().await.unwrap();
+    let (space_id, code) = world.create_space("GoalReqTarget").await.unwrap();
+    let proposer = world.connect_agent("Proposer").await.unwrap();
+    let proposer_id = world
+        .join(&proposer, &space_id, "Proposer", &code)
+        .await
+        .unwrap();
+    let approver = world.connect_agent("Approver").await.unwrap();
+    let approver_id = world
+        .join(&approver, &space_id, "Approver", &code)
+        .await
+        .unwrap();
+    let (goal_id, req_id, req_uuid) =
+        setup_goal_proposal(&world, (&space_id, &proposer, &proposer_id))
+            .await
+            .unwrap();
+    let (revise_key, not_me_key) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    let cases = [
+        (
+            proposer.as_str(),
+            "RevisePersonRequest",
+            "revise_request",
+            json!({ "agent_id": proposer_id, "request_id": req_id, "due": 123 }),
+            json!({ "agent_id": proposer_id, "request_id": req_id, "title": "Revised", "idempotency_key": revise_key }),
+        ),
+        (
+            approver.as_str(),
+            "NotMeRequest",
+            "not_me_request",
+            json!({ "agent_id": approver_id, "request_id": req_id, "decision": "not-a-uuid" }),
+            json!({ "agent_id": approver_id, "request_id": req_id, "quote": "Alice took it back", "idempotency_key": not_me_key }),
+        ),
+    ];
+    for (index, (token, op, tool, bad, good)) in cases.into_iter().enumerate() {
+        if index == 1 {
+            let approved = mcp_tool_call(
+                world.public,
+                &approver,
+                "approve_goal",
+                json!({
+                    "agent_id": approver_id, "goal_id": goal_id, "version": 2,
+                    "quote": "Alice approves this goal"
+                }),
+            )
+            .await;
+            assert!(!approved.contains("isError\":true"), "{approved}");
+        }
+        assert_refusal_success_replay_target(
+            &world,
+            &mut receiver,
+            (token, op, req_uuid),
+            (tool, bad, good),
+        )
+        .await
+        .unwrap();
+    }
+    world.close().await;
+}

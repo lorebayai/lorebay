@@ -641,7 +641,7 @@ pub async fn resolve_knowledge_target_id(
         TargetScope::Current,
     )
     .await?;
-    lorebay_http::record_write_target(id);
+    lorebay_http::record_write_target_if_unset(id);
     Ok(id)
 }
 
@@ -1528,7 +1528,7 @@ pub(super) async fn knowledge_write_entry(
             locked_entry(transaction, id, target).await
         })
         .await?;
-    lorebay_http::record_write_target(Some(entry.id));
+    lorebay_http::record_write_target_if_unset(Some(entry.id));
     let entry = require_live_entry(write, caller, entry).await?;
     Ok((space_id, role, entry))
 }
