@@ -4,9 +4,11 @@ import { notFound } from "next/navigation";
 import { routePath } from "../../routes";
 import { decodePath } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
-import { redirectWithPageQuery } from "../../server/page-routes";
 import { gate } from "../../server/gate";
+import { redirectWithPageQuery } from "../../server/page-routes";
 import LinkNoticePage from "./link-notice";
+import { guardedRead } from "./read-guard";
+import { SpacePageFailure } from "./space-page";
 
 export default async function GoalCheckFilePage({
   params,
@@ -20,8 +22,10 @@ export default async function GoalCheckFilePage({
   }>;
 }) {
   const address = await requestAddress();
-  const access = await gate("file");
-  if (access.kind === "notice") return <LinkNoticePage />;
+  const access = await guardedRead(address, () => gate("goal_check_file"));
+  if (access.kind === "failed")
+    return <SpacePageFailure address={address} detail={access.detail} />;
+  if (access.value.kind === "notice") return <LinkNoticePage />;
   const { namespace, space, key, check, name } = await params;
   const path = decodePath(["goals", key, "checks", check, "files", ...name]);
   if (!path) notFound();

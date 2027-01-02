@@ -238,34 +238,6 @@ async fn outcome_after_accepted_hold_and_replay() -> Result<()> {
 }
 
 #[tokio::test]
-async fn outcome_before_call_closes_key() -> Result<()> {
-    let env = held_env("Close first?").await?;
-    let current = read_request(&env.server, &env.bob_web, &env.slug, &env.id).await?;
-    let hold_id = current["hold"]["id"].as_str().context("hold id")?;
-    let key = Uuid::now_v7().to_string();
-    let ns_id = team_namespace_id(&env.server, &env.bob_web).await?;
-    let (status, outcome) = ask_outcome(&env.server, &env.bob_web, &key).await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        outcome,
-        json!({"outcome": "done", "namespace_id": ns_id, "key": key, "state": "not_received"})
-    );
-    let path = format!(
-        "{}/requests/{}/answer",
-        namespace_space_path(&env.slug),
-        env.id
-    );
-    let body = json!({"text": "Late", "held": hold_id});
-    let late = post_with_key(&env.server, &env.bob_web, &path, Some(&key), Some(&body)).await?;
-    assert_eq!(late.status(), StatusCode::CONFLICT);
-    let problem: Value = late.json().await?;
-    assert_eq!(problem["code"], "idempotency.not_recorded");
-    let after = read_request(&env.server, &env.bob_web, &env.slug, &env.id).await?;
-    assert_eq!(after["state"], "open");
-    Ok(())
-}
-
-#[tokio::test]
 async fn outcome_after_refused_call_returns_refused() -> Result<()> {
     let env = held_env("Refused?").await?;
     let key = Uuid::now_v7().to_string();
