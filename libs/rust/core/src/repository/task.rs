@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -407,9 +408,9 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         &self,
         agents: &[Uuid],
         spaces: &[Uuid],
-        per_agent: u64,
+        per_agent: NonZeroU32,
     ) -> Result<Vec<Model>, DbErr> {
-        if agents.is_empty() || spaces.is_empty() || per_agent == 0 {
+        if agents.is_empty() || spaces.is_empty() {
             return Ok(Vec::new());
         }
         let finished = Condition::all()
@@ -418,7 +419,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 ScopeKind::Record,
                 Expr::col((Entity, Column::Id)),
             )));
-        self.ranked_ended_for_agents(agents, spaces, per_agent, Some(finished))
+        self.ranked_ended_for_agents(agents, spaces, i64::from(per_agent.get()), Some(finished))
             .order_by_desc(Column::EndedAt)
             .order_by_desc(Column::Id)
             .all(self.connection)
@@ -429,7 +430,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         &self,
         agents: &[Uuid],
         spaces: &[Uuid],
-        per_agent: u64,
+        per_agent: i64,
         extra: Option<Condition>,
     ) -> Select<Entity> {
         let mut ranked = Query::select();

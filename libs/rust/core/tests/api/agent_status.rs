@@ -1,9 +1,10 @@
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use lorebay_core::{
     ActorChannel, AgentListFactsRequest, AgentPromptError, AgentPromptInput, AgentTaskSummary,
-    Caller, CreatedTask, LibraryState, NewSpace, NewTask, PromptKind, SpaceChanges,
+    Caller, CreatedTask, LibraryState, NewSpace, NewTask, PromptKind, Settings, SpaceChanges,
     SpaceVisibility, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskResultDraft,
     TaskResultInput, change_space, claim_task, create_space, finish_task, load_agent_list_facts,
     plan_task, read_agent_prompt_transaction, read_task_by_id, record_task_opening_if_needed,
@@ -254,6 +255,26 @@ fn finished_titles(status: &AgentTaskSummary) -> Vec<&str> {
         .collect()
 }
 
+async fn assert_finished_limit(
+    fixture: &Fixture,
+    clock: Arc<StepClock>,
+    (reader, worker): (&Caller, &Caller),
+    limit: u32,
+    expected: &[&str],
+) {
+    let mut core = Settings::default();
+    core.agents.finished_tasks_shown = NonZeroU32::new(limit).unwrap();
+    let state = fixture.state_with(Gates {
+        clock: Some(clock),
+        core: Some(core),
+        ..Gates::default()
+    });
+    assert_eq!(
+        finished_titles(&status_of_state(&state, reader, worker).await),
+        expected
+    );
+}
+
 #[tokio::test]
 async fn load_agent_list_facts_returns_latest_three_done_tasks_and_titles() {
     databases(async |fixture| {
@@ -305,12 +326,12 @@ async fn load_agent_list_facts_returns_latest_three_done_tasks_and_titles() {
                 .windows(2)
                 .all(|pair| pair[0].ended_at > pair[1].ended_at)
         );
-
         let bob_status = status_of_state(&state, &bob, &worker).await;
         assert_eq!(
             finished_titles(&bob_status),
             ["Secret done", "Task 4", "Task 3"]
         );
+        assert_finished_limit(fixture, clock, (&carol, &worker), 2, &["Task 4", "Task 3"]).await;
     })
     .await;
 }

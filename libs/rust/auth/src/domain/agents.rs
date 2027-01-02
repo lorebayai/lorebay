@@ -378,7 +378,7 @@ pub(crate) struct ListedAgent {
     /// rows and the ended task on Failed rows.
     #[schema(required = true)]
     pub current_task: Option<AgentTaskRef>,
-    /// Up to three recent `done` tasks in spaces the reader belongs to, newest first.
+    /// Recent `done` tasks in spaces the reader belongs to, newest first (three by default).
     pub finished_tasks: Vec<AgentFinishedTask>,
     #[schema(required = true)]
     pub last_task_at: Option<ApiTime>,

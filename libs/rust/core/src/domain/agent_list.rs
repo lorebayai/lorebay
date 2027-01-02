@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -625,7 +626,7 @@ async fn collect_agent_facts(
     let mut facts: HashMap<Uuid, AgentListItemFacts> = HashMap::new();
     apply_membership_facts(tx, catalog, agent_ids, &mut facts).await?;
     apply_org_join_facts(tx, reader.1, catalog, agent_ids, &mut facts).await?;
-    let leads = apply_task_facts(tx, catalog, agent_ids, snapshot, &mut facts).await?;
+    let leads = apply_task_facts((reader.0, catalog), tx, agent_ids, snapshot, &mut facts).await?;
     let waiting = apply_request_facts(
         tx,
         (reader.1, catalog, snapshot.1),
@@ -718,8 +719,8 @@ fn effective_agent_role(
 }
 
 async fn apply_task_facts(
+    (state, catalog): (&LibraryState, &SpaceCatalog),
     tx: &DatabaseTransaction,
-    catalog: &SpaceCatalog,
     agent_ids: &[Uuid],
     snapshot: (DateTime<Utc>, DateTime<Utc>, Duration),
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
@@ -749,7 +750,8 @@ async fn apply_task_facts(
     .await?;
     let ended_repo = TaskRepository::builder().connection(tx).build();
     apply_ended_tasks(&ended_repo, catalog, agent_ids, facts, &mut leads).await?;
-    apply_finished_tasks(&ended_repo, catalog, agent_ids, &mut leads).await?;
+    let finished_limit = state.settings().core.agents.finished_tasks_shown;
+    apply_finished_tasks(&ended_repo, catalog, agent_ids, finished_limit, &mut leads).await?;
     Ok(leads)
 }
 
@@ -838,17 +840,16 @@ fn task_facts(catalog: &SpaceCatalog, task: &space_task::Model) -> AgentTaskFact
     }
 }
 
-const FINISHED_TASKS_PER_AGENT: u64 = 3;
-
 async fn apply_finished_tasks<C: sea_orm::ConnectionTrait>(
     task_repo: &TaskRepository<'_, C>,
     catalog: &SpaceCatalog,
     agent_ids: &[Uuid],
+    limit: NonZeroU32,
     leads: &mut TaskLeads,
 ) -> Result<(), AgentListError> {
     let reader_spaces: Vec<Uuid> = catalog.reader_ids.iter().copied().collect();
     for task in task_repo
-        .latest_finished_for_agents(agent_ids, &reader_spaces, FINISHED_TASKS_PER_AGENT)
+        .latest_finished_for_agents(agent_ids, &reader_spaces, limit)
         .await?
     {
         if let Some(agent_id) = task.agent_id {
