@@ -106,23 +106,13 @@ function ConnectHarness({
     />
   );
 
-  if (phone) {
-    return (
-      <div
-        style={{
-          minBlockSize: "100dvh",
-          background: "var(--color-surface-raised)",
-        }}
-      >
-        {page}
-      </div>
-    );
-  }
   return (
     <AppFrame
       {...sharedFrame}
       area="agents"
       hideDesktopHeader
+      phonePage="full"
+      scrollPhoneWorkspace
       singleKeyShortcuts={false}
       onNavigate={action("Navigate")}
       onSignOut={action("Sign out")}

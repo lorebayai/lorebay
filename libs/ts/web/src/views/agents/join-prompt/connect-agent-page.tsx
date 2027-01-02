@@ -269,7 +269,7 @@ function ConnectTitle({
       <h1 className={styles.title}>
         {t.rich("web.connectAi.page.connectToolToFirstSpace", {
           tool: () => toolPicker,
-          br: () => <br />,
+          line: (chunks) => <span className={styles.titleLine}>{chunks}</span>,
         })}
       </h1>
     );
@@ -311,7 +311,7 @@ function ConnectTitle({
       {t.rich("web.connectAi.page.connectToolToSpace", {
         tool: () => toolPicker,
         space: () => spacePicker,
-        br: () => <br />,
+        line: (chunks) => <span className={styles.titleLine}>{chunks}</span>,
       })}
     </h1>
   );
@@ -1280,7 +1280,13 @@ export function ConnectAgentPage(props: ConnectAgentPageProps) {
 
   if (joined) {
     return (
-      <section className={styles.page} data-phone={phone || undefined}>
+      <section
+        className={styles.page}
+        data-phone={phone || undefined}
+        data-phone-header={phone ? "" : undefined}
+        data-phone-no-dock={phone ? "" : undefined}
+        data-phone-bleed={phone ? "" : undefined}
+      >
         {header}
         <DoneView props={props} joined={joined} headingRef={headingRef} />
       </section>
@@ -1297,7 +1303,13 @@ export function ConnectAgentPage(props: ConnectAgentPageProps) {
     connection !== "admin";
 
   return (
-    <section className={styles.page} data-phone={phone || undefined}>
+    <section
+      className={styles.page}
+      data-phone={phone || undefined}
+      data-phone-header={phone ? "" : undefined}
+      data-phone-no-dock={phone ? "" : undefined}
+      data-phone-bleed={phone ? "" : undefined}
+    >
       {header}
       <div className={styles.sheet}>
         <div className={styles.sheetHead}>

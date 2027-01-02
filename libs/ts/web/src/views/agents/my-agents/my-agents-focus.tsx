@@ -315,15 +315,17 @@ export function SingleAgentHero({
               className={styles.heroIdentity}
               onClick={onOpenAgent}
             >
-              <AgentMark
-                name={record.name}
-                bareName={record.name}
-                harness={record.harness}
-                tone={record.tone}
-                badge="corner"
-                size="lg"
-                hideName
-              />
+              <span className={styles.heroMark}>
+                <AgentMark
+                  name={record.name}
+                  bareName={record.name}
+                  harness={record.harness}
+                  tone={record.tone}
+                  badge="corner"
+                  size="lg"
+                  hideName
+                />
+              </span>
               <span className={styles.heroNameWrap}>
                 <span className={styles.heroAgentName}>{record.name}</span>
                 <ChevronRight
@@ -335,15 +337,17 @@ export function SingleAgentHero({
             </button>
           ) : (
             <div className={styles.heroIdentityStatic}>
-              <AgentMark
-                name={record.name}
-                bareName={record.name}
-                harness={record.harness}
-                tone={record.tone}
-                badge="corner"
-                size="lg"
-                hideName
-              />
+              <span className={styles.heroMark}>
+                <AgentMark
+                  name={record.name}
+                  bareName={record.name}
+                  harness={record.harness}
+                  tone={record.tone}
+                  badge="corner"
+                  size="lg"
+                  hideName
+                />
+              </span>
               <span className={styles.heroAgentName}>{record.name}</span>
             </div>
           )}

@@ -181,18 +181,18 @@
 }
 
 .mark[data-size="lg"] .tile {
-  --tile-edge: var(--space-2xl);
+  --tile-edge: var(--agent-mark-tile-edge, var(--space-2xl));
   --tile-radius: var(--radius-lg);
 
   font: var(--type-headline-sm);
 }
 
 .mark[data-size="lg"] .cornerBadge {
-  --harness-logo-size: 15px;
+  --harness-logo-size: var(--agent-mark-corner-logo-size, 15px);
   --harness-logo-text-color: var(--color-on-surface);
 
-  inline-size: 22px;
-  block-size: 22px;
+  inline-size: var(--agent-mark-corner-size, 22px);
+  block-size: var(--agent-mark-corner-size, 22px);
   border-radius: var(--radius-sm);
 }
 

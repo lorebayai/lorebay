@@ -423,7 +423,8 @@ function MyAgentsClientInNamespace({
   const [connectAddress, setConnectAddress] = useState<{
     seen: string;
     local: string | null;
-  }>({ seen: addressKey, local: null });
+    pushed: boolean;
+  }>({ seen: addressKey, local: null, pushed: false });
   const updateConnectUrl = useCallback(
     (
       open: boolean,
@@ -458,6 +459,7 @@ function MyAgentsClientInNamespace({
       setConnectAddress((current) => ({
         seen: current.seen,
         local: nextKey === current.seen ? null : nextKey,
+        pushed: mode === "push" ? true : open ? current.pushed : false,
       }));
     },
     [initialJoin?.account, joinFlow, preservedNamespace, webBase],
@@ -480,9 +482,13 @@ function MyAgentsClientInNamespace({
 
   if (addressKey !== connectAddress.seen) {
     if (connectAddress.local === addressKey) {
-      setConnectAddress({ seen: addressKey, local: null });
+      setConnectAddress({
+        seen: addressKey,
+        local: null,
+        pushed: connectAddress.pushed,
+      });
     } else {
-      setConnectAddress({ seen: addressKey, local: null });
+      setConnectAddress({ seen: addressKey, local: null, pushed: false });
       if (!connectParam) {
         setSelection((current) => (current?.kind === "join" ? null : current));
       } else {
@@ -629,7 +635,12 @@ function MyAgentsClientInNamespace({
       return;
     }
     if (next === null && selection?.kind === "join") {
-      updateConnectUrl(false);
+      if (connectAddress.pushed) {
+        setConnectAddress((current) => ({ ...current, pushed: false }));
+        window.history.back();
+      } else {
+        updateConnectUrl(false);
+      }
     }
     setSelection(next);
   };

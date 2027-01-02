@@ -138,8 +138,8 @@
   },
   "page": {
     "backToMyAgents": "My agents",
-    "connectToolToSpace": "Connect <tool></tool><br></br>to <space></space>",
-    "connectToolToFirstSpace": "Connect <tool></tool><br></br>to your first space",
+    "connectToolToSpace": "<line>Connect <tool></tool></line><line>to <space></space></line>",
+    "connectToolToFirstSpace": "<line>Connect <tool></tool></line><line>to your first space</line>",
     "pasteIntoNewChat": "Paste it into a new {tool} chat.",
     "toolSetsItUp": "{tool} sets it up.",
     "copyTheMessageTitle": "Copy the message",

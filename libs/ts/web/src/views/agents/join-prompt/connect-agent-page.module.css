@@ -99,12 +99,20 @@
   outline: none;
 }
 
+.titleLine {
+  display: block;
+}
+
 .titleConnected {
   composes: title;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs);
+}
+
+.titleConnected .toolLogo {
+  margin-inline-end: 0;
 }
 
 .titleLead {
@@ -213,7 +221,8 @@
   min-block-size: 0;
   inline-size: auto;
   color: var(--color-primary);
-  font: var(--type-label-md);
+  font: var(--type-body-lg);
+  font-weight: 600;
   cursor: pointer;
   flex: none;
 }
@@ -269,7 +278,7 @@
 .claudeHint {
   margin: 0;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
+  font: var(--type-body-lg);
 }
 
 .claudeFacts {
@@ -298,6 +307,7 @@
   margin: 0;
   color: var(--color-on-surface);
   font: var(--type-body-lg);
+  font-weight: 600;
   overflow-wrap: anywhere;
   min-inline-size: 0;
 }
@@ -317,6 +327,10 @@
   justify-content: space-between;
   gap: var(--space-xs) var(--space-md);
   padding-block-start: var(--space-xs);
+}
+
+.footerRow :global([data-slot="collapsible-trigger"]) {
+  font: var(--type-body-lg);
 }
 
 .otherWaysBody {
@@ -351,8 +365,12 @@
 .donePromptBlock {
   display: grid;
   justify-items: start;
-  gap: var(--space-md);
+  gap: var(--space-xs);
   min-inline-size: 0;
+}
+
+.donePromptBlock .copyAction {
+  margin-block-start: var(--space-sm);
 }
 
 .askLabel {
@@ -390,7 +408,7 @@
 .donePluginSummary {
   margin: 0;
   color: var(--color-on-surface);
-  font: var(--type-body-md);
+  font: var(--type-body-lg);
   line-height: 1.45;
   min-inline-size: 0;
 }
@@ -408,7 +426,7 @@
   border: 0;
   padding: 0;
   color: var(--color-on-surface);
-  font: var(--type-body-md);
+  font: var(--type-body-lg);
   text-decoration: underline;
   text-decoration-color: var(--color-outline-strong);
   text-underline-offset: 0.2em;
@@ -572,8 +590,8 @@
   text-wrap: balance;
 }
 
-.page[data-phone] .donePromptBlock {
-  gap: var(--space-lg);
+.page[data-phone] .donePromptBlock .copyAction {
+  margin-block-start: var(--space-md);
 }
 
 .page[data-phone] .donePluginLine {

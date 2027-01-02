@@ -2709,6 +2709,12 @@ components:
   my-agents-dot: {size: 7px}
   my-agents-action: {width: 200px}
   my-agents-button: {height: 44px}
+  my-agents-hero-square: {size: 36px}
+  my-agents-hero-phone-square: {size: 38px}
+  my-agents-hero-corner: {size: 16px}
+  my-agents-hero-phone-corner: {size: 18px}
+  my-agents-hero-corner-logo: {size: 11px}
+  my-agents-hero-phone-corner-logo: {size: 12px}
   connect-agent: {width: 640px}
   connect-agent-wide: {width: 880px}
   connect-agent-action: {width: 200px}

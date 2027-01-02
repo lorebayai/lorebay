@@ -1384,6 +1384,7 @@ export function MyAgentsView({
       data-empty={noAgents || undefined}
       data-focus={useToolGrid ? "picker" : singleRecord ? "single" : undefined}
       data-phone={phone || undefined}
+      data-phone-bleed={phone && useToolGrid ? "" : undefined}
       aria-label={t("web.agents.myAgents.title")}
     >
       <header

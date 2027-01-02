@@ -542,7 +542,7 @@
   display: flex;
   flex-direction: column;
   max-inline-size: none;
-  padding: var(--space-xs) var(--space-xs) var(--space-md);
+  padding: var(--space-xs) 0 var(--space-md);
   border-radius: 0;
   background: transparent;
   box-shadow: none;
@@ -637,7 +637,7 @@
 
 .toolGrid[data-phone] .toolGridButton {
   min-block-size: var(--my-agents-tool-row-height);
-  padding-inline: var(--space-2xs);
+  padding-inline: 0;
   border: 0;
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
   border-radius: 0;
@@ -646,9 +646,7 @@
 
 .toolGrid[data-phone] .toolGridButton[data-other] {
   border-block-end: 0;
-  padding-inline-start: calc(
-    var(--space-2xs) + var(--my-agents-tool-logo-size) + var(--space-sm)
-  );
+  padding-inline-start: calc(var(--my-agents-tool-logo-size) + var(--space-sm));
 }
 
 .toolGridLogo {
@@ -688,15 +686,8 @@
 }
 
 .workspace[data-focus="picker"][data-phone] {
-  inline-size: calc(100% + var(--space-gutter-phone) * 2);
-  margin-inline: calc(-1 * var(--space-gutter-phone));
-  padding-inline: var(--space-gutter-phone);
-  background: var(--color-surface-raised);
-}
-
-:global([data-scroll-phone-workspace]):has(
-  .workspace[data-focus="picker"][data-phone]
-) {
+  flex: 1 1 auto;
+  padding: var(--space-2xs) var(--space-gutter-phone) var(--space-md);
   background: var(--color-surface-raised);
 }
 
@@ -774,8 +765,23 @@
 }
 
 .heroCard[data-phone] {
-  padding: var(--space-lg);
+  padding: var(--space-md);
   gap: var(--space-md);
+}
+
+.heroMark {
+  --agent-mark-tile-edge: var(--my-agents-hero-square-size);
+  --agent-mark-corner-size: var(--my-agents-hero-corner-size);
+  --agent-mark-corner-logo-size: var(--my-agents-hero-corner-logo-size);
+
+  display: inline-flex;
+  flex: none;
+}
+
+.heroCard[data-phone] .heroMark {
+  --agent-mark-tile-edge: var(--my-agents-hero-phone-square-size);
+  --agent-mark-corner-size: var(--my-agents-hero-phone-corner-size);
+  --agent-mark-corner-logo-size: var(--my-agents-hero-phone-corner-logo-size);
 }
 
 .heroHead {
