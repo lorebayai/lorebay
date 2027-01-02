@@ -102,7 +102,7 @@
     "zoomOut": "Zoom out",
     "cropArea": "crop area",
     "openFailed": "Couldn't open the image. Choose another file.",
-    "saveFailed": "Couldn't save the crop. Try again or choose another file."
+    "saveFailed": "Couldn't save the crop. Choose another file."
   },
   "markdownToolbar": {
     "formatting": "Formatting",

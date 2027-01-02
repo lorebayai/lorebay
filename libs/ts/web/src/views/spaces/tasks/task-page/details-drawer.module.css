@@ -115,6 +115,8 @@
 }
 
 .filesScroll {
+  display: flex;
+  flex-direction: column;
   min-block-size: 0;
   overflow: auto;
   overscroll-behavior: contain;

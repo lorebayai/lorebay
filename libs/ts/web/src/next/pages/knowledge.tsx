@@ -518,6 +518,7 @@ export default withAreas(
     "ui.charts",
     "comments",
     "ui.diffView",
+    "ui.files",
     "knowledge",
     "ui.knowledgeParts",
     "web.knowledgeReview",
@@ -526,6 +527,7 @@ export default withAreas(
     "requests",
     "spaces",
     "web.spaceManage",
+    "web.taskFiles",
   ],
   KnowledgePage,
 );

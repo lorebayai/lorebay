@@ -19,6 +19,7 @@ export async function answerAction<T, K extends string = never>(
   keepProblemCode?: string,
 ): Promise<
   ActionResult<T, NoInfer<K> | WebMessageKey> & {
+    status?: number;
     fieldErrors?: WebApiFieldError[];
     suggestion?: string;
     requestKey?: string;
@@ -44,6 +45,7 @@ export async function answerAction<T, K extends string = never>(
       return {
         ok: false,
         code: "unavailable",
+        status: error.status,
         ...(error.detail !== undefined
           ? { detail: error.detail }
           : typeof unavailable === "string"
@@ -61,6 +63,7 @@ export async function answerAction<T, K extends string = never>(
     return {
       ok: false,
       code: error.code,
+      status: error.status,
       detail: error.detail,
       fieldErrors: error.fieldErrors,
       ...(error.messageKey !== undefined && { messageKey: error.messageKey }),

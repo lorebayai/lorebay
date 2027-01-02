@@ -25,6 +25,7 @@
   grid-template-columns: var(--file-row-start-track) minmax(0, 1fr) var(
       --file-row-end-track
     );
+  overflow: clip;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -41,10 +42,23 @@
 }
 
 .list[data-phone] {
+  overflow: visible;
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+}
+
+.list[data-embedded] {
+  box-shadow: none;
+}
+
+.list[data-phone][data-embedded],
+.list[data-phone][data-embedded] > .row[data-phone] {
+  --file-row-start-padding: 0px;
+  --file-row-end-padding: 0px;
+  --file-row-start-track: var(--file-upload-glyph-size);
+  --file-row-end-track: var(--file-row-end);
 }
 
 .row {
