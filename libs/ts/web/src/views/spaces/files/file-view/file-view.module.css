@@ -531,6 +531,14 @@
   padding-block-start: var(--space-sm);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
+.deleteDetails [data-variant="detail"] {
+  inline-size: auto;
+  justify-content: flex-start;
+  gap: var(--space-2xs);
+}
+.deleteDetails [data-variant="detail"] > span {
+  flex: 0 1 auto;
+}
 .deleteReasonField {
   display: grid;
   gap: var(--space-2xs);
@@ -549,8 +557,11 @@
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
+  inline-size: 100%;
   min-inline-size: 0;
+  min-block-size: 100%;
   padding: var(--space-md) var(--space-lg);
+  background: var(--color-surface);
 }
 .goneWrap[data-phone] {
   padding: var(--space-sm) var(--space-md);
@@ -596,10 +607,10 @@
   outline-offset: var(--space-focus-offset);
 }
 .goneBody {
-  display: flex;
+  display: grid;
   flex: 1 0 auto;
-  align-items: center;
-  justify-content: center;
+  align-content: center;
+  inline-size: 100%;
   min-inline-size: 0;
 }
 @media (width <= 640px) {

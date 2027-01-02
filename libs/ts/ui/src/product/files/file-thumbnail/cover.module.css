@@ -120,8 +120,12 @@
 }
 
 .cover[data-draft] .page {
-  background: color-mix(in oklab, var(--paper) 58%, var(--tray));
-  border: 2px dashed var(--color-on-surface-muted);
+  background: light-dark(
+    color-mix(in oklab, var(--paper) 58%, var(--tray)),
+    color-mix(in oklab, var(--paper) 82%, var(--tray))
+  );
+  border: 2px dashed
+    light-dark(var(--color-on-surface-muted), var(--color-outline-hover));
 }
 
 .lines {
@@ -347,7 +351,10 @@
   inset-block-start: 50%;
   max-inline-size: 77px;
   block-size: 66%;
-  background: color-mix(in oklab, var(--tray) 35%, var(--paper));
+  background: light-dark(
+    color-mix(in oklab, var(--tray) 35%, var(--paper)),
+    color-mix(in oklab, var(--tray) 18%, var(--paper))
+  );
   border-color: var(--color-outline-strong);
   border-radius: 3px;
   transform: translate(-50%, -50%);
