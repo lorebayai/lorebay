@@ -69,7 +69,7 @@ pub(crate) async fn erase_question_field(server: &Server, request_id: &str, fiel
 async fn set_hold_deadline(directory: &Directory, hold_id: &str, deadline: DateTime<Utc>) {
     use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
     let database = directory.open_database().await;
-    database
+    let result = database
         .execute(
             &Query::update()
                 .table(Alias::new("space_request_hold"))
@@ -80,6 +80,11 @@ async fn set_hold_deadline(directory: &Directory, hold_id: &str, deadline: DateT
         )
         .await
         .unwrap();
+    assert_eq!(
+        result.rows_affected(),
+        1,
+        "expected held row {hold_id} to be updated"
+    );
     database.close().await.unwrap();
 }
 
@@ -229,7 +234,8 @@ async fn relayed_answer_refused_with_agent_sentence() {
 
 #[tokio::test]
 async fn decision_during_due_not_me_reopens_erased_question() {
-    let (server, sam, juno, harbor, task) = setup_team().await;
+    let (server, sam, juno, harbor, task) =
+        setup_team_configured(|config| config["requests"]["undo"] = json!("60s")).await;
     let sam_web = create_password_session_for(&server, TEST_USERNAME, DEVICE_A).await;
     let question = ask(
         &server,
