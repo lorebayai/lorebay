@@ -10,8 +10,10 @@ import { copyText } from "../shell/copy-text";
 
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
-import { agent, world } from "@lorebay/ui/story-data";
+import { agent, longUploadStem, world } from "@lorebay/ui/story-data";
 import { useContext, useEffect, useState, type ReactNode } from "react";
+import { UPLOAD_PART_BYTES } from "../api/files";
+import type { InlineUploadState } from "../views/spaces/tasks/task-page/add-file";
 import { ChangeCardView } from "../views/spaces/goals/change-card/change-card-view";
 import {
   CheckThisView,
@@ -183,6 +185,80 @@ interface GoalDecisionStoryProps {
   }) => void;
   onRequest: Decide;
   onStop: () => void;
+}
+
+function checkFileFixture(state: string):
+  | {
+      file: File;
+      upload: InlineUploadState;
+      note: string;
+      verdict: "passed";
+    }
+  | undefined {
+  const sampleFile = (name: string, size: number) =>
+    Object.defineProperty(new File(["sample"], name), "size", { value: size });
+  const note = "All eight draft assets checked against the launch checklist.";
+  switch (state) {
+    case "check-file-chosen":
+      return {
+        file: sampleFile("signed-catering-quote.pdf", 2_400_000),
+        upload: { phase: "chosen", received: 0 },
+        note,
+        verdict: "passed",
+      };
+    case "check-file-sending":
+      return {
+        file: sampleFile("launch-venue-floorplan.jpg", 2_400_000),
+        upload: { phase: "sending", received: 0 },
+        note,
+        verdict: "passed",
+      };
+    case "check-file-progress":
+      return {
+        file: sampleFile("signed-catering-quote.pdf", UPLOAD_PART_BYTES * 3),
+        upload: { phase: "sending", received: UPLOAD_PART_BYTES * 2 },
+        note,
+        verdict: "passed",
+      };
+    case "check-file-network":
+      return {
+        file: sampleFile("signed-catering-quote.pdf", UPLOAD_PART_BYTES * 3),
+        upload: {
+          phase: "failed",
+          received: UPLOAD_PART_BYTES,
+          code: "network",
+        },
+        note,
+        verdict: "passed",
+      };
+    case "check-file-failed":
+      return {
+        file: sampleFile("launch-venue-floorplan.jpg", 2_400_000),
+        upload: { phase: "failed", received: 0 },
+        note,
+        verdict: "passed",
+      };
+    case "check-file-too-big":
+      return {
+        file: sampleFile("launch-film.mov", 120_000_000),
+        upload: { phase: "refused", received: 0, status: 413 },
+        note,
+        verdict: "passed",
+      };
+    case "check-file-long":
+      return {
+        file: sampleFile(`${longUploadStem}.pdf`, UPLOAD_PART_BYTES * 3),
+        upload: {
+          phase: "failed",
+          received: UPLOAD_PART_BYTES,
+          code: "network",
+        },
+        note,
+        verdict: "passed",
+      };
+    default:
+      return undefined;
+  }
 }
 
 export function GoalDecisionStory({
@@ -424,6 +500,7 @@ export function GoalDecisionStory({
     if (access === "none") return null;
     const refused = state === "check-refused";
     const readingRefused = state === "check-target-refused";
+    const fileFixture = checkFileFixture(state);
     return (
       <CheckThisView
         {...scope}
@@ -450,12 +527,17 @@ export function GoalDecisionStory({
         canDecide={access === "decide"}
         phone={phone}
         initialNote={
-          refused
+          fileFixture?.note ??
+          (refused
             ? "The launch checklist contains all eight draft assets."
             : readingRefused
               ? "pricing-page-load-trace.json"
-              : undefined
+              : undefined)
         }
+        initialVerdict={fileFixture?.verdict}
+        initialFile={fileFixture?.file}
+        fileUpload={fileFixture?.upload}
+        busy={fileFixture?.upload.phase === "sending"}
         error={
           readingRefused
             ? "Not recorded. A reading needs a value in ms."

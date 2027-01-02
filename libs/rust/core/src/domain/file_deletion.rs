@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lorebay_http::ApiTime;
 use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
@@ -11,9 +11,14 @@ use uuid::Uuid;
 use super::agent_file_stores::{check_scopes, cleanup_file_versions, refresh_current_versions};
 use super::agent_files::{agent_file_refs, deleted_file_names};
 use super::comments::lock_task_pins_and_comments;
+use super::confirmation::{
+    Confirmation, ConfirmationFacts, ConfirmationOperation, ConfirmationTarget, DeleteFileFacts,
+};
 use super::file_gone::FILE_GONE_DELETED;
+use super::goals::gate_wording;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
+use super::people::people_with_former;
 use super::space_access::{READ_ROLES, check_space};
 use super::space_files::space_file_at;
 use super::space_layout::require_lead;
@@ -24,8 +29,9 @@ use crate::entity::{
     space_agent_file as file, space_agent_file_version as version, space_task as task,
 };
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, GoalFindingRepository, PinRepository,
-    TaskRepository, TaskResultDeliverableRepository,
+    AgentFileRepository, AgentFileVersionRepository, GoalFindingRepository,
+    GoalTermCheckRepository, GoalTermsRepository, PinRepository, TaskRepository,
+    TaskResultDeliverableRepository, VersionCheckRef,
 };
 use crate::{
     AgentFileError, CallTarget, Caller, FileAt, PINS_SURFACE, TaskTarget, TaskTextError,
@@ -38,6 +44,8 @@ pub struct FileVersionDeletion {
     pub version: i64,
     pub reason: String,
     pub confirm: bool,
+    #[builder(default = None)]
+    pub confirmation: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -49,6 +57,9 @@ pub struct FileVersionDeletePreview {
     pub checks: Vec<Value>,
     pub results: Vec<Value>,
     pub pins: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub confirmation: Option<String>,
 }
 
 /// Permanently deletes one completed version after a lead confirms its preview.
@@ -87,7 +98,9 @@ pub async fn delete_file_version(
     }
     let space = check_space(write.access(), caller, at.space, READ_ROLES).await?;
     require_lead(&space)?;
-    input.reason = deletion_reason(input.reason, write.state().settings().core.texts.reason)?;
+    if input.confirm {
+        input.reason = deletion_reason(input.reason, write.state().settings().core.texts.reason)?;
+    }
     delete_file_version_locked(write, caller, observed.id, &input).await
 }
 
@@ -135,8 +148,15 @@ pub(super) async fn delete_file_version_locked(
     check_scopes(write.transaction(), &row).await?;
     if !input.confirm {
         return Err(AgentFileError::DeleteConfirm(Box::new(
-            deletion_preview(write, &row).await?,
+            preview_with_confirmation(write, &row).await?,
         )));
+    }
+    if let Some(submitted) = input.confirmation.as_deref() {
+        let preview = preview_with_confirmation(write, &row).await?;
+        let expected = delete_confirmation(&row, &preview)?;
+        if !Confirmation::verify(submitted, &expected) {
+            return Err(AgentFileError::PreviewChanged(Box::new(preview)));
+        }
     }
     delete_versions_locked(write, caller, &[(file, row)], &input.reason).await
 }
@@ -226,43 +246,58 @@ pub(super) async fn deletion_version(
     Ok(row)
 }
 
+async fn preview_with_confirmation(
+    write: &Write<'_>,
+    row: &version::Model,
+) -> Result<FileVersionDeletePreview, AgentFileError> {
+    let mut preview = deletion_preview(write, row).await?;
+    preview.confirmation = Some(delete_confirmation(row, &preview)?.encode()?);
+    Ok(preview)
+}
+
+fn delete_confirmation(
+    row: &version::Model,
+    preview: &FileVersionDeletePreview,
+) -> anyhow::Result<Confirmation> {
+    Ok(Confirmation {
+        operation: ConfirmationOperation::DeleteFile,
+        target: ConfirmationTarget::FileVersion {
+            file: row.file_id,
+            version: preview.number,
+        },
+        facts: ConfirmationFacts::DeleteFile(DeleteFileFacts::capture(preview)?),
+    })
+}
+
 pub(super) async fn deletion_preview(
     write: &Write<'_>,
     row: &version::Model,
 ) -> Result<FileVersionDeletePreview, AgentFileError> {
     let number = row.version_number.ok_or(AgentFileError::NotFound)?;
     let tx = write.transaction();
-    let checks = GoalFindingRepository::builder()
+    let check_refs = GoalFindingRepository::builder()
         .connection(tx)
         .build()
         .checks_for_version(row.tenant_id, row.id)
-        .await?
-        .into_iter()
-        .map(|(goal, check, id)| {
-            json!({"id": id, "goal": format!("G-{goal}"), "check": format!("C-{check}")})
-        })
-        .collect();
+        .await?;
+    let checks = preview_checks(tx, row.tenant_id, &check_refs).await?;
     let results = TaskResultDeliverableRepository::builder()
         .connection(tx)
         .build()
         .results_at_version(row.tenant_id, row.file_id, number)
         .await?
         .into_iter()
-        .map(|(task, version, random_id)| {
+        .map(|(task, version, random_id, title)| {
             let task_id = encode_task_id(random_id);
-            json!({"task_id": task_id, "task": format!("T-{task}"), "version": version})
+            json!({
+                "task_id": task_id,
+                "task": format!("T-{task}"),
+                "task_title": title,
+                "version": version,
+            })
         })
         .collect();
-    let pins = if write.state().settings().released.contains(PINS_SURFACE) {
-        PinRepository(tx)
-            .at_version(row.tenant_id, row.space_id, row.id)
-            .await?
-            .into_iter()
-            .map(|pin| json!({"id": pin.id, "place": pin.place}))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let pins = preview_pins(write, row).await?;
     Ok(FileVersionDeletePreview {
         number,
         size: row.size.ok_or(AgentFileError::NotFound)?,
@@ -270,7 +305,128 @@ pub(super) async fn deletion_preview(
         checks,
         results,
         pins,
+        confirmation: None,
     })
+}
+
+async fn preview_checks(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    refs: &[VersionCheckRef],
+) -> Result<Vec<Value>, AgentFileError> {
+    if refs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let goal_ids: Vec<_> = refs
+        .iter()
+        .map(|item| item.goal_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let goal_versions: Vec<_> = refs
+        .iter()
+        .map(|item| (item.goal_id, item.terms_version))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let current_terms: HashMap<_, _> = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .current_for(&goal_versions)
+        .await?
+        .into_iter()
+        .map(|row| (row.goal_id, row.title))
+        .collect();
+    let (current_wording, latest_wording) = load_check_wordings(tx, tenant, &goal_ids).await?;
+    Ok(refs
+        .iter()
+        .map(|item| {
+            let goal_title = current_terms
+                .get(&item.goal_id)
+                .cloned()
+                .unwrap_or_else(|| item.goal_title.clone());
+            let wording = current_wording
+                .get(&(item.check_id, item.terms_version))
+                .or_else(|| latest_wording.get(&item.check_id).map(|(_, value)| value))
+                .map(flatten_wording)
+                .filter(|text| !text.is_empty());
+            let mut value = json!({
+                "id": item.check_id,
+                "goal": format!("G-{}", item.goal_number),
+                "check": format!("C-{}", item.check_number),
+                "goal_title": goal_title,
+            });
+            if let Some(text) = wording {
+                value["check_wording"] = Value::String(text);
+            }
+            value
+        })
+        .collect())
+}
+
+async fn load_check_wordings(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    goal_ids: &[Uuid],
+) -> Result<(HashMap<(Uuid, i64), Value>, HashMap<Uuid, (i64, Value)>), AgentFileError> {
+    let term_checks = GoalTermCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(tenant, goal_ids)
+        .await?;
+    let mut latest: HashMap<Uuid, (i64, Value)> = HashMap::new();
+    let mut current: HashMap<(Uuid, i64), Value> = HashMap::new();
+    for check in term_checks {
+        current.insert((check.check_id, check.version), check.wording.clone());
+        let entry = latest
+            .entry(check.check_id)
+            .or_insert_with(|| (check.version, check.wording.clone()));
+        if check.version > entry.0 {
+            *entry = (check.version, check.wording);
+        }
+    }
+    Ok((current, latest))
+}
+
+fn flatten_wording(value: &Value) -> String {
+    gate_wording(value)
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default()
+}
+
+async fn preview_pins(
+    write: &Write<'_>,
+    row: &version::Model,
+) -> Result<Vec<Value>, AgentFileError> {
+    if !write.state().settings().released.contains(PINS_SURFACE) {
+        return Ok(Vec::new());
+    }
+    let tx = write.transaction();
+    let pins = PinRepository(tx)
+        .at_version(row.tenant_id, row.space_id, row.id)
+        .await?;
+    let actor_ids: Vec<_> = pins
+        .iter()
+        .map(|pin| pin.pinned_by.to_string())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let people = people_with_former(tx, &row.tenant_id.to_string(), &actor_ids).await?;
+    Ok(pins
+        .into_iter()
+        .map(|pin| {
+            let mut value = json!({
+                "id": pin.id,
+                "place": pin.place,
+                "by_id": pin.pinned_by,
+            });
+            if let Some((name, former)) = people.get(&pin.pinned_by.to_string()) {
+                value["by_name"] = Value::String(name.clone());
+                value["by_former"] = Value::Bool(*former);
+            }
+            value
+        })
+        .collect())
 }
 
 async fn record_version_erasures(

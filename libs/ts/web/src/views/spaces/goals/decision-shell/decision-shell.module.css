@@ -102,6 +102,12 @@
   margin-inline: calc(-1 * (var(--button-padding) + var(--space-border)));
 }
 
+.dialog:not([data-phone])
+  .fileAction:is(:disabled, [data-disabled], [aria-disabled="true"]) {
+  border-color: transparent;
+  background: transparent;
+}
+
 .dialog[data-phone] .fileAction,
 .focused .fileAction {
   padding-inline: 0;
@@ -158,13 +164,6 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-xs);
-}
-.pickedFile {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
   gap: var(--space-xs);
 }
 .terms {

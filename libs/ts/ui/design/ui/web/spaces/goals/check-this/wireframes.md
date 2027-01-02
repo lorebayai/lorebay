@@ -14,6 +14,15 @@ Stories in Storybook
 - Check this
 - Wording changed
 - Check this on a phone
+- Check this · file chosen
+- Check this · file chosen on a phone
+- Check this · file sending
+- Check this · file progress
+- Check this · file connection failure
+- Check this · file connection failure on a phone
+- Check this · file failed
+- Check this · file too big
+- Check this · long file name on a phone
 
 ## Check this on a target check
 

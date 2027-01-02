@@ -1,6 +1,6 @@
 # The refusals lorebay-auth words.
 
-agent-name-other-vendor = The tool's vendor does not match this agent's vendor.
+agent-name-other-vendor = { $agent } is { $sponsor }'s { $held_vendor } agent; choose another name for this { $incoming_vendor } agent.
     .title = Agent operation refused
 agent-name-taken = That name is already taken. Choose another name.
     .title = Agent operation refused

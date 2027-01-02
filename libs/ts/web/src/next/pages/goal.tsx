@@ -152,7 +152,9 @@ export default withAreas(
     "ui.goalChecks",
     "ui.charts",
     "ui.agentWidgets",
+    "ui.files",
     "web.spaces",
+    "web.taskFiles",
   ],
   GoalPage,
 );

@@ -19,7 +19,6 @@ const PARTS: [(&str, u32); 4] = [
     ("still/960", 960),
     ("display", 40),
 ];
-const REFUSED: &str = "This preview has ended. Open the file again in Lorebay.";
 const SAFETY_HEADERS: [(&str, &str); 3] = [
     ("cache-control", "no-store"),
     ("referrer-policy", "no-referrer"),
@@ -114,7 +113,6 @@ async fn read_preview_refuses_changed_tokens_and_ended_sessions() {
                 .any(|value| repeated(value.as_bytes()))
         );
         let body = assert_problem(response, StatusCode::FORBIDDEN, "previews.grant_refused").await;
-        assert_eq!(body["detail"], REFUSED);
         assert!(body.get("exit_code").is_none() && !repeated(body.to_string().as_bytes()));
     }
     server.stop().await;

@@ -20,7 +20,7 @@ import { Notice } from "@lorebay/ui/notice";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ChevronLeft } from "lucide-react";
 import {
   useContext,
   useLayoutEffect,
@@ -166,6 +166,7 @@ export function Frame({
   closing,
   inFrame = false,
   hideHeader = false,
+  visuallyHiddenTitle = false,
   showWordmark = true,
   className,
   children,
@@ -186,6 +187,7 @@ export function Frame({
   inFrame?: boolean;
   /** Omits the back link and wordmark bar above the card. */
   hideHeader?: boolean;
+  visuallyHiddenTitle?: boolean;
   showWordmark?: boolean;
   className?: string;
   children: ReactNode;
@@ -210,14 +212,29 @@ export function Frame({
       trust={who}
       beforeCard={beforeCard}
       title={
-        <h1
-          id={headingId}
-          ref={heading}
-          tabIndex={heading ? -1 : undefined}
-          dir="auto"
-        >
-          {isolateValues(title)}
-        </h1>
+        visuallyHiddenTitle ? (
+          <VisuallyHidden
+            render={
+              <h1
+                id={headingId}
+                ref={heading}
+                tabIndex={heading ? -1 : undefined}
+                dir="auto"
+              />
+            }
+          >
+            {isolateValues(title)}
+          </VisuallyHidden>
+        ) : (
+          <h1
+            id={headingId}
+            ref={heading}
+            tabIndex={heading ? -1 : undefined}
+            dir="auto"
+          >
+            {isolateValues(title)}
+          </h1>
+        )
       }
       description={subtitle}
       footer={closing}
@@ -233,14 +250,19 @@ export function BackLink({
   onNavigate,
   task,
   iconOnly = false,
+  label,
+  compactPhoneLabel = false,
 }: {
   href?: string;
   onNavigate?: (href: string) => void;
   /** A task's own pane goes back to the task, not to the Inbox. */
   task?: { label: string; onBack: () => void };
   iconOnly?: boolean;
+  label?: string;
+  compactPhoneLabel?: boolean;
 }) {
   const t = useTranslations();
+  const shownLabel = label ?? t("web.requestReview.shared.backToInbox");
   const look = {
     variant: "ghost",
     size: "page-action",
@@ -258,7 +280,7 @@ export function BackLink({
     return (
       <IconButton
         icon={ArrowLeft}
-        label={t("web.requestReview.shared.backToInbox")}
+        label={shownLabel}
         size="sm"
         onClick={() => {
           if (onNavigate) onNavigate(href);
@@ -269,12 +291,22 @@ export function BackLink({
   return (
     <Button
       {...look}
+      leadingIcon={compactPhoneLabel ? undefined : ArrowLeft}
+      aria-label={compactPhoneLabel ? shownLabel : undefined}
       render={<a href={href} />}
       onClick={(event) => {
         followRouteLink(event, href, onNavigate);
       }}
     >
-      {t("web.requestReview.shared.backToInbox")}
+      {compactPhoneLabel ? (
+        <span className={css.backInner}>
+          <ChevronLeft className={css.backChevron} aria-hidden="true" />
+          <ArrowLeft className={css.backArrow} aria-hidden="true" />
+          <span className={css.backLabel}>{shownLabel}</span>
+        </span>
+      ) : (
+        shownLabel
+      )}
     </Button>
   );
 }
@@ -677,7 +709,7 @@ function DecisionScreen({
                   {t("web.stepUpView.stepUpView.claim", {
                     name: `\u2068${request.asker.name}\u2069`,
                   })}
-                </figcaption>
+                </figcaption>{" "}
                 <blockquote>
                   <q dir="auto">{isolateValues(request.claim)}</q>
                 </blockquote>

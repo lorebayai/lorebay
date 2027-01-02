@@ -67,11 +67,18 @@ export function mergeEmailChange(
 }
 
 export type ProfileSave =
-  | { field: ProfileField | "photo"; state: "saving" }
+  | {
+      field: ProfileField | "photo";
+      state: "saving";
+      progress?: number;
+      indeterminate?: boolean;
+    }
   | {
       field: ProfileField | "photo";
       state: "error";
       message: string;
+      code?: string;
+      retryable?: boolean;
       suggestion?: string;
     }
   | { field: ProfileField | "photo"; state: "saved"; message: string };
@@ -243,6 +250,7 @@ type ProfileState =
       onDismissZoneOffer: (zone: string) => void;
       onSaveField: (field: ProfileField, value: string) => void;
       onSavePhoto?: (file: File | null) => void;
+      onRetryPhoto?: () => void;
       /** The photo server's maximum file size in bytes. Defaults to 5,000,000 bytes. */
       photoMaxSize?: number;
       exportHref?: string;

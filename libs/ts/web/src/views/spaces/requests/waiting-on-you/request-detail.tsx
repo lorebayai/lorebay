@@ -40,6 +40,11 @@ import {
   Ellipsis,
 } from "lucide-react";
 import { ApprovalBlock } from "../approval-block";
+import {
+  ApprovalQuestionBody,
+  isCurrencyAmount,
+  splitLeadAmount,
+} from "./approval-question";
 import { RequestAsker, RequestCardHead } from "./request-card-head";
 import { RequestEnd, RequestEndMenu } from "./request-end";
 import { isReleased } from "../../../../capabilities";
@@ -109,32 +114,6 @@ import css from "./request-detail.module.css";
 const noReasons: Readonly<
   Record<string, DeclineReasons["entries"][number] & { requestId: string }>
 > = {};
-
-const currencies = new Set<string>(Intl.supportedValuesOf("currency"));
-const currencyAmount =
-  /^([A-Z]{3}|[A-Z]{0,3}\p{Sc})?\s*([+\u2212-]?\s*\p{Nd}+(?:[.,'’\u00a0\u202f \u066b\u066c]\p{Nd}+)*)\s*([A-Z]{3}|[A-Z]{0,3}\p{Sc})?$/u;
-
-function isCurrencyAmount(value: string): boolean {
-  const match = currencyAmount.exec(
-    value
-      .trim()
-      .replace(
-        /^[+\u2212-](?=\s*(\p{Sc}|[A-Z]{3}\s))/u,
-        (sign, currency: string) =>
-          currencies.has(currency.trim()) || /\p{Sc}/u.test(currency)
-            ? ""
-            : sign,
-      ),
-  );
-  const before = match?.[1];
-  const after = match?.[3];
-  const currency = before ?? after;
-  return Boolean(
-    currency &&
-    !(before && after) &&
-    (/\p{Sc}$/u.test(currency) || currencies.has(currency)),
-  );
-}
 
 export function RequestDetail({
   request: latestRequest,
@@ -457,19 +436,15 @@ export function RequestDetail({
     ),
   );
   const approvalValues = request.approval?.values ?? [];
-  const moneyValues = approvalValues.filter(({ value }) =>
-    isCurrencyAmount(value),
-  );
-  const leadAmount = moneyValues.length === 1 ? moneyValues[0] : undefined;
-  const remainingApprovalValues = approvalValues.filter(
-    (entry) => entry !== leadAmount,
-  );
+  const {
+    leadAmount,
+    remainingValues: remainingApprovalValues,
+    moneyValues,
+    moneyCount,
+  } = splitLeadAmount(approvalValues);
   const approvalFile = request.approval?.file;
   const limit = request.approval?.gateWording;
   const usesApprovalBlock = plainApproval && !isEraseFacts;
-  const inlineApprovalValues = remainingApprovalValues.filter(({ value }) =>
-    isCurrencyAmount(value),
-  );
   const foldedApprovalValues = remainingApprovalValues.filter(
     ({ value }) => !isCurrencyAmount(value),
   );
@@ -590,7 +565,7 @@ export function RequestDetail({
     plainApproval &&
     !request.agentJoin &&
     !request.serverActed &&
-    moneyValues.length > 0;
+    moneyCount > 0;
   const evidence = useRef<HTMLDivElement>(null);
   const isEndable = request.kind === "Question" || plainApproval;
   const endReason =
@@ -1506,8 +1481,8 @@ export function RequestDetail({
                     >
                       <div className={css.foldedDetails}>
                         <ApprovalBlock
+                          variant="plain"
                           values={foldedApprovalValues}
-                          className={css.amountFacts}
                         />
                         {needsReadEnd && <TextEnd textKey={foldedReadKey} />}
                       </div>
@@ -1794,71 +1769,67 @@ export function RequestDetail({
             />
           ))}
           {file}
-          {leadAmount && (
-            <div className={css.leadAmount}>
-              <AmountFigure
-                value={leadAmount.value}
-                purpose={
-                  leadAmount.name.trim().toLowerCase() !== "amount" ? (
-                    <bdi>{leadAmount.name}</bdi>
-                  ) : undefined
-                }
-              />
-            </div>
-          )}
           {usesApprovalBlock ? (
-            foldApprovalValues ? (
-              <ApprovalBlock
-                values={inlineApprovalValues}
-                className={leadAmount ? css.amountFacts : undefined}
-                preview={request.approval?.preview}
-              />
-            ) : (
-              <ApprovalBlock
-                values={remainingApprovalValues}
-                className={leadAmount ? css.amountFacts : undefined}
-                amount={leadAmount ? undefined : request.amount}
-                payee={request.payee}
-                period={request.approvalPeriod}
-                preview={request.approval?.preview}
-              />
-            )
+            <ApprovalQuestionBody
+              values={foldApprovalValues ? moneyValues : approvalValues}
+              amount={foldApprovalValues ? undefined : request.amount}
+              payee={foldApprovalValues ? undefined : request.payee}
+              period={foldApprovalValues ? undefined : request.approvalPeriod}
+              preview={request.approval?.preview}
+              gateWording={limit}
+              askerName={approvalAsker}
+              showConsequence={showApprovalConsequence}
+            />
           ) : (
-            request.approval && (
-              <>
-                {remainingApprovalValues.length > 0 && (
-                  <ApprovalFacts
-                    values={remainingApprovalValues}
-                    compactCounts={isEraseFacts}
+            <>
+              {leadAmount && (
+                <div className={css.leadAmount}>
+                  <AmountFigure
+                    value={leadAmount.value}
+                    purpose={
+                      leadAmount.name.trim().toLowerCase() !== "amount" ? (
+                        <bdi>{leadAmount.name}</bdi>
+                      ) : undefined
+                    }
                   />
-                )}
-                {!!request.approval.preview?.length && (
-                  <ul>
-                    {request.approval.preview.map((line, index) => (
-                      <li key={index}>
-                        <bdi>{isolateValues(line, "", true)}</bdi>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )
-          )}
-          {limit && (
-            <p className={css.gateQuote} dir="auto">
-              {t.rich("web.requests.requestDetail.youSaidGate", {
-                v: () => <bdi>{isolateValues(limit, "", true)}</bdi>,
-              })}
-            </p>
-          )}
-          {showApprovalConsequence && (
-            <p className={css.consequence} dir="auto">
-              {t.rich("web.requests.requestDetail.afterApprovePay", {
-                asker: approvalAsker,
-                brand: t("brand"),
-                who: (chunks) => <bdi>{chunks}</bdi>,
-              })}
-            </p>
+                </div>
+              )}
+              {request.approval && (
+                <>
+                  {remainingApprovalValues.length > 0 && (
+                    <ApprovalFacts
+                      values={remainingApprovalValues}
+                      compactCounts={isEraseFacts}
+                    />
+                  )}
+                  {!!request.approval.preview?.length && (
+                    <ul>
+                      {request.approval.preview.map((line, index) => (
+                        <li key={index}>
+                          <bdi>{isolateValues(line, "", true)}</bdi>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
+              {limit && (
+                <p className={css.gateQuote} dir="auto">
+                  {t.rich("web.requests.requestDetail.youSaidGate", {
+                    v: () => <bdi>{isolateValues(limit, "", true)}</bdi>,
+                  })}
+                </p>
+              )}
+              {showApprovalConsequence && (
+                <p className={css.consequence} dir="auto">
+                  {t.rich("web.requests.requestDetail.afterApprovePay", {
+                    asker: approvalAsker,
+                    brand: t("brand"),
+                    who: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
+                </p>
+              )}
+            </>
           )}
           {receipt?.trail && (
             <ol

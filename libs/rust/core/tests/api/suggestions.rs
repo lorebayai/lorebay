@@ -720,6 +720,7 @@ async fn drop_file_version(f: &Fixture, key: &str, version: i64) {
                     version,
                     reason: "Drop bad version".into(),
                     confirm: true,
+                    confirmation: None,
                 },
             )
             .await

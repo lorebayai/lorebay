@@ -29,6 +29,17 @@ pub(crate) struct CheckStanding {
     pub at: DateTimeWithTimeZone,
 }
 
+/// A check referencing a file version, with its goal's title and current terms version.
+#[derive(Clone, Debug, FromQueryResult)]
+pub(crate) struct VersionCheckRef {
+    pub goal_id: Uuid,
+    pub goal_number: i64,
+    pub terms_version: i64,
+    pub goal_title: String,
+    pub check_id: Uuid,
+    pub check_number: i64,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalFindingRepository<'a, C> {
@@ -40,13 +51,16 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
         &self,
         tenant: Uuid,
         version: Uuid,
-    ) -> Result<Vec<(i64, i64, Uuid)>, DbErr> {
+    ) -> Result<Vec<VersionCheckRef>, DbErr> {
         use crate::entity::space_goal as goal;
         Entity::find()
             .select_only()
-            .column(goal::Column::Number)
-            .column(check::Column::Number)
-            .column(check::Column::Id)
+            .column_as(goal::Column::Id, "goal_id")
+            .column_as(goal::Column::Number, "goal_number")
+            .column_as(goal::Column::TermsVersion, "terms_version")
+            .column_as(goal::Column::Title, "goal_title")
+            .column_as(check::Column::Id, "check_id")
+            .column_as(check::Column::Number, "check_number")
             .join(JoinType::InnerJoin, Relation::SpaceGoalCheck.def())
             .join(JoinType::InnerJoin, Relation::SpaceGoal.def())
             .filter(Column::TenantId.eq(tenant))
@@ -54,7 +68,7 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
             .distinct()
             .order_by_asc(goal::Column::Number)
             .order_by_asc(check::Column::Number)
-            .into_tuple()
+            .into_model::<VersionCheckRef>()
             .all(self.connection)
             .await
     }
