@@ -1,7 +1,7 @@
 use std::iter;
 
 use askama::{Error, Template};
-use lorebay_messages::{Locale, Message, message};
+use lorebay_messages::{Locale, Message, Value as MessageValue, message};
 use url::{Host, Url};
 
 use crate::card::{Button, Card, Checks, Heading};
@@ -17,6 +17,14 @@ pub(crate) const LOGO: InlineImage = InlineImage {
     png: include_bytes!("../templates/email/lorebay-logo.png"),
 };
 
+/// Fields needed to render the daily waiting subject with its excerpt clipped to `preheader_chars`.
+pub(crate) struct WaitingSubject {
+    pub(crate) personal: bool,
+    pub(crate) org: MessageValue,
+    pub(crate) waiting: MessageValue,
+    pub(crate) first: Message,
+}
+
 /// What a digest shows in place of a notice's subject and lines.
 pub(crate) struct DigestBody {
     pub(crate) kicker: Message,
@@ -30,8 +38,9 @@ pub(crate) struct DigestBody {
     pub(crate) sections: Vec<DigestSection>,
     /// When the digest comes and why, for the footer.
     pub(crate) schedule: Message,
-    /// `emails.advanced.quote.line`, applied after wording the preheader in the reader's language.
+    /// `emails.advanced.quote.line`, applied after wording the preheader or subject excerpt in the reader's language.
     pub(crate) preheader_chars: usize,
+    pub(crate) waiting_subject: Option<WaitingSubject>,
 }
 
 impl DigestBody {
@@ -223,10 +232,7 @@ pub(crate) fn render_email(
         class: envelope.class,
         from: envelope.from.to_owned(),
         to: envelope.to,
-        subject: envelope
-            .subject
-            .render_notice(locale)
-            .ok_or(Error::ValueMissing)?,
+        subject: subject(envelope.subject, context.digest, locale)?,
         text,
         html,
         unsubscribe: envelope.unsubscribe,
@@ -261,6 +267,40 @@ pub(crate) fn is_local_target(url: &Url, base: &Url) -> bool {
                 .path()
                 .strip_prefix(prefix)
                 .is_some_and(|path| path.starts_with('/')))
+}
+
+/// Clips a daily waiting subject's excerpt to `emails.advanced.quote.line` once worded.
+fn subject(
+    fallback: &Message,
+    digest: Option<&DigestBody>,
+    locale: &Locale,
+) -> Result<String, Error> {
+    let Some(waiting) = digest.and_then(|digest| digest.waiting_subject.as_ref()) else {
+        return fallback.render_notice(locale).ok_or(Error::ValueMissing);
+    };
+    let limit = digest.map_or(80, |digest| digest.preheader_chars);
+    let raw = waiting
+        .first
+        .render_notice(locale)
+        .ok_or(Error::ValueMissing)?;
+    let first = MessageValue::Text(format_email_quote(&raw, limit));
+    let built = if waiting.personal {
+        message!(
+            messages,
+            "notifications-digest-waiting-first-personal",
+            waiting = waiting.waiting.clone(),
+            first = first,
+        )
+    } else {
+        message!(
+            messages,
+            "notifications-digest-waiting-first",
+            org = waiting.org.clone(),
+            waiting = waiting.waiting.clone(),
+            first = first,
+        )
+    };
+    built.render_notice(locale).ok_or(Error::ValueMissing)
 }
 
 /// A digest's preview quotes its first news, so it is cut once worded.

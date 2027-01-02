@@ -94,15 +94,15 @@ action.sentence %}
 {% endmacro %} {% macro hero_heading(heading, count_margin, words_margin) %} {%
 if let Some(count) = heading.count() %}
 <h1
-  style="
+  style='
     margin: {{ count_margin }};
     font:
       700 32px/40px Georgia,
-      &quot;Times New Roman&quot;,
+      "Times New Roman",
       serif;
     letter-spacing: -0.4px;
     overflow-wrap: anywhere;
-  "
+  '
 >
   <span
     style='

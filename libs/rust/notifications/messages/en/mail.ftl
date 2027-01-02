@@ -580,10 +580,9 @@ notifications-digest-updates = { $count ->
        *[other] { $org }: { $count } updates · { $date }
     }
 notifications-digest-waiting = { $org }: { $waiting } waiting on you · { $date }
-notifications-digest-waiting-first = { $org }: { $waiting } waiting on you: { $first }
-notifications-digest-waiting-updates = { $count ->
-        [one] { $org }: { $waiting } waiting on you, { $count } update · { $date }
-       *[other] { $org }: { $waiting } waiting on you, { $count } updates · { $date }
+notifications-digest-waiting-first = { $waiting ->
+        [one] { $org }: { $waiting } waiting on you: { $first }
+       *[other] { $org }: { $waiting } waiting on you: { $first }
     }
 notifications-digest-clear-subject-results = { $count ->
         [one] { $org }: { $count } new result, nothing waiting on you · { $date }
@@ -605,18 +604,17 @@ notifications-digest-weekly-off-and-on-subject = { $off ->
         [one] { $org }: { $off } goal off track, { $on } on track · { $date }
        *[other] { $org }: { $off } goals off track, { $on } on track · { $date }
     }
-notifications-digest-weekly-all-on-subject = { $org }: all goals on track · { $date }
-notifications-digest-weekly-none-off-subject = { $org }: no goals off track · { $date }
+notifications-digest-weekly-all-on-subject = { $org }: all changed goals on track · { $date }
+notifications-digest-weekly-none-off-subject = { $org }: no changed goals off track · { $date }
 notifications-digest-nothing-personal = For you: nothing new · { $date }
 notifications-digest-updates-personal = { $count ->
         [one] For you: { $count } update · { $date }
        *[other] For you: { $count } updates · { $date }
     }
 notifications-digest-waiting-personal = For you: { $waiting } waiting on you · { $date }
-notifications-digest-waiting-first-personal = For you: { $waiting } waiting on you: { $first }
-notifications-digest-waiting-updates-personal = { $count ->
-        [one] For you: { $waiting } waiting on you, { $count } update · { $date }
-       *[other] For you: { $waiting } waiting on you, { $count } updates · { $date }
+notifications-digest-waiting-first-personal = { $waiting ->
+        [one] For you: { $waiting } waiting on you: { $first }
+       *[other] For you: { $waiting } waiting on you: { $first }
     }
 notifications-digest-clear-subject-results-personal = { $count ->
         [one] For you: { $count } new result, nothing waiting on you · { $date }
@@ -638,10 +636,8 @@ notifications-digest-weekly-off-and-on-subject-personal = { $off ->
         [one] For you: { $off } goal off track, { $on } on track · { $date }
        *[other] For you: { $off } goals off track, { $on } on track · { $date }
     }
-notifications-digest-weekly-all-on-subject-personal = For you: all goals on track · { $date }
-notifications-digest-weekly-none-off-subject-personal = For you: no goals off track · { $date }
-notifications-digest-title = What's new in { $namespace } · { $date }
-notifications-digest-title-personal = What's new for you · { $date }
+notifications-digest-weekly-all-on-subject-personal = For you: all changed goals on track · { $date }
+notifications-digest-weekly-none-off-subject-personal = For you: no changed goals off track · { $date }
 notifications-digest-quiet-daily = Nothing new since yesterday
 notifications-digest-quiet-weekly = Nothing new since last Monday
 notifications-digest-waiting-heading = Waiting on you
@@ -656,12 +652,11 @@ notifications-digest-more-updates = { $count ->
         [one] { $count } more in your Inbox
        *[other] { $count } more in your Inbox
     }
-notifications-digest-waiting-words = waiting on you
-notifications-digest-answer-now = Answer now
-notifications-digest-more-inbox = { $count ->
-        [one] { $count } more in your Inbox
-       *[other] { $count } more in your Inbox
+notifications-digest-waiting-words = { $count ->
+        [one] waiting on you
+       *[other] waiting on you
     }
+notifications-digest-answer-now = Answer now
 notifications-digest-count-results = { $count ->
         [one] { $count } result to see
        *[other] { $count } results to see
@@ -698,18 +693,17 @@ notifications-digest-see-them = See them
 notifications-digest-nothing-waiting = Nothing is waiting on you.
 notifications-digest-result-name = { $title }
 notifications-digest-result-maker = { $agent }
-notifications-digest-weekly-range = Your goals · { $from }–{ $to }
-notifications-digest-weekly-day = Your goals · { $date }
+notifications-digest-weekly-range = Changed goals · { $from }–{ $to }
+notifications-digest-weekly-day = Changed goals · { $date }
 notifications-digest-off-track = { $count ->
         [one] goal off track
        *[other] goals off track
     }
-notifications-digest-all-on-track = All goals on track
-notifications-digest-no-off-track = No goals off track
+notifications-digest-all-on-track = All changed goals on track
+notifications-digest-no-off-track = No changed goals off track
 notifications-digest-see-wrong = See what's wrong
 notifications-digest-see-goals = See your goals
 notifications-open-your-inbox = Open your Inbox
-notifications-digest-answer = Answer what waits on you
 # When a summary comes. $time is the chosen hour and $zone the reader's, such as "Berlin time".
 notifications-digest-daily = Sent daily at { $time } { $zone }.
 notifications-digest-daily-news = Sent daily at { $time } { $zone } when something is new.

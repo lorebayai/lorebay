@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Display;
 use std::iter::once;
 use std::ops::Range;
@@ -155,6 +155,20 @@ pub struct DigestUpdates {
     pub failed_tasks: u64,
     #[builder(default = 0)]
     pub changed_goals: u64,
+    /// Total unread goal notification events before deduplicating by goal ID.
+    #[builder(default = 0)]
+    pub goal_events: u64,
+    #[builder(default = BTreeSet::new())]
+    pub goal_ids: BTreeSet<Uuid>,
+    /// Task IDs whose finished events were counted in `results`.
+    #[builder(default = BTreeSet::new())]
+    pub counted_results: BTreeSet<Uuid>,
+    /// Task IDs whose failed events were counted in `failed_tasks`.
+    #[builder(default = BTreeSet::new())]
+    pub counted_failed: BTreeSet<Uuid>,
+    /// Task IDs skipped from `results` because their Result request waits on the reader.
+    #[builder(default = BTreeSet::new())]
+    pub waiting_results: BTreeSet<Uuid>,
     #[builder(default = Vec::new())]
     pub result_rows: Vec<DigestResult>,
 }

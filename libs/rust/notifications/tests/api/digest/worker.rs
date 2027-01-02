@@ -94,6 +94,7 @@ fn assert_goal_digest(email: &RenderedEmail, with_goals: bool) -> Result<()> {
     );
     for part in [&email.text, &email.html] {
         assert!(part.contains("4 new results"), "{part}");
+        assert!(!part.contains("results to see"), "{part}");
         assert!(part.contains("1 task failed"), "{part}");
         assert!(part.contains("Nothing is waiting on you."), "{part}");
         assert!(part.contains("Ops: 4 tasks done, 1 failed"), "{part}");
@@ -692,10 +693,16 @@ fn waiting_request(title: &str, asker: &str, url: &str) -> Result<DigestRequest>
 
 #[tokio::test]
 async fn digest_daily_shows_top_three_more_link_and_omits_zero_counts() -> Result<()> {
+    let long_first = "Please review and approve the final accessibility checklist and rollout timeline for the onboarding guide before Friday afternoon ends";
     let requests = (1..=5)
         .map(|n| {
+            let title = if n == 1 {
+                long_first.to_owned()
+            } else {
+                format!("Question {n}?")
+            };
             waiting_request(
-                &format!("Question {n}?"),
+                &title,
                 &format!("Agent {n}"),
                 &format!("https://lorebay.example.com/r/q{n}"),
             )
@@ -716,6 +723,15 @@ async fn digest_daily_shows_top_three_more_link_and_omits_zero_counts() -> Resul
         Arc::new(FixedSections(DigestContributions { requests, goals })),
     )
     .await?;
+    let excerpt = email
+        .subject
+        .split_once("waiting on you: ")
+        .context("subject excerpt")?
+        .1;
+    assert!(
+        excerpt.chars().count() <= 81 && excerpt.ends_with('…'),
+        "subject excerpt too long: {excerpt}"
+    );
     assert!(email.text.contains("5 waiting on you"), "{}", email.text);
     assert!(email.text.contains("Answer now"), "{}", email.text);
     assert!(email.text.contains("Question 3?"), "{}", email.text);
@@ -789,7 +805,7 @@ async fn digest_weekly_distinguishes_all_on_track_from_no_goals_off_track() -> R
     let all_on =
         send_weekly_goals(vec![weekly_goal("G-1 Healthy goal", "on_track", 3, 3)?]).await?;
     assert!(
-        all_on.text.contains("All goals on track"),
+        all_on.text.contains("All changed goals on track"),
         "{}",
         all_on.text
     );
@@ -797,12 +813,12 @@ async fn digest_weekly_distinguishes_all_on_track_from_no_goals_off_track() -> R
 
     let at_risk = send_weekly_goals(vec![weekly_goal("G-3 Risky goal", "at_risk", 1, 2)?]).await?;
     assert!(
-        at_risk.text.contains("No goals off track"),
+        at_risk.text.contains("No changed goals off track"),
         "{}",
         at_risk.text
     );
     assert!(
-        !at_risk.text.contains("All goals on track"),
+        !at_risk.text.contains("All changed goals on track"),
         "{}",
         at_risk.text
     );
