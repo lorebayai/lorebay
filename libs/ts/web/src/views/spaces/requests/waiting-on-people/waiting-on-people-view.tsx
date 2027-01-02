@@ -372,7 +372,13 @@ export function PeoplePanel({
     />
   );
   const content: ReactNode = (
-    <div className={css.people} data-phone={phone || undefined}>
+    <div
+      className={css.people}
+      data-phone={phone || undefined}
+      role={phone ? "region" : undefined}
+      aria-label={phone ? title : undefined}
+      tabIndex={phone ? 0 : undefined}
+    >
       {failure}
       {source.length > 0 && (!isSpace || groupBy !== "Person") && (
         <div className={css.peopleSummary} role="status">
