@@ -591,7 +591,9 @@ export function InboxStory({
   const [takenBack, setTakenBack] = useState(
     state === "taken-back" ? preset.receipt : undefined,
   );
-  const [peopleGroup, setPeopleGroup] = useState("Kind");
+  const [peopleGroup, setPeopleGroup] = useState(
+    state.startsWith("waiting-on-people") ? "Person" : "Kind",
+  );
   const [peopleFilters, setPeopleFilters] = useState<FilterSelections>({});
   const [peopleMode, setPeopleMode] = useState<PeopleMode | undefined>(
     state === "asked-by-you" || state === "waiting-on-people"
