@@ -21,12 +21,14 @@ use super::feed_query::{
 use super::mutes::ActiveMutes;
 use super::seen_reads::OPERATION;
 use crate::domain::agent_names::agent_names_for;
+use crate::domain::goals::check_counts;
 use crate::domain::key::{KeyKind, format_key};
+use crate::domain::short_links::{LinkKind, short_link};
 use crate::domain::space_access::check_caller_namespace;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{consumer_position, event, indexed_change, space_goal, space_task};
 use crate::events::after_position;
-use crate::repository::{GoalSpendReportRepository, GoalUpdateRepository};
+use crate::repository::{GoalSpendReportRepository, GoalUpdateRepository, goal_rank};
 use crate::{Caller, LibraryState, Position};
 
 const CONSUMER: &str = "catch_up";
@@ -50,9 +52,14 @@ pub struct GoalDigestSpace {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalDigestRow {
+    pub id: Uuid,
     pub key: String,
     pub title: String,
+    pub state: String,
     pub health: Option<String>,
+    pub checks_passed: i64,
+    pub checks_total: i64,
+    pub short_link: Option<String>,
     pub update: Option<GoalDigestUpdate>,
     pub results: i64,
     pub answers: i64,
@@ -292,6 +299,9 @@ async fn goal_rows(
         .values()
         .flat_map(|changes| changes.goals.keys().copied())
         .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
     let mut goals = space_goal::Entity::find()
         .filter(space_goal::Column::TenantId.eq(access.tenant))
         .filter(space_goal::Column::Id.is_in(ids))
@@ -301,6 +311,7 @@ async fn goal_rows(
         let counts = &changes[&goal.space_id].goals[&goal.id];
         (
             goal.space_id,
+            goal_rank(&goal.state, goal.health.as_deref()),
             Reverse(counts.total),
             Reverse(counts.newest),
             goal.number,
@@ -313,16 +324,46 @@ async fn goal_rows(
         *count <= limit
     });
     let ids = goals.iter().map(|goal| goal.id).collect::<Vec<_>>();
-    let mut updates = latest_updates(access, &goals, &ids, end, muted_agents).await?;
+    let pairs = goals
+        .iter()
+        .map(|goal| (goal.id, goal.terms_version))
+        .collect::<Vec<_>>();
+    let updates = latest_updates(access, &goals, &ids, end, muted_agents).await?;
+    let checks = if pairs.is_empty() {
+        HashMap::new()
+    } else {
+        check_counts(access.tx, &pairs, end).await?
+    };
     let totals = GoalSpendReportRepository::builder()
         .connection(access.tx)
         .build()
         .totals(access.tenant, &ids)
         .await?;
+    Ok(build_goal_rows(
+        goals,
+        changes,
+        updates,
+        checks,
+        totals,
+        access.state.settings(),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_goal_rows(
+    goals: Vec<space_goal::Model>,
+    changes: &HashMap<Uuid, Changes>,
+    mut updates: HashMap<Uuid, GoalDigestUpdate>,
+    checks: HashMap<Uuid, (usize, usize)>,
+    totals: Vec<(Uuid, String, f64)>,
+    settings: &crate::LibrarySettings,
+) -> HashMap<Uuid, Vec<GoalDigestRow>> {
     let mut rows = HashMap::<Uuid, Vec<GoalDigestRow>>::new();
     for goal in goals {
         let counts = &changes[&goal.space_id].goals[&goal.id];
+        let (passed, total) = checks.get(&goal.id).copied().unwrap_or((0, 0));
         rows.entry(goal.space_id).or_default().push(GoalDigestRow {
+            id: goal.id,
             key: format_key(KeyKind::Goal, goal.number),
             title: goal.title,
             health: if goal.state == PROPOSED {
@@ -330,6 +371,10 @@ async fn goal_rows(
             } else {
                 goal.health
             },
+            state: goal.state,
+            checks_passed: i64::try_from(passed).unwrap_or(i64::MAX),
+            checks_total: i64::try_from(total).unwrap_or(i64::MAX),
+            short_link: short_link(settings, LinkKind::Goal, &goal.link_token),
             update: updates.remove(&goal.id),
             results: counts.results,
             answers: counts.answers,
@@ -341,7 +386,7 @@ async fn goal_rows(
                 .collect(),
         });
     }
-    Ok(rows)
+    rows
 }
 
 async fn latest_updates(
