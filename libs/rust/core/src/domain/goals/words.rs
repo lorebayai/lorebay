@@ -294,7 +294,7 @@ pub(super) fn checks(
         .collect()
 }
 
-fn target(row: &term_check::Model) -> Result<Option<GoalTarget>, GoalError> {
+pub(in crate::domain) fn target(row: &term_check::Model) -> Result<Option<GoalTarget>, GoalError> {
     if row.kind != "target" {
         return Ok(None);
     }

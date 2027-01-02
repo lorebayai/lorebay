@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::feed::{
     FeedActor, FeedAnchor, FeedAsk, FeedCard, FeedError, FeedFilters, FeedGoal, FeedIdentity,
-    FeedKey, FeedLine, FeedPerson, FeedRecord, FeedResult, wire_time,
+    FeedKey, FeedLine, FeedMeasure, FeedPerson, FeedRecord, FeedResult, wire_time,
 };
 use super::feed_query::{
     ChangeAccess, FeedAccess, FeedSpace, RecordRead, Selection, allow_targets, allowed_records,
@@ -23,8 +23,8 @@ use crate::domain::agent_names::{
     agent_names_for_caller, former_person_name, qualified_token_name,
 };
 use crate::domain::goals::{
-    GoalAgent, GoalConfirmation, compute_diff, load_goal_updates, missed_update_notes, state_words,
-    summaries_with_updates,
+    GoalAgent, GoalConfirmation, check_target, compute_diff, finding_reading, load_goal_updates,
+    missed_update_notes, state_words, summaries_with_updates,
 };
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::knowledge::{policy_readable_entries, resolved_display_name};
@@ -935,12 +935,10 @@ impl Records {
         )
     }
 
-    fn check_words(
-        &self,
+    fn resolve_check<'a>(
+        &'a self,
         row: &change::Model,
-        record: &mut FeedRecord,
-        removed: bool,
-    ) -> Option<(String, Option<Uuid>)> {
+    ) -> Option<(&'a check::Model, &'a finding::Model, &'a term_check::Model)> {
         let check = self.checks.get(&row.record_id)?;
         let finding = self.findings.get(&value_id(row, "finding_id")?)?;
         let wording = self.wordings.get(&(check.id, row.version_number?))?;
@@ -950,6 +948,16 @@ impl Records {
         {
             return None;
         }
+        Some((check, finding, wording))
+    }
+
+    fn check_words(
+        &self,
+        row: &change::Model,
+        record: &mut FeedRecord,
+        removed: bool,
+    ) -> Option<(String, Option<Uuid>)> {
+        let (check, finding, wording) = self.resolve_check(row)?;
         let key = format!("C-{}", check.number);
         record.key = Some(key.clone());
         record.version = row.version_number;
@@ -1545,39 +1553,15 @@ impl Records {
             short_link: None,
         };
         let removed = self.words.cause(scopes(row)).is_some();
-        let (kind, text, named_agent) = match row.record_kind.as_str() {
-            "task" => {
-                let (kind, text) = self.task_words(row, &mut record, removed, naming)?;
-                (kind, text, None)
-            }
-            "knowledge" => (
-                "knowledge",
-                self.knowledge_words(row, &mut record, removed)?,
-                None,
-            ),
-            "goal" => {
-                let (kind, text) = self.goal_words(row, &mut record, removed)?;
-                (kind, text, None)
-            }
-            "check" => {
-                let (text, named_agent) = self.check_words(row, &mut record, removed)?;
-                ("check", text, named_agent)
-            }
-            "request" => self.request_words(row, &mut record, (removed, settings), naming)?,
-            "agent" => (
-                "people",
-                self.agent_line(row, removed)?,
-                Some(row.record_id),
-            ),
-            "person" => ("people", self.person_line(row, removed)?, None),
-            _ => ("people", "Removed".into(), None),
-        };
+        let (kind, text, named_agent) =
+            self.line_body(settings, row, &mut record, (removed, naming))?;
         let voider = (!removed).then(|| self.voider(row)).flatten();
         let (actor, text) = self.line_attribution(row, text, removed, voider);
         let text_names_actor = self.web
             && actor
                 .as_ref()
                 .is_some_and(|actor| actor.kind == "agent" && Some(actor.id) == named_agent);
+        let (from, to) = self.feed_transfer(row, removed);
         Some(FeedLine {
             kind,
             actor,
@@ -1594,7 +1578,47 @@ impl Records {
                 .then(|| self.feed_result(row, removed))
                 .flatten(),
             label_count: None,
+            failure_reason: self.feed_failure_reason(row, removed),
+            from,
+            to,
+            measure: self.feed_measure(row, removed),
         })
+    }
+
+    fn line_body(
+        &self,
+        settings: &LibrarySettings,
+        row: &change::Model,
+        record: &mut FeedRecord,
+        (removed, naming): (bool, TaskNaming),
+    ) -> Option<(&'static str, String, Option<Uuid>)> {
+        match row.record_kind.as_str() {
+            "task" => {
+                let (kind, text) = self.task_words(row, record, removed, naming)?;
+                Some((kind, text, None))
+            }
+            "knowledge" => Some((
+                "knowledge",
+                self.knowledge_words(row, record, removed)?,
+                None,
+            )),
+            "goal" => {
+                let (kind, text) = self.goal_words(row, record, removed)?;
+                Some((kind, text, None))
+            }
+            "check" => {
+                let (text, named_agent) = self.check_words(row, record, removed)?;
+                Some(("check", text, named_agent))
+            }
+            "request" => self.request_words(row, record, (removed, settings), naming),
+            "agent" => Some((
+                "people",
+                self.agent_line(row, removed)?,
+                Some(row.record_id),
+            )),
+            "person" => Some(("people", self.person_line(row, removed)?, None)),
+            _ => Some(("people", "Removed".into(), None)),
+        }
     }
 
     fn feed_ask(&self, row: &change::Model, kind: &str, removed: bool) -> Option<FeedAsk> {
@@ -1613,7 +1637,59 @@ impl Records {
         Some(FeedAsk {
             kind: ask_kind.into(),
             blocking: request_blocking(request),
+            question: self.request_question(row, request),
         })
+    }
+
+    fn request_question(&self, row: &change::Model, request: &request::Model) -> Option<String> {
+        if self.reader_kind == ReaderKind::SharedAgent || self.words.cause(scopes(row)).is_some() {
+            return None;
+        }
+        if matches!(
+            request.kind.as_str(),
+            "agent_join" | "knowledge" | "ownership" | "goal_proposal" | "goal_change" | "result"
+        ) {
+            return None;
+        }
+        request
+            .prompt
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_owned)
+    }
+
+    fn feed_failure_reason(&self, row: &change::Model, removed: bool) -> Option<String> {
+        (self.web && !removed)
+            .then(|| self.quoted_failure_reason(row))
+            .flatten()
+            .filter(|reason| !reason.trim().is_empty())
+    }
+
+    fn feed_transfer(
+        &self,
+        row: &change::Model,
+        removed: bool,
+    ) -> (Option<FeedPerson>, Option<FeedPerson>) {
+        if !self.web || removed || row.record_kind != "goal" || row.subkind != "goal_passed_on" {
+            return (None, None);
+        }
+        (
+            value_id(row, "previous_owner").and_then(|id| self.person(id)),
+            value_id(row, "owner").and_then(|id| self.person(id)),
+        )
+    }
+
+    fn feed_measure(&self, row: &change::Model, removed: bool) -> Option<FeedMeasure> {
+        if !self.web || removed || row.record_kind != "check" || row.subkind != "check_reading" {
+            return None;
+        }
+        let (_, finding, wording) = self.resolve_check(row)?;
+        if self.words.cause([record_scope(finding.id)]).is_some() {
+            return None;
+        }
+        let reading = finding_reading(finding)?;
+        let target = check_target(wording).ok()??;
+        Some(FeedMeasure { reading, target })
     }
 
     fn feed_result(&self, row: &change::Model, removed: bool) -> Option<FeedResult> {
@@ -2936,20 +3012,7 @@ fn render_card(
     if records.latest_goal_cards.get(&card.anchor_id) == Some(&card.id)
         && let Some(text) = records.missed_updates.get(&card.anchor_id)
     {
-        lines.push(FeedLine {
-            kind: "live_view",
-            actor: None,
-            text: text.clone(),
-            text_names_actor: None,
-            at: wire_time(card.last_at.to_utc()),
-            records: Vec::new(),
-            counts: BTreeMap::new(),
-            changes: Vec::new(),
-            folded: Vec::new(),
-            request: None,
-            result: None,
-            label_count: None,
-        });
+        lines.push(missed_update_line(text.clone(), card.last_at.to_utc()));
     }
     Some(FeedCard {
         id: card.id,
@@ -2961,6 +3024,27 @@ fn render_card(
         count: rows.len(),
         lines,
     })
+}
+
+fn missed_update_line(text: String, at: chrono::DateTime<chrono::Utc>) -> FeedLine {
+    FeedLine {
+        kind: "live_view",
+        actor: None,
+        text,
+        text_names_actor: None,
+        at: wire_time(at),
+        records: Vec::new(),
+        counts: BTreeMap::new(),
+        changes: Vec::new(),
+        folded: Vec::new(),
+        request: None,
+        result: None,
+        label_count: None,
+        failure_reason: None,
+        from: None,
+        to: None,
+        measure: None,
+    }
 }
 
 fn card_lines(
@@ -3030,7 +3114,28 @@ fn merge_into(target: &mut FeedLine, extra: FeedLine) {
 }
 
 fn fold(records: &Records, lines: Vec<FeedLine>, failure_reasons: &HashSet<Uuid>) -> Vec<FeedLine> {
+    let lines = fold_versions(lines);
     let lines = group(
+        lines,
+        |line| records.identical_question(line),
+        |lines| {
+            let count = lines.len();
+            let text = format!("{count} identical questions");
+            vec![combine(
+                lines,
+                text,
+                records.web.then_some(count),
+                None,
+                None,
+            )]
+        },
+    );
+    let lines = fold_readings(lines);
+    fold_agent_changes(records, lines, failure_reasons)
+}
+
+fn fold_versions(lines: Vec<FeedLine>) -> Vec<FeedLine> {
+    group(
         lines,
         |line| {
             let record = line.records.first()?;
@@ -3051,19 +3156,16 @@ fn fold(records: &Records, lines: Vec<FeedLine>, failure_reasons: &HashSet<Uuid>
                 return lines;
             }
             let text = format!("{} · replaced an earlier version", latest.text);
-            vec![combine(lines, text, None, None)]
+            vec![combine(lines, text, None, None, None)]
         },
-    );
-    let lines = group(
-        lines,
-        |line| records.identical_question(line),
-        |lines| {
-            let count = lines.len();
-            let text = format!("{count} identical questions");
-            vec![combine(lines, text, records.web.then_some(count), None)]
-        },
-    );
-    let lines = fold_readings(lines);
+    )
+}
+
+fn fold_agent_changes(
+    records: &Records,
+    lines: Vec<FeedLine>,
+    failure_reasons: &HashSet<Uuid>,
+) -> Vec<FeedLine> {
     group(
         lines,
         |line| {
@@ -3086,6 +3188,7 @@ fn fold(records: &Records, lines: Vec<FeedLine>, failure_reasons: &HashSet<Uuid>
                 text,
                 records.web.then_some(count),
                 records.web.then_some(true),
+                None,
             )]
         },
     )
@@ -3136,7 +3239,8 @@ fn fold_readings(lines: Vec<FeedLine>) -> Vec<FeedLine> {
             )
             .english();
             let text_names_actor = latest.text_names_actor;
-            vec![combine(lines, text, None, text_names_actor)]
+            let measure = latest.measure.clone();
+            vec![combine(lines, text, None, text_names_actor, measure)]
         },
     )
 }
@@ -3168,6 +3272,7 @@ fn combine(
     text: String,
     label_count: Option<usize>,
     text_names_actor: Option<bool>,
+    measure: Option<FeedMeasure>,
 ) -> FeedLine {
     let mut counts = BTreeMap::new();
     let mut records = Vec::new();
@@ -3209,6 +3314,10 @@ fn combine(
         request: None,
         result: None,
         label_count,
+        failure_reason: None,
+        from: None,
+        to: None,
+        measure,
     }
 }
 

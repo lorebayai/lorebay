@@ -417,14 +417,7 @@ impl Board {
             source,
             independent: row.independent,
             verdict: row.verdict.clone(),
-            reading: row
-                .reading_value
-                .zip(row.reading_unit.clone())
-                .map(|(value, unit)| GoalReading {
-                    value,
-                    unit,
-                    meets_target: row.verdict == PASSED,
-                }),
+            reading: finding_reading(row),
             sets_state: row.sets_state,
             evidence,
             recorded_at: api_time(row.created_at),
@@ -792,6 +785,17 @@ fn target_words(row: &space_goal_term_check::Model) -> Result<String, GoalError>
         "at least"
     };
     Ok(format!("{direction} {value} {unit}"))
+}
+
+/// Extracts the measured reading and whether it met the target from a finding row.
+pub(in crate::domain) fn finding_reading(row: &space_goal_finding::Model) -> Option<GoalReading> {
+    row.reading_value
+        .zip(row.reading_unit.clone())
+        .map(|(value, unit)| GoalReading {
+            value,
+            unit,
+            meets_target: row.verdict == PASSED,
+        })
 }
 
 /// How a check reads when this finding set its state.
