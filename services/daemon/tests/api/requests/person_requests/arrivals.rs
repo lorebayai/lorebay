@@ -1215,7 +1215,7 @@ async fn shared_channel_erased_question_keeps_concealed_refusal() {
     let (server, owner, agent) = fixture().await;
     let question = private_question(&server, &agent).await;
     let id = question["id"].as_str().unwrap();
-    super::erased_questions::erase_question_field(&server, id, "prompt").await;
+    super::erased_questions::erase_question_field(&server.directory, id, "prompt").await;
     let shared = connect_shared_agent(&server, &owner).await;
     let error = call_error(
         &server,

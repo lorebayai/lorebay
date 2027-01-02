@@ -20,8 +20,8 @@ use uuid::Uuid;
 
 const USERS: [(&str, &str); 2] = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
 
-pub(crate) async fn erase_question_field(server: &Server, request_id: &str, field: &str) {
-    let config = server.directory.path().join("server.json");
+pub(crate) async fn erase_question_field(directory: &Directory, request_id: &str, field: &str) {
+    let config = directory.path().join("server.json");
     for args in [
         vec![
             "record",
@@ -150,7 +150,7 @@ async fn person_answer_and_dismissal_refused_after_erasure() {
     let first = ask_question_with(&server, &alice, &bob_id, None, ("Which road?", "Coast")).await;
     let first_id = first["id"].as_str().unwrap();
     let first_key = first["key"].as_str().unwrap();
-    erase_question_field(&server, first_id, "prompt").await;
+    erase_question_field(&server.directory, first_id, "prompt").await;
     assert_person_words_removed(
         &server,
         &bob,
@@ -184,7 +184,7 @@ async fn person_answer_and_dismissal_refused_after_erasure() {
     assert_eq!(finish.status(), StatusCode::OK);
     let second_id = second["id"].as_str().unwrap();
     let second_key = second["key"].as_str().unwrap();
-    erase_question_field(&server, second_id, "options.1.label").await;
+    erase_question_field(&server.directory, second_id, "options.1.label").await;
     assert_person_words_removed(
         &server,
         &bob,
@@ -209,7 +209,7 @@ async fn relayed_answer_refused_with_agent_sentence() {
     let key = question["key"].as_str().unwrap();
     let current = read(&server, &sam, id).await;
     let asker = current["asker"]["name"].as_str().unwrap();
-    erase_question_field(&server, id, "prompt").await;
+    erase_question_field(&server.directory, id, "prompt").await;
     let error = call_error(
         &server,
         &juno,
@@ -248,7 +248,7 @@ async fn decision_during_due_not_me_reopens_erased_question() {
     let key = question["key"].as_str().unwrap();
     let answered = relay_answer(&server, &juno, &sam, &question).await;
     let asker = answered["asker"]["name"].as_str().unwrap();
-    erase_question_field(&server, id, "prompt").await;
+    erase_question_field(&server.directory, id, "prompt").await;
 
     let before_not_me = read(&server, &sam, id).await;
     assert_eq!(before_not_me["state"], "resolved");
@@ -319,6 +319,12 @@ async fn hold_first_option(
         .as_str()
         .unwrap()
         .to_owned();
+    set_hold_deadline(
+        &server.directory,
+        &hold_id,
+        Utc::now() + Duration::hours(1),
+    )
+    .await;
     (id, key, hold_id)
 }
 
@@ -370,13 +376,13 @@ async fn erased_held_pick_expires_without_deciding() {
     let erased = ask(&server, &harbor, &json!(bob_id), Some(&task)).await;
     let (erased_id, erased_key, erased_hold_id) =
         hold_first_option(&server, &bob_web, &erased).await;
-    erase_question_field(&server, &erased_id, "options.1.label").await;
 
     let valid =
         ask_question_with(&server, &dana, &bob_id, None, ("Valid pick?", "Keep valid")).await;
     let (_, valid_key, valid_hold_id) = hold_first_option(&server, &bob_web, &valid).await;
 
     let directory = server.stop().await;
+    erase_question_field(&directory, &erased_id, "options.1.label").await;
     let ref_now = Utc::now();
     set_hold_deadline(&directory, &erased_hold_id, ref_now - Duration::seconds(20)).await;
     set_hold_deadline(&directory, &valid_hold_id, ref_now - Duration::seconds(10)).await;
