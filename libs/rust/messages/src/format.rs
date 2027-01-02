@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Timelike, Utc};
 use icu_datetime::fieldsets::zone::ExemplarCity;
-use icu_datetime::fieldsets::{E, MD, T, YMD};
+use icu_datetime::fieldsets::{E, MD, MDE, T, YMD};
 use icu_datetime::input::{DateTime as IcuDateTime, Time, TimeZone as IcuTimeZone};
 use icu_datetime::{DateTimeFormatter, NoCalendarFormatter};
 use icu_decimal::DecimalFormatter;
@@ -32,6 +32,8 @@ pub enum TimeStyle {
     DayOffset,
     /// `10:02 AM Berlin time on December 4, 2026`
     LongDateClock,
+    /// `December 4`
+    LongMonthDay,
     /// `10:02 AM GMT+1`
     Offset,
     /// `Dec 4`
@@ -42,6 +44,8 @@ pub enum TimeStyle {
     Time,
     /// `Friday`
     Weekday,
+    /// `Friday, December 4`
+    WeekdayLongDate,
     /// `Berlin time`
     Zone,
 }
@@ -84,9 +88,11 @@ const DAY_MILLIS: u128 = 24 * HOUR_MILLIS;
 #[derive(Clone, Copy)]
 enum DatePart {
     Long,
+    LongMonthDay,
     Medium,
     MonthDay,
     Weekday,
+    WeekdayLongDate,
 }
 
 enum ZoneName {
@@ -241,10 +247,12 @@ fn time(
             let clock = Value::Text(clock(&local, locale)?);
             message!(messages, "formats-clock-on-date", clock = clock, date = day).render(&locale)
         }
+        TimeStyle::LongMonthDay => date(&local, DatePart::LongMonthDay, locale),
         TimeStyle::Offset => offset_clock(&local, locale),
         TimeStyle::ShortDate => date(&local, DatePart::MonthDay, locale),
         TimeStyle::Time => clock_words(&local, locale),
         TimeStyle::Weekday => date(&local, DatePart::Weekday, locale),
+        TimeStyle::WeekdayLongDate => date(&local, DatePart::WeekdayLongDate, locale),
         TimeStyle::Zone => match zone_name(&local, locale)? {
             ZoneName::City(city) => {
                 let city = Value::Text(city);
@@ -259,9 +267,11 @@ fn date(local: &ZonedDateTime, part: DatePart, locale: Locale) -> Option<String>
     if by_hand(locale) {
         let shape = match part {
             DatePart::Long => "%B %-d, %Y",
+            DatePart::LongMonthDay => "%B %-d",
             DatePart::Medium => "%b %-d, %Y",
             DatePart::MonthDay => "%b %-d",
             DatePart::Weekday => "%A",
+            DatePart::WeekdayLongDate => "%A, %B %-d",
         };
         return Some(local.strftime(shape).to_string());
     }
@@ -269,6 +279,10 @@ fn date(local: &ZonedDateTime, part: DatePart, locale: Locale) -> Option<String>
     let day = IcuDateTime::convert_from(local.datetime());
     Some(match part {
         DatePart::Long => DateTimeFormatter::try_new(preferences, YMD::long())
+            .ok()?
+            .format(&day)
+            .to_string(),
+        DatePart::LongMonthDay => DateTimeFormatter::try_new(preferences, MD::long())
             .ok()?
             .format(&day)
             .to_string(),
@@ -281,6 +295,10 @@ fn date(local: &ZonedDateTime, part: DatePart, locale: Locale) -> Option<String>
             .format(&day)
             .to_string(),
         DatePart::Weekday => DateTimeFormatter::try_new(preferences, E::long())
+            .ok()?
+            .format(&day)
+            .to_string(),
+        DatePart::WeekdayLongDate => DateTimeFormatter::try_new(preferences, MDE::long())
             .ok()?
             .format(&day)
             .to_string(),
@@ -430,10 +448,12 @@ mod tests {
                 TimeStyle::LongDateClock,
                 "10:02 AM Berlin time on December 4, 2026",
             ),
+            (berlin, TimeStyle::LongMonthDay, "December 4"),
             (berlin, TimeStyle::ShortDate, "Dec 4"),
             (berlin, TimeStyle::Stamp, "2026-12-04T09:02:00.000Z"),
             (berlin, TimeStyle::Time, "10:02 AM"),
             (berlin, TimeStyle::Weekday, "Friday"),
+            (berlin, TimeStyle::WeekdayLongDate, "Friday, December 4"),
             (berlin, TimeStyle::Zone, "Berlin time"),
             (None, TimeStyle::DateClock, "Dec 4, 9:02 AM UTC"),
             (Some("UTC"), TimeStyle::Clock, "9:02 AM UTC"),
@@ -468,10 +488,12 @@ mod tests {
                 TimeStyle::LongDateClock,
                 "10:02 柏林 time on 2026年12月4日",
             ),
+            (berlin, TimeStyle::LongMonthDay, "12月4日"),
             (berlin, TimeStyle::ShortDate, "12月4日"),
             (berlin, TimeStyle::Stamp, "09:02 UTC on 2026年12月4日"),
             (berlin, TimeStyle::Time, "10:02"),
             (berlin, TimeStyle::Weekday, "星期五"),
+            (berlin, TimeStyle::WeekdayLongDate, "12月4日星期五"),
             (berlin, TimeStyle::Zone, "柏林 time"),
             (None, TimeStyle::DateClock, "12月4日, 09:02 UTC"),
             (Some("UTC"), TimeStyle::Clock, "09:02 UTC"),
