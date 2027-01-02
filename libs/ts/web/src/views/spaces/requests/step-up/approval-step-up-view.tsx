@@ -15,7 +15,13 @@ import {
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { PasswordStep } from "@lorebay/ui/step-up-gate";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useEffect, useRef, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   followRouteLink,
   type RouteNavigation,
@@ -23,7 +29,7 @@ import {
 import { ApprovalBlock } from "../approval-block";
 import {
   ApprovalQuestionBody,
-  splitLeadAmount,
+  partitionApprovalRows,
 } from "../waiting-on-you/approval-question";
 import { ReasonForm } from "../waiting-on-you/decision-reason";
 import type {
@@ -41,6 +47,8 @@ import {
   useStepUpCardFocus,
 } from "./step-up-shell";
 import cardCss from "./rule-step-up.module.css";
+
+const MAX_INLINE_APPROVAL_ROWS = 5;
 
 export function ApprovalStepUpView({
   model,
@@ -89,9 +97,35 @@ export function ApprovalStepUpView({
     !refreshFailed &&
     card.mode === "confirming" &&
     card.needsPassword;
+  const isDeclining =
+    pending && !model.readOnly && !refreshFailed && card.mode === "declining";
   const heading = useRef<HTMLHeadingElement | null>(null);
   const passwordField = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const previousPending = useRef(pending);
+  const [moreBelow, setMoreBelow] = useState(false);
+
+  const syncOverflow = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) {
+      setMoreBelow(false);
+      return;
+    }
+    setMoreBelow(el.scrollHeight - el.clientHeight - el.scrollTop > 2);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    syncOverflow();
+    const observer = new ResizeObserver(syncOverflow);
+    observer.observe(el);
+    for (const child of el.children) observer.observe(child);
+    return () => {
+      observer.disconnect();
+    };
+  }, [syncOverflow, detailsOpen, isPasswordStep, isDeclining, pending]);
+
   const { bindCard, pendingFocusRef } = useStepUpCardFocus(
     [{ id: model.requestId, kind: pending ? "open" : "decided" }],
     { [model.requestId]: card },
@@ -124,7 +158,10 @@ export function ApprovalStepUpView({
 
   const disabled = !online || card.pending;
   const resolution = model.resolution;
-  const { moneyCount } = splitLeadAmount(model.values);
+  const { overflowRows, moneyCount } = partitionApprovalRows(
+    model.values,
+    model.serverActed ? undefined : MAX_INLINE_APPROVAL_ROWS,
+  );
   const hasMoney = moneyCount > 0;
   const isOwnReceipt = Boolean(
     !pending && resolution && model.resolvedByViewer,
@@ -146,6 +183,15 @@ export function ApprovalStepUpView({
   );
   const baseRows = useRequestFactRows(model.opener, model.hears);
   const detailRows: { id: string; label: string; value: ReactNode }[] = [];
+  if (pending && !model.serverActed && overflowRows.length > 0) {
+    for (const [index, row] of overflowRows.entries()) {
+      detailRows.push({
+        id: `fact-${String(index)}`,
+        label: row.name,
+        value: <bdi>{isolateValues(row.value, "", true)}</bdi>,
+      });
+    }
+  }
   if (model.meanwhile) {
     detailRows.push({
       id: "meanwhile",
@@ -254,7 +300,8 @@ export function ApprovalStepUpView({
       <StepUpShell
         model={model}
         kind="approval"
-        title=""
+        title={title}
+        visuallyHiddenTitle
         hideTopActions
         online={online}
         allDecided={false}
@@ -310,117 +357,143 @@ export function ApprovalStepUpView({
       }}
     >
       <div ref={bindCard(model.requestId)} className={cardCss.change}>
-        {pending && model.readOnly && (
-          <Notice tone="warning">{t("web.goalStepUp.readOnlyNotice")}</Notice>
-        )}
-        {pending && (
-          <>
-            {model.serverActed ? (
-              <ApprovalBlock values={model.values} preview={model.preview} />
-            ) : (
-              <ApprovalQuestionBody
-                values={model.values}
-                preview={model.preview}
-                gateWording={model.gateWording}
-                askerName={model.asker.name}
-                showConsequence={!model.readOnly && !refreshFailed}
-                compact={isPasswordStep}
-              />
-            )}
-            {!model.readOnly && !isPasswordStep && (
-              <TextEnd textKey={readKey} />
-            )}
-          </>
-        )}
-        {isOwnReceipt && (
-          <div className={cardCss.receiptRow} role="status">
-            <span dir="auto">{receiptOutcome}</span>
-            {model.time && (
-              <span className={cardCss.receiptTime}>
-                <bdi>{model.time}</bdi>
-              </span>
-            )}
-          </div>
-        )}
-        {isOtherOrGone && (
-          <>
-            {model.status === "withdrawn" && model.action.trim() && (
-              <p className={cardCss.answeredMeta} dir="auto">
-                <q>{isolateValues(model.action)}</q>
-              </p>
-            )}
-            {model.time && (
-              <p className={cardCss.answeredMeta} role="status">
-                <bdi>{model.time}</bdi>
-              </p>
-            )}
-            {!resolution && (model.reason || model.status === "withdrawn") && (
-              <p className={cardCss.answeredMeta} dir="auto">
-                {model.reason ?? t("web.stepUp.withdrawnDetail")}
-              </p>
-            )}
-            {resolution && declineDetail && (
-              <p className={cardCss.answeredMeta} dir="auto">
-                {declineDetail}
-              </p>
-            )}
-          </>
-        )}
-        {!isPasswordStep && !isOtherOrGone && detailRows.length > 0 && (
-          <SheetDetails
-            inPlace
-            defaultOpen={detailsOpen}
-            label={t("web.requests.requestDetail.seeDetails")}
+        <div
+          className={cardCss.scrollWrap}
+          data-more-below={moreBelow || undefined}
+        >
+          <div
+            ref={scrollRef}
+            className={cardCss.scrollBody}
+            onScroll={syncOverflow}
           >
-            <FactList variant="sheet" facts={detailRows} />
-          </SheetDetails>
-        )}
-        {!passwordRefusal && (
-          <StepUpRefusal refusal={card.refusal} onReload={onReload} />
-        )}
-        <OutcomeLine
-          outcome={
-            resolution && decisionStatus?.kind === "accepted"
-              ? undefined
-              : decisionStatus
-          }
-        />
+            {pending && model.readOnly && (
+              <Notice tone="warning">
+                {t("web.goalStepUp.readOnlyNotice")}
+              </Notice>
+            )}
+            {pending && (
+              <>
+                {model.serverActed ? (
+                  <ApprovalBlock
+                    values={model.values}
+                    preview={model.preview}
+                  />
+                ) : (
+                  <ApprovalQuestionBody
+                    values={model.values}
+                    preview={model.preview}
+                    gateWording={model.gateWording}
+                    askerName={model.asker.name}
+                    maxInlineRows={MAX_INLINE_APPROVAL_ROWS}
+                    showConsequence={!model.readOnly && !refreshFailed}
+                    compact={isPasswordStep || isDeclining}
+                  />
+                )}
+                {!model.readOnly && !isPasswordStep && !isDeclining && (
+                  <TextEnd textKey={readKey} />
+                )}
+              </>
+            )}
+            {isOwnReceipt && (
+              <div className={cardCss.receiptRow} role="status">
+                <span dir="auto">{receiptOutcome}</span>
+                {model.time && (
+                  <span className={cardCss.receiptTime}>
+                    <bdi>{model.time}</bdi>
+                  </span>
+                )}
+              </div>
+            )}
+            {isOtherOrGone && (
+              <>
+                {model.status === "withdrawn" && model.action.trim() && (
+                  <p className={cardCss.answeredMeta} dir="auto">
+                    <q>{isolateValues(model.action)}</q>
+                  </p>
+                )}
+                {model.time && (
+                  <p className={cardCss.answeredMeta} role="status">
+                    <bdi>{model.time}</bdi>
+                  </p>
+                )}
+                {!resolution &&
+                  (model.reason || model.status === "withdrawn") && (
+                    <p className={cardCss.answeredMeta} dir="auto">
+                      {model.reason ?? t("web.stepUp.withdrawnDetail")}
+                    </p>
+                  )}
+                {resolution && declineDetail && (
+                  <p className={cardCss.answeredMeta} dir="auto">
+                    {declineDetail}
+                  </p>
+                )}
+              </>
+            )}
+            {!isPasswordStep &&
+              !isDeclining &&
+              !isOtherOrGone &&
+              detailRows.length > 0 && (
+                <SheetDetails
+                  inPlace
+                  defaultOpen={detailsOpen}
+                  label={t("web.requests.requestDetail.seeDetails")}
+                >
+                  <FactList variant="sheet" facts={detailRows} />
+                </SheetDetails>
+              )}
+            {!passwordRefusal && (
+              <StepUpRefusal refusal={card.refusal} onReload={onReload} />
+            )}
+            <OutcomeLine
+              outcome={
+                resolution && decisionStatus?.kind === "accepted"
+                  ? undefined
+                  : decisionStatus
+              }
+            />
+          </div>
+        </div>
         {!pending ? (
           isOtherOrGone ? (
             nextButton && (
               <div className={cardCss.answeredActions}>{nextButton}</div>
             )
           ) : (
-            nextButton && <SheetActions>{nextButton}</SheetActions>
+            nextButton && (
+              <div className={cardCss.cardFooter}>
+                <SheetActions>{nextButton}</SheetActions>
+              </div>
+            )
           )
-        ) : model.readOnly || refreshFailed ? null : card.mode ===
-          "declining" ? (
-          <ReasonForm
-            form={{
-              label: t("web.goalStepUp.whyDecline"),
-              variant: "optional",
-              options: [],
-              submit: t("web.requestStepUp.dialog.declineSubmit"),
-              cancelLabel: t("web.stepUp.back"),
-            }}
-            phone={phone}
-            actionSize="answer"
-            footer={SheetActions}
-            focused={{ disabled, focusOnOpen: true }}
-            disabled={disabled}
-            error={resolveDeclineError(t, card.declineError)}
-            onClearError={onClearError}
-            send={(reason) => {
-              move("settled");
-              onDecline(reason || undefined);
-            }}
-            cancel={() => {
-              move("decline");
-              onMode("idle");
-            }}
-          />
+        ) : model.readOnly || refreshFailed ? null : isDeclining ? (
+          <div className={cardCss.cardFooter}>
+            <ReasonForm
+              form={{
+                label: t("web.goalStepUp.whyDecline"),
+                variant: "optional",
+                options: [],
+                submit: t("web.requestStepUp.dialog.declineSubmit"),
+                cancelLabel: t("web.stepUp.back"),
+              }}
+              phone={phone}
+              actionSize="answer"
+              footer={SheetActions}
+              focused={{ disabled, focusOnOpen: true }}
+              disabled={disabled}
+              error={resolveDeclineError(t, card.declineError)}
+              onClearError={onClearError}
+              send={(reason) => {
+                move("settled");
+                onDecline(reason || undefined);
+              }}
+              cancel={() => {
+                move("decline");
+                onMode("idle");
+              }}
+            />
+          </div>
         ) : isPasswordStep ? (
-          <div ref={passwordField} className={cardCss.passwordWrap}>
+          <div ref={passwordField} className={cardCss.cardFooter}>
             <PasswordStep
               value={card.password}
               onValueChange={onPassword}
@@ -444,7 +517,7 @@ export function ApprovalStepUpView({
           </div>
         ) : (
           (model.canApprove || model.canDecline) && (
-            <div className={cardCss.stickyActions}>
+            <div className={cardCss.cardFooter}>
               <SheetActions>
                 {model.canDecline && (
                   <Button

@@ -41,7 +41,40 @@ export function splitLeadAmount(values: readonly ApprovalBlockValue[]) {
   return {
     leadAmount,
     remainingValues,
+    moneyValues,
     moneyCount: moneyValues.length,
+  };
+}
+
+export function partitionApprovalRows(
+  values: readonly ApprovalBlockValue[],
+  maxInlineRows?: number,
+) {
+  const { leadAmount, remainingValues, moneyValues, moneyCount } =
+    splitLeadAmount(values);
+  if (!maxInlineRows || remainingValues.length <= maxInlineRows) {
+    return {
+      leadAmount,
+      shownRows: remainingValues,
+      overflowRows: [] as readonly ApprovalBlockValue[],
+      moneyValues,
+      moneyCount,
+    };
+  }
+  const currencyRows = remainingValues.filter(({ value }) =>
+    isCurrencyAmount(value),
+  );
+  const otherRows = remainingValues.filter(
+    ({ value }) => !isCurrencyAmount(value),
+  );
+  const ordered = [...currencyRows, ...otherRows];
+  const keepCount = Math.max(maxInlineRows, currencyRows.length);
+  return {
+    leadAmount,
+    shownRows: ordered.slice(0, keepCount),
+    overflowRows: ordered.slice(keepCount),
+    moneyValues,
+    moneyCount,
   };
 }
 
@@ -53,6 +86,7 @@ export function ApprovalQuestionBody({
   preview,
   gateWording,
   askerName,
+  maxInlineRows,
   showConsequence = false,
   compact = false,
 }: {
@@ -63,13 +97,16 @@ export function ApprovalQuestionBody({
   preview?: readonly string[];
   gateWording?: string;
   askerName: string;
+  maxInlineRows?: number;
   showConsequence?: boolean;
-  /** Hides remaining rows and consequence line while keeping the lead amount and rule line visible. */
+  /** Hides non-monetary rows and consequence line while keeping all costs and rule wording visible. */
   compact?: boolean;
 }) {
   const t = useTranslations();
-  const { leadAmount, remainingValues, moneyCount } = splitLeadAmount(values);
+  const { leadAmount, shownRows, moneyValues, moneyCount } =
+    partitionApprovalRows(values, maxInlineRows);
   const hasMoney = moneyCount > 0 || Boolean(amount);
+  const compactMoneyRows = !leadAmount && moneyCount > 0 ? moneyValues : [];
 
   return (
     <div className={css.body} data-approval-question="">
@@ -85,10 +122,18 @@ export function ApprovalQuestionBody({
           />
         </div>
       )}
-      {!compact && (
+      {compact ? (
+        (compactMoneyRows.length > 0 || (!leadAmount && amount)) && (
+          <ApprovalBlock
+            variant="plain"
+            values={compactMoneyRows}
+            amount={leadAmount ? undefined : amount}
+          />
+        )
+      ) : (
         <ApprovalBlock
           variant="plain"
-          values={remainingValues}
+          values={shownRows}
           amount={leadAmount ? undefined : amount}
           payee={payee}
           period={period}

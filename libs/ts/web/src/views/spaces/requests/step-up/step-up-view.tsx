@@ -166,6 +166,7 @@ export function Frame({
   closing,
   inFrame = false,
   hideHeader = false,
+  visuallyHiddenTitle = false,
   showWordmark = true,
   className,
   children,
@@ -186,6 +187,7 @@ export function Frame({
   inFrame?: boolean;
   /** Omits the back link and wordmark bar above the card. */
   hideHeader?: boolean;
+  visuallyHiddenTitle?: boolean;
   showWordmark?: boolean;
   className?: string;
   children: ReactNode;
@@ -210,14 +212,29 @@ export function Frame({
       trust={who}
       beforeCard={beforeCard}
       title={
-        <h1
-          id={headingId}
-          ref={heading}
-          tabIndex={heading ? -1 : undefined}
-          dir="auto"
-        >
-          {isolateValues(title)}
-        </h1>
+        visuallyHiddenTitle ? (
+          <VisuallyHidden
+            render={
+              <h1
+                id={headingId}
+                ref={heading}
+                tabIndex={heading ? -1 : undefined}
+                dir="auto"
+              />
+            }
+          >
+            {isolateValues(title)}
+          </VisuallyHidden>
+        ) : (
+          <h1
+            id={headingId}
+            ref={heading}
+            tabIndex={heading ? -1 : undefined}
+            dir="auto"
+          >
+            {isolateValues(title)}
+          </h1>
+        )
       }
       description={subtitle}
       footer={closing}

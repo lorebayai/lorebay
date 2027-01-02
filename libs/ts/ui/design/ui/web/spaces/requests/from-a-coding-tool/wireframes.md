@@ -20,7 +20,7 @@ title, lead amount, and rule line, keeping the `"Forgot it?"` link, optional
 password error directly beneath the field. Buttons keep one height across
 every step. Settled states show the outcome heading (`"You approved this
 payment"`, `"You declined this payment"`, `"{name} approved this payment"`, or
-`"Withdrawn"`), a hairline outcome row with time (or centered date line when
+`"{name} took this request back"`), a hairline outcome row with time (or centered date line when
 answered elsewhere), and a single `"Next request"` or `"Back to Inbox"` button.
 
 Stories in Storybook

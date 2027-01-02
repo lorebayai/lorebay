@@ -37,6 +37,7 @@ export function StepUpShell({
   provenanceWording,
   hideAskerPrefix = false,
   hideTopActions = false,
+  visuallyHiddenTitle = false,
   isReversal = false,
   online,
   allDecided,
@@ -57,6 +58,7 @@ export function StepUpShell({
   provenanceWording?: "asksForApproval" | "asks" | "hasBeenTold";
   hideAskerPrefix?: boolean;
   hideTopActions?: boolean;
+  visuallyHiddenTitle?: boolean;
   isReversal?: boolean;
   online: boolean;
   allDecided: boolean;
@@ -175,6 +177,7 @@ export function StepUpShell({
       headingId={headingId}
       subtitle={subtitle}
       inFrame={framed}
+      visuallyHiddenTitle={visuallyHiddenTitle}
       className={
         framed
           ? kind === "approval"
