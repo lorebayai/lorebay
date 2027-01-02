@@ -107,7 +107,10 @@ export function DecisionShell({
         }}
       >
         <header className={css.header}>
-          <div className={css.headerText}>
+          <div
+            className={css.headerText}
+            data-context-first={contextFirst || undefined}
+          >
             {contextFirst && byline}
             <DialogTitle className={css.title}>{title}</DialogTitle>
             {!contextFirst && byline}

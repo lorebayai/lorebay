@@ -29,6 +29,9 @@
   gap: var(--space-2xs);
   min-inline-size: 0;
 }
+.headerText[data-context-first] {
+  gap: var(--space-md);
+}
 .headerTools {
   display: flex;
   align-items: center;

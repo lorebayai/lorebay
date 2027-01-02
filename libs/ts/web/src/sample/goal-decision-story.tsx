@@ -814,7 +814,7 @@ export function GoalDecisionStory({
         ],
         effects: [effect],
         preview: {
-          health: null,
+          health: "off_track",
           reason: "Check wording changed.",
           checks: [{ key: change.checkId, state: "not_checked" }],
         },
@@ -880,6 +880,7 @@ export function GoalDecisionStory({
         </>
       }
       proposer={proposer.name}
+      currentHealth="off_track"
       change={change}
       rationale={rationale}
       effect={effect}
