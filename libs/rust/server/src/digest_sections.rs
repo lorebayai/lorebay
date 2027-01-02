@@ -145,15 +145,7 @@ fn row(
     // A join's target is the agent asking, so its row names the space it asks to work in.
     let target = item.target.as_ref().filter(|_| item.agent_join.is_none());
     let title = match target {
-        Some(target) => match &target.key {
-            Some(key) if key != &target.title => Value::Message(message!(
-                messages,
-                "server-digest-row-keyed-title",
-                key = text(key),
-                title = text(&target.title),
-            )),
-            _ => text(&target.title),
-        },
+        Some(target) => text(&target.title),
         None if item.source_task_deleted => {
             Value::Message(message!(messages, "server-digest-a-task"))
         }
@@ -247,12 +239,9 @@ fn fallback_question(kind: Option<&RequestWords>, title: &Value) -> Message {
         Some(RequestWords::Proposal(_)) => {
             message!(messages, "server-digest-question-propose", title = title)
         }
-        Some(RequestWords::Result(result)) => message!(
-            messages,
-            "server-digest-question-deliver",
-            version = Value::Count(result.version),
-            title = title
-        ),
+        Some(RequestWords::Result(_)) => {
+            message!(messages, "server-digest-question-deliver", title = title)
+        }
         Some(RequestWords::Ownership { .. }) => {
             message!(messages, "server-digest-question-ownership", title = title)
         }
@@ -324,19 +313,15 @@ fn row_line(kind: Option<&RequestWords>, asker: Value, words: Option<Value>) -> 
         (Some(RequestWords::Proposal(_)), None) => {
             message!(messages, "server-digest-row-propose", asker = asker)
         }
-        (Some(RequestWords::Result(result)), Some(words)) => message!(
+        (Some(RequestWords::Result(_)), Some(words)) => message!(
             messages,
             "server-digest-row-deliver-quoted",
             asker = asker,
-            version = Value::Count(result.version),
             words = words,
         ),
-        (Some(RequestWords::Result(result)), None) => message!(
-            messages,
-            "server-digest-row-deliver",
-            asker = asker,
-            version = Value::Count(result.version),
-        ),
+        (Some(RequestWords::Result(_)), None) => {
+            message!(messages, "server-digest-row-deliver", asker = asker)
+        }
         (_, Some(words)) => message!(
             messages,
             "server-digest-row-ask-quoted",

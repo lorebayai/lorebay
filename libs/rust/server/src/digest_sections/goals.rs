@@ -83,6 +83,7 @@ impl ServerDigestSections {
             goals_url,
             more_count: space.more,
             off_track_count: space.off_track,
+            at_risk_count: space.at_risk,
             on_track_count: space.on_track,
             total_goals: space.total_goals,
             done,
@@ -101,8 +102,7 @@ impl ServerDigestSections {
     ) -> DigestGoal {
         let name = message!(
             messages,
-            "server-digest-row-keyed-title",
-            key = Value::Text(goal.key.clone()),
+            "server-digest-row-title",
             title = Value::Text(goal.title.clone())
         );
         let url = goal_pages
@@ -118,7 +118,7 @@ impl ServerDigestSections {
         } else {
             (None, None)
         };
-        let note = goal_note(&goal, ask, self.quote.text);
+        let (status_lead, status_danger, note) = goal_status(&goal, ask, self.quote.text);
         DigestGoal {
             name,
             url,
@@ -126,6 +126,8 @@ impl ServerDigestSections {
             checks_total,
             state: Some(goal.state),
             health: goal.health,
+            status_lead,
+            status_danger,
             note: Some(note),
         }
     }
@@ -135,14 +137,20 @@ fn outside_counts(space: &GoalDigestSpace, updates: &DigestUpdates) -> (i64, i64
     let done = space
         .done_tasks
         .iter()
-        .filter(|(id, _)| !updates.counted_results.contains(id))
-        .map(|(_, count)| *count)
+        .map(|(id, count)| {
+            let overlap = updates.counted_results.get(id).copied().unwrap_or(0);
+            i64::try_from(u64::try_from(*count).unwrap_or(0).saturating_sub(overlap))
+                .unwrap_or(i64::MAX)
+        })
         .sum();
     let failed = space
         .failed_tasks
         .iter()
-        .filter(|(id, _)| !updates.counted_failed.contains(id))
-        .map(|(_, count)| *count)
+        .map(|(id, count)| {
+            let overlap = updates.counted_failed.get(id).copied().unwrap_or(0);
+            i64::try_from(u64::try_from(*count).unwrap_or(0).saturating_sub(overlap))
+                .unwrap_or(i64::MAX)
+        })
         .sum();
     (done, failed)
 }
@@ -174,60 +182,68 @@ fn health(value: &str) -> Message {
     )
 }
 
-fn goal_note(goal: &GoalDigestRow, ask: &DigestAsk, limit: usize) -> Message {
+fn state_lead(value: &str) -> Message {
+    message!(
+        messages,
+        "server-digest-goals-state",
+        health = Value::Message(health(value))
+    )
+}
+
+fn goal_status(
+    goal: &GoalDigestRow,
+    ask: &DigestAsk,
+    limit: usize,
+) -> (Option<Message>, bool, Message) {
+    let finished = matches!(goal.state.as_str(), "achieved" | "dropped");
     match &goal.update {
         Some(update) if update.at >= ask.window.start => {
             let headline = Value::Quote(email_quote(&update.headline, limit).unwrap_or_default());
             let author = Value::Text(update.author.clone());
-            match goal.health.as_deref() {
-                Some(current) if current != update.health => message!(
-                    messages,
-                    "server-digest-goals-update-derived",
-                    headline = headline,
-                    author = author,
-                    health = Value::Message(health(current))
-                ),
-                _ => message!(
-                    messages,
-                    "server-digest-goals-update",
-                    headline = headline,
-                    author = author,
-                    health = Value::Message(health(&update.health))
-                ),
-            }
+            let key = goal.health.as_deref().unwrap_or(update.health.as_str());
+            let lead = Some(state_lead(key));
+            let danger = !finished && key == "off_track";
+            let note = message!(
+                messages,
+                "server-digest-goals-update",
+                headline = headline,
+                author = author
+            );
+            (lead, danger, note)
         }
         Some(update) => {
             let date = Value::Time {
                 at: update.at,
                 zone: Some(ask.zone.clone()),
-                style: TimeStyle::ShortDate,
+                style: TimeStyle::LongMonthDay,
             };
-            match goal.health.as_deref() {
-                Some(current) => message!(
-                    messages,
-                    "server-digest-goals-no-update-since-derived",
-                    date = date,
-                    health = Value::Message(health(current))
-                ),
-                None => message!(
-                    messages,
-                    "server-digest-goals-no-update-since",
-                    date = date,
-                    results = Value::Count(goal.results)
-                ),
-            }
-        }
-        None => match goal.health.as_deref() {
-            Some(current) => message!(
+            let lead = goal.health.as_deref().map(state_lead);
+            let danger = !finished && goal.health.as_deref() == Some("off_track");
+            let note = message!(
                 messages,
-                "server-digest-goals-no-update-derived",
-                health = Value::Message(health(current))
-            ),
-            None => message!(
+                "server-digest-goals-no-update-since",
+                date = date,
+                results = Value::Count(if goal.health.is_some() {
+                    0
+                } else {
+                    goal.results
+                })
+            );
+            (lead, danger, note)
+        }
+        None => {
+            let lead = goal.health.as_deref().map(state_lead);
+            let danger = !finished && goal.health.as_deref() == Some("off_track");
+            let note = message!(
                 messages,
                 "server-digest-goals-no-update",
-                results = Value::Count(goal.results)
-            ),
-        },
+                results = Value::Count(if goal.health.is_some() {
+                    0
+                } else {
+                    goal.results
+                })
+            );
+            (lead, danger, note)
+        }
     }
 }

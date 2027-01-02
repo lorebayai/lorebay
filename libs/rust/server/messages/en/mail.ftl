@@ -10,11 +10,10 @@ server-digest-question-join = Let { $asker } join { $space }?
 server-digest-question-confirm = Confirm { $title }
 server-digest-question-approve = Approve { $title }
 server-digest-question-propose = Review proposed change to { $title }
-server-digest-question-deliver = Review result v{ $version } on { $title }
+server-digest-question-deliver = Review result on { $title }
 server-digest-question-ownership = Take ownership of { $title }?
 server-digest-asker = { $asker }
 server-digest-a-task = a task
-server-digest-row-keyed-title = { $key } { $title }
 server-digest-row-open = Open { $title }
 # A row's line: who asks what, with their words where they wrote any.
 server-digest-row-join = { $asker } asks to join
@@ -26,8 +25,8 @@ server-digest-row-confirm = { $asker } asks to confirm
 server-digest-row-confirm-quoted = { $asker } asks to confirm: "{ $words }"
 server-digest-row-propose = { $asker } proposes a change
 server-digest-row-propose-quoted = { $asker } proposes: "{ $words }"
-server-digest-row-deliver = { $asker } delivered result v{ $version }
-server-digest-row-deliver-quoted = { $asker } delivered result v{ $version }: "{ $words }"
+server-digest-row-deliver = { $asker } delivered a result
+server-digest-row-deliver-quoted = { $asker } delivered a result: "{ $words }"
 # The summary's preview line where its first row has words.
 server-digest-row-preview = { $asker }: "{ $words }"
 
@@ -60,10 +59,8 @@ server-digest-goals-outside = { $space }: { $done ->
     [one] 1 task done
    *[other] { $done } tasks done
     }, { $failed } failed
-server-digest-goals-update = "{ $headline }" — { $author }, { $health }.
-server-digest-goals-update-derived = "{ $headline }" — { $author }. The rules say this goal is { $health }.
-server-digest-goals-no-update-since-derived = No goal update since { $date }. The rules say this goal is { $health }.
-server-digest-goals-no-update-derived = No goal update yet. The rules say this goal is { $health }.
+server-digest-goals-state = { $health }.
+server-digest-goals-update = "{ $headline }", { $author }.
 server-digest-goals-no-update-since = { $results ->
     [0] No goal update since { $date }.
     [one] No goal update since { $date }; 1 result in this digest.

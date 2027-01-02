@@ -9,13 +9,11 @@ server-digest-question-join = [qaa] Let { $asker } join { $space }?
 server-digest-question-confirm = [qaa] Confirm { $title }
 server-digest-question-approve = [qaa] Approve { $title }
 server-digest-question-propose = [qaa] Review proposed change to { $title }
-server-digest-question-deliver = [qaa] Review result v{ $version } on { $title }
+server-digest-question-deliver = [qaa] Review result on { $title }
 server-digest-question-ownership = [qaa] Take ownership of { $title }?
 server-digest-asker = [qaa] { $asker }
-server-digest-goals-update = [qaa] "{ $headline }" — { $author }, { $health }.
-server-digest-goals-update-derived = [qaa] "{ $headline }" — { $author }. The rules say this goal is { $health }.
-server-digest-goals-no-update-since-derived = [qaa] No goal update since { $date }. The rules say this goal is { $health }.
-server-digest-goals-no-update-derived = [qaa] No goal update yet. The rules say this goal is { $health }.
+server-digest-goals-state = [qaa] { $health }.
+server-digest-goals-update = [qaa] "{ $headline }", { $author }.
 
 server-recovery-subject = [qaa] Reset your Lorebay password
 server-recovery-body = [qaa] Someone asked to reset the password of your Lorebay account. This link works once, until { $time }. If it wasn't you, ignore this email; your password stays the same.
