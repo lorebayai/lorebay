@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::{ActorChannel, ApprovalValue, Caller, DecisionRequiredParts, Refusal, Write};
+use crate::{
+    ActorChannel, Caller, DecisionRequiredParts, HostApprovalValue, Refusal, RequestText, Write,
+};
 
 pub const CORE_REQUEST_KINDS: &[&str] = &[
     "question",
@@ -155,10 +157,10 @@ pub struct KindReadAsk<'a> {
 pub struct KindDetails {
     /// Rows this reader gets after the request's own.
     #[builder(default = Vec::new())]
-    pub values: Vec<ApprovalValue>,
+    pub values: Vec<HostApprovalValue>,
     /// Says nothing is left to change; only the decider gets it.
     #[builder(default = None)]
-    pub already_holds: Option<String>,
+    pub already_holds: Option<RequestText>,
 }
 
 /// Fresh sign-in step and target shown to confirm a Host request approval.

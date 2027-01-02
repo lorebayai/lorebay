@@ -23,10 +23,11 @@ use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage};
 use super::key::{KeyKind, format_key};
 use super::notification_reads::format_month_day;
 use super::people::people_names;
-use super::person_request_list::{approval_values, show_viewer_role, sponsor_only_views};
+use super::person_request_list::{approval_values, sponsor_only_views};
 use super::request_arrivals::NewArrival;
 use super::short_links::{LinkKind, request_short_link, reserve_link_token};
 use super::space_access::{refusal_space, tenant_space};
+use super::stored_reason::{HostWordsColumn, StoredText};
 use crate::domain::request_routing::next_leads;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entitlements::host_reason_values;
@@ -2070,7 +2071,7 @@ pub(super) async fn open_host_request(
         identity,
         (agent, host_waiter),
         (host_kind, target_kind, target, time),
-        link_token,
+        (link_token, &write.state().settings().catalogs),
     )?;
     let r_id = r.id;
     let r_tenant = r.tenant_id;
@@ -2107,8 +2108,24 @@ fn build_host_request_model(
     identity: &AgentIdentity,
     (agent, host_waiter): (Uuid, Uuid),
     (host_kind, target_kind, target, time): (String, &str, serde_json::Value, DateTimeWithTimeZone),
-    link_token: String,
+    (link_token, catalogs): (String, &Catalogs),
 ) -> Result<space_person_request::Model, AgentMembershipError> {
+    let prompt_message = message!(
+        messages,
+        "core-request-allow-agent-join",
+        agent = Value::Text(identity.name.clone())
+    );
+    let stored_prompt = StoredText::validate(
+        catalogs,
+        "core.request.allow_agent_join",
+        &prompt_message,
+        "action",
+    )
+    .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let host_words = HostWordsColumn::builder()
+        .prompt(Some(stored_prompt))
+        .build()
+        .to_json();
     Ok(space_person_request::Model {
         text_folded: String::new(),
         id: Uuid::now_v7(),
@@ -2139,6 +2156,7 @@ fn build_host_request_model(
         host_kind: Some(host_kind),
         host_target: Some(target),
         host_target_kind: Some(target_kind.into()),
+        host_words,
         operation: None,
         arguments: None,
         opened_for_join: true,
@@ -2158,7 +2176,7 @@ fn build_host_request_model(
         reminded_at: None,
         acknowledged_for: None,
         acknowledged_decision_id: None,
-        prompt: Some(format!("Allow {} to join", identity.name)),
+        prompt: None,
         why: None,
         meanwhile: None,
         if_no_answer_text: None,
@@ -2366,6 +2384,7 @@ fn join_request_model(
         host_kind: None,
         host_target: None,
         host_target_kind: None,
+        host_words: None,
         operation: None,
         arguments: None,
         opened_for_join: false,
@@ -2761,7 +2780,9 @@ async fn keep_shown_role(
         return Ok(());
     }
     let mut values = approval_values(resolved.values.as_ref()).map_err(anyhow::Error::from)?;
-    show_viewer_role(&mut values);
+    for value in values.iter_mut().filter(|value| value.name == "Role") {
+        value.value = SpaceRole::Viewer.label().into();
+    }
     resolved.values = Some(serde_json::to_value(values).map_err(anyhow::Error::from)?);
     update.values = Set(resolved.values.clone());
     Ok(())

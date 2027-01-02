@@ -487,7 +487,7 @@ async fn withdrawn_receipt(
     caller: &Caller,
     (actor, at): (&str, DateTime<Utc>),
 ) -> anyhow::Result<Message> {
-    let name = request_name(parent);
+    let name = request_name(parent, &state.settings().catalogs);
     let label = |place: &str| {
         name.clone().map_or_else(
             || {

@@ -22,6 +22,7 @@ use super::request_arrivals::{NewArrival, queue_withdrawal};
 use super::request_decide::{
     HoldAction, holds_by_deadline, pick_holder_accounts, settle_or_take_back_hold_with,
 };
+use super::request_notifications::request_row_words;
 use super::request_routing::{lock_held_void_entries, pending_departure_requests};
 use super::space_access::tenant_space;
 use super::space_hold::HoldEpisodes;
@@ -108,11 +109,14 @@ pub struct DepartureRequestName {
     pub key: Option<String>,
 }
 
-pub(crate) fn departure_request_name(row: &space_person_request::Model) -> DepartureRequestName {
+pub(crate) fn departure_request_name(
+    row: &space_person_request::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> DepartureRequestName {
     let key = row
         .number
         .map(|number| format_key(KeyKind::Request, number));
-    let title = super::request_notifications::request_row_words(row).unwrap_or_default();
+    let title = request_row_words(row, catalogs).unwrap_or_default();
     DepartureRequestName {
         id: row.id.to_string(),
         title,
@@ -297,7 +301,14 @@ pub async fn agent_departure_reading(
     let tenant = &approver.tenant_id;
     // Settling due holds uses the same instant, so the counts cover what it reopens.
     let now = write.pick_now().await?;
-    let effects = preview_departure(write.transaction(), tenant, input, (approval, now)).await?;
+    let effects = preview_departure(
+        write.transaction(),
+        tenant,
+        input,
+        (approval, now),
+        &write.state().settings().catalogs,
+    )
+    .await?;
     let effects =
         readable_agent_departure_in(write.state(), write.transaction(), approver, effects).await?;
     let mut lines = vec![effects_line(&effects)];
@@ -530,7 +541,8 @@ pub async fn preview_agent_departure(
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
     let now = super::request_decide::live_database_now(transaction).await?;
-    preview_departure(transaction, tenant, input, (None, now)).await
+    let catalogs = lorebay_messages::Catalogs::new(&[&crate::MESSAGES]);
+    preview_departure(transaction, tenant, input, (None, now), &catalogs).await
 }
 
 pub(super) async fn preview_departure(
@@ -538,10 +550,11 @@ pub(super) async fn preview_departure(
     tenant: &str,
     input: &AgentDepartureInput,
     (approval, now): (Option<Uuid>, DateTime<Utc>),
+    catalogs: &lorebay_messages::Catalogs,
 ) -> Result<AgentDeparture, AgentMembershipError> {
     let mut rows = departure_rows(transaction, tenant, input, usize::MAX).await?;
     rows.requests.retain(|row| Some(row.id) != approval);
-    let mut departure = rows.effective_counts(transaction, now).await?;
+    let mut departure = rows.effective_counts(transaction, now, catalogs).await?;
     if disconnects(input) {
         let asker = OutsideParty::Agent(require_stored_id(&input.agent_id)?);
         let outside = pending_outside_requests(transaction, tenant, asker, now).await?;
@@ -750,7 +763,7 @@ async fn apply_departure_with_reasons(
     if input.cause != "space_archived" {
         take_back_departure_holds(write, &mut rows.requests).await?;
     }
-    let mut counts = rows.counts();
+    let mut counts = rows.counts(&write.state().settings().catalogs);
     counts.work_transitions = rows.transitions(&input.cause);
     let canceled = end_tasks(write, tenant, &rows, input, (space_reasons, archive_reason)).await?;
     let reasons = (&input.reason, space_reasons);
@@ -1156,7 +1169,7 @@ async fn end_sponsored(
     let rows = locked_sponsored_rows(write, tenant, person, scope, held).await?;
     rows.open_work_spaces(write).await?;
     let Some(agent) = rows.members.iter().find_map(|row| row.agent_id) else {
-        return Ok(rows.counts());
+        return Ok(rows.counts(&write.state().settings().catalogs));
     };
     let actor = write.caller().map(|caller| caller.person_id.as_str());
     let input = AgentDepartureInput {
@@ -1503,7 +1516,8 @@ pub async fn preview_sponsored_agent_departure(
     )
     .await?;
     let now = super::request_decide::live_database_now(transaction).await?;
-    rows.effective_counts(transaction, now).await
+    let catalogs = lorebay_messages::Catalogs::new(&[&crate::MESSAGES]);
+    rows.effective_counts(transaction, now, &catalogs).await
 }
 
 pub async fn remove_agent(
@@ -1855,7 +1869,7 @@ impl SpaceDeparture {
         space: Uuid,
     ) -> anyhow::Result<ArchivePreview> {
         let now = write.pick_now().await?;
-        let counts = self.rows.counts();
+        let counts = self.rows.counts(&write.state().settings().catalogs);
         let mut requests = self
             .rows
             .requests
@@ -2076,6 +2090,7 @@ impl DepartureRows {
         &self,
         transaction: &DatabaseTransaction,
         now: DateTime<Utc>,
+        catalogs: &lorebay_messages::Catalogs,
     ) -> Result<AgentDeparture, AgentMembershipError> {
         let reopened =
             super::goals::reopened_gates_for_rows(transaction, &self.requests, now).await?;
@@ -2091,14 +2106,18 @@ impl DepartureRows {
             .into_iter()
             .map(|(id, _)| id)
             .collect::<BTreeSet<_>>();
-        Ok(self.counts_for_requests(Some(&pending)))
+        Ok(self.counts_for_requests(Some(&pending), catalogs))
     }
 
-    fn counts(&self) -> AgentDeparture {
-        self.counts_for_requests(None)
+    fn counts(&self, catalogs: &lorebay_messages::Catalogs) -> AgentDeparture {
+        self.counts_for_requests(None, catalogs)
     }
 
-    fn counts_for_requests(&self, pending: Option<&BTreeSet<Uuid>>) -> AgentDeparture {
+    fn counts_for_requests(
+        &self,
+        pending: Option<&BTreeSet<Uuid>>,
+        catalogs: &lorebay_messages::Catalogs,
+    ) -> AgentDeparture {
         let sponsors = self
             .members
             .iter()
@@ -2133,7 +2152,7 @@ impl DepartureRows {
                 .requests
                 .iter()
                 .filter(|row| pending.is_none_or(|ids| ids.contains(&row.id)))
-                .filter_map(request_departure_key)
+                .filter_map(|row| request_departure_key(row, catalogs))
                 .collect(),
             released_goal_keys: self.pursued_goals.iter().map(goal_departure_key).collect(),
             ..AgentDeparture::default()
@@ -2146,9 +2165,12 @@ fn task_departure_key(row: &space_task::Model) -> AgentDepartureKey {
     departure_key(row.id, row.space_id, KeyKind::Task, row.number, &row.title)
 }
 
-fn request_departure_key(row: &space_person_request::Model) -> Option<AgentDepartureKey> {
+fn request_departure_key(
+    row: &space_person_request::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Option<AgentDepartureKey> {
     row.space_id.zip(row.number).map(|(space, number)| {
-        let title = super::request_notifications::request_row_words(row).unwrap_or_default();
+        let title = request_row_words(row, catalogs).unwrap_or_default();
         departure_key(row.id, space, KeyKind::Request, number, &title)
     })
 }
@@ -3430,7 +3452,11 @@ pub(crate) async fn preview_sponsored_agent_departures(
         &rows,
         &withdrawn,
         &tasks,
-        (&mut previews, readable.requests),
+        (
+            &mut previews,
+            readable.requests,
+            &write.state().settings().catalogs,
+        ),
     )
     .await?;
     let mut previews = previews.into_values().collect::<Vec<_>>();
@@ -3573,7 +3599,7 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
         &rows,
         &mut preview,
         &mut previews,
-        (&tasks, &approvals),
+        (&tasks, &approvals, &state.settings().catalogs),
         &visible,
     );
     let visible: Vec<_> = visible.into_iter().collect();
@@ -3745,7 +3771,11 @@ fn count_sponsored_withdrawals(
     rows: &DepartureRows,
     preview: &mut SponsoredDeparturePreview,
     agents: &mut BTreeMap<Uuid, crate::AgentRemovalPreview>,
-    (tasks, approvals): (&BTreeMap<Uuid, Uuid>, &WithdrawalApprovals),
+    (tasks, approvals, catalogs): (
+        &BTreeMap<Uuid, Uuid>,
+        &WithdrawalApprovals,
+        &lorebay_messages::Catalogs,
+    ),
     visible: &BTreeSet<Uuid>,
 ) {
     let members: BTreeMap<_, _> = rows.members.iter().map(|row| (row.id, row)).collect();
@@ -3781,12 +3811,12 @@ fn count_sponsored_withdrawals(
             .or_else(|| attachments.iter().find_map(|member| member.agent_id));
         if let Some(agent) = agent.and_then(|id| agents.get_mut(&id)) {
             agent.requests_withdrawn += 1;
-            if let Some(key) = request_departure_key(request) {
+            if let Some(key) = request_departure_key(request, catalogs) {
                 agent.withdrawn_requests.push(key);
             } else if spaces.iter().all(|id| visible.contains(id)) {
                 agent
                     .outside_withdrawn_requests
-                    .push(departure_request_name(request));
+                    .push(departure_request_name(request, catalogs));
             }
         }
     }
@@ -3850,7 +3880,11 @@ async fn count_departure_requests(
     rows: &DepartureRows,
     withdrawn: &BTreeSet<Uuid>,
     tasks: &BTreeMap<Uuid, Uuid>,
-    (previews, readable): (&mut BTreeMap<Uuid, crate::AgentRemovalPreview>, bool),
+    (previews, readable, catalogs): (
+        &mut BTreeMap<Uuid, crate::AgentRemovalPreview>,
+        bool,
+        &lorebay_messages::Catalogs,
+    ),
 ) -> Result<(), AgentMembershipError> {
     let approvals = AgentApprovalRepository::builder()
         .connection(transaction)
@@ -3866,7 +3900,10 @@ async fn count_departure_requests(
             .and_then(|id| previews.get_mut(&id))
         {
             preview.requests_withdrawn += 1;
-            if let Some(key) = readable.then(|| request_departure_key(request)).flatten() {
+            if let Some(key) = readable
+                .then(|| request_departure_key(request, catalogs))
+                .flatten()
+            {
                 preview.withdrawn_requests.push(key);
             }
         }

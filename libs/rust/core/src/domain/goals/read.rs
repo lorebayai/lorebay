@@ -36,6 +36,7 @@ use crate::domain::space_access::{
     read_operation_allowed,
 };
 use crate::domain::stored::require_stored_id;
+use crate::domain::stored_reason::decode_request_prompt;
 use crate::domain::suggestions::suggestions_for_goal;
 use crate::domain::task_list;
 use crate::domain::task_snapshot;
@@ -545,7 +546,9 @@ fn goal_question(
             .number
             .map(|number| format_key(KeyKind::Request, number))
             .unwrap_or_default(),
-        title: request.prompt.unwrap_or_default(),
+        title: decode_request_prompt(&request, &state.settings().catalogs)
+            .map(|decoded| decoded.text)
+            .unwrap_or_default(),
         short_link: request_short_link(state.settings(), &request.link_token),
     })
 }

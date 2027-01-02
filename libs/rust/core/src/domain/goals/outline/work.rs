@@ -22,6 +22,7 @@ use crate::domain::request_reads::conceals_request_details;
 use crate::domain::space_access::read_operation_allowed;
 use crate::domain::spaces::space_namespace;
 use crate::domain::stored::wire_time;
+use crate::domain::stored_reason::decode_request_prompt;
 use crate::domain::task_list::summaries;
 use crate::domain::task_outline::records::{Target, linked_targets};
 use crate::domain::task_results::{filter_task_files, hydrate_results_for_tasks};
@@ -436,7 +437,13 @@ async fn requests_with_cache(
             continue;
         }
         for chapter in chapters {
-            request_objects(objects, chapter, &row, &request, (shared, read.goal.number));
+            request_objects(
+                objects,
+                chapter,
+                &row,
+                &request,
+                (shared, read.goal.number, &c.state.settings().catalogs),
+            );
         }
     }
     Ok(())
@@ -568,7 +575,7 @@ fn request_objects(
     chapter: &Chapter,
     row: &space_person_request::Model,
     request: &PersonRequest,
-    (shared, goal_number): (bool, i64),
+    (shared, goal_number, catalogs): (bool, i64, &lorebay_messages::Catalogs),
 ) {
     if shared {
         if let Some(key) = &request.details.key {
@@ -589,7 +596,7 @@ fn request_objects(
     }
     if chapter.contains(row.created_at) {
         if chapter.end.is_some() {
-            let event = asked_at_close(chapter, row, request, goal_number);
+            let event = asked_at_close(chapter, row, request, (goal_number, catalogs));
             push(
                 objects,
                 chapter,
@@ -611,7 +618,9 @@ fn request_objects(
             chapter,
             (wire_time(at), row.id),
             if chapter.end.is_some() {
-                Content::Event(Box::new(outcome_at_close(chapter, row, request, at)))
+                Content::Event(Box::new(outcome_at_close(
+                    chapter, row, request, at, catalogs,
+                )))
             } else {
                 Content::Outcome(Box::new(request.clone()))
             },
@@ -623,7 +632,7 @@ fn asked_at_close(
     chapter: &Chapter,
     row: &space_person_request::Model,
     request: &PersonRequest,
-    goal_number: i64,
+    (goal_number, catalogs): (i64, &lorebay_messages::Catalogs),
 ) -> GoalChapterEvent {
     let mut event = GoalChapterEvent {
         kind: "request".into(),
@@ -633,9 +642,8 @@ fn asked_at_close(
         by: match &request.details.asker {
             RequestAsker::Agent { name, .. } | RequestAsker::Person { name, .. } => name.clone(),
         },
-        words: row
-            .prompt
-            .clone()
+        words: decode_request_prompt(row, catalogs)
+            .map(|decoded| decoded.text)
             .filter(|_| row.kind != "achievement")
             .unwrap_or_else(|| {
                 message!(
@@ -667,12 +675,13 @@ fn outcome_at_close(
     row: &space_person_request::Model,
     request: &PersonRequest,
     at: DateTime<FixedOffset>,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> GoalChapterEvent {
     let outcome = request
         .details
         .resolution
         .as_ref()
-        .map_or_else(|| decision_outcome(row), |r| r.outcome.clone());
+        .map_or_else(|| decision_outcome(row, catalogs), |r| r.outcome.clone());
     GoalChapterEvent {
         id: row.id,
         chapter: chapter.number,

@@ -529,6 +529,8 @@ impl ControlOperation for RevokeTokenOperation {
                 short_link: None,
                 path: String::new(),
                 title: row.name,
+                title_code: None,
+                title_values: None,
                 version: Some(1),
             }))
         }

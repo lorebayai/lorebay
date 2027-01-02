@@ -1254,7 +1254,10 @@ pub(crate) async fn preview_departure_handoffs(
     pending: &[space_person_request::Model],
     roster: Vec<member::Model>,
     departing: Uuid,
-    promotions: &BTreeMap<Uuid, Vec<(Uuid, SpaceRole)>>,
+    (promotions, catalogs): (
+        &BTreeMap<Uuid, Vec<(Uuid, SpaceRole)>>,
+        &lorebay_messages::Catalogs,
+    ),
 ) -> anyhow::Result<BTreeMap<Uuid, SpacePassingCounts>> {
     let routing = PreviewRouting::read(transaction, pending).await?;
     let mut rosters = SpaceRosters::new();
@@ -1284,7 +1287,7 @@ pub(crate) async fn preview_departure_handoffs(
             if pass == PlannedHandoff::Withdraw {
                 group
                     .withdrawn_names
-                    .push(super::departure_request_name(row));
+                    .push(super::departure_request_name(row, catalogs));
             }
         }
     }
@@ -1700,6 +1703,7 @@ mod tests {
             host_kind: None,
             host_target: None,
             host_target_kind: None,
+            host_words: None,
             target_version: 1,
             blocking: false,
             words_removed: false,

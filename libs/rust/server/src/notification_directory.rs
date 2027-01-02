@@ -769,7 +769,7 @@ async fn prepare_requests_on(
             request_notifications_in(
                 conn,
                 (directory.policy.as_ref(), &caller),
-                directory.web_base.as_str(),
+                (directory.web_base.as_str(), &directory.catalogs),
                 &request_ids,
             )
             .await?

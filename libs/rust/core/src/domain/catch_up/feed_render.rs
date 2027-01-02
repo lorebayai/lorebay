@@ -44,6 +44,7 @@ use crate::domain::request_not_me::decision_noun;
 use crate::domain::request_notifications::{QuestionKey, question_key};
 use crate::domain::short_links::{LinkKind, request_short_link, short_link};
 use crate::domain::stored::stored_id;
+use crate::domain::stored_reason::decode_request_prompt;
 use crate::domain::task_result_sections::load_deliverables_for_results;
 use crate::domain::{StoredReason, TaskState, is_sent_back};
 use crate::encode_task_id;
@@ -1945,9 +1946,21 @@ impl Records {
             }
         } else {
             match kind {
-                "decision_voided" => self.decision_voided_sentence(row, request, naming),
-                "answer" => self.answer_sentence(row, request, join_action.as_deref(), naming),
-                _ => self.request_opened_sentence(row, request, join_action.as_deref(), naming),
+                "decision_voided" => {
+                    self.decision_voided_sentence(row, request, naming, &settings.catalogs)
+                }
+                "answer" => self.answer_sentence(
+                    row,
+                    request,
+                    (join_action.as_deref(), naming),
+                    &settings.catalogs,
+                ),
+                _ => self.request_opened_sentence(
+                    row,
+                    request,
+                    (join_action.as_deref(), naming),
+                    &settings.catalogs,
+                ),
             }
         };
         Some((kind, words, named_agent))
@@ -2004,8 +2017,8 @@ impl Records {
         &self,
         row: &change::Model,
         request: &request::Model,
-        join_action: Option<&str>,
-        naming: TaskNaming,
+        (join_action, naming): (Option<&str>, TaskNaming),
+        catalogs: &lorebay_messages::Catalogs,
     ) -> String {
         let suffix = if request_blocking(request) {
             " · Blocking"
@@ -2018,9 +2031,10 @@ impl Records {
                 None => format!("Asked for approval{suffix}"),
             };
         }
-        let prompt = request
-            .prompt
-            .as_deref()
+        let decoded_prompt = decode_request_prompt(request, catalogs);
+        let prompt = decoded_prompt
+            .as_ref()
+            .map(|decoded| decoded.text.as_str())
             .filter(|text| !text.trim().is_empty());
         if request.kind == "knowledge" {
             return self.proposal_opened_sentence(row, suffix);
@@ -2161,13 +2175,14 @@ impl Records {
         &self,
         row: &change::Model,
         request: &request::Model,
-        join_action: Option<&str>,
-        naming: TaskNaming,
+        (join_action, naming): (Option<&str>, TaskNaming),
+        catalogs: &lorebay_messages::Catalogs,
     ) -> String {
-        let answer = self.answer(row, request);
-        let prompt = request
-            .prompt
-            .as_deref()
+        let answer = self.answer(row, request, catalogs);
+        let decoded_prompt = decode_request_prompt(request, catalogs);
+        let prompt = decoded_prompt
+            .as_ref()
+            .map(|decoded| decoded.text.as_str())
             .filter(|text| !text.trim().is_empty());
         match request.kind.as_str() {
             "question" | "blocked_goal" => match prompt {
@@ -2193,7 +2208,7 @@ impl Records {
                 Some(action) => format!("{answer} {action}"),
                 None => format!("{answer} a request"),
             },
-            "approval" => self.approval_answer_sentence(row, request, prompt),
+            "approval" => self.approval_answer_sentence(row, request, prompt, catalogs),
             "goal_proposal" => self.goal_proposal_answer_sentence(row, request, &answer),
             _ => self.default_answer_sentence(request, &answer, prompt),
         }
@@ -2250,8 +2265,9 @@ impl Records {
         row: &change::Model,
         request: &request::Model,
         prompt: Option<&str>,
+        catalogs: &lorebay_messages::Catalogs,
     ) -> String {
-        let (verdict, words) = self.request_answer(row, request);
+        let (verdict, words) = self.request_answer(row, request, catalogs);
         let words = words.filter(|text| !text.trim().is_empty());
         match (prompt, words) {
             (Some(prompt), Some(words)) => message!(
@@ -2351,6 +2367,7 @@ impl Records {
         row: &change::Model,
         request: &request::Model,
         naming: TaskNaming,
+        catalogs: &lorebay_messages::Catalogs,
     ) -> String {
         let operation = stored_decision(row)
             .and_then(|id| self.relays_by_decision.get(&id))
@@ -2362,9 +2379,10 @@ impl Records {
         let knowledge_title = (request.kind == "knowledge")
             .then(|| self.proposal_title(row, request))
             .flatten();
-        let prompt = request
-            .prompt
-            .as_deref()
+        let decoded_prompt = decode_request_prompt(request, catalogs);
+        let prompt = decoded_prompt
+            .as_ref()
+            .map(|decoded| decoded.text.as_str())
             .filter(|text| !text.trim().is_empty());
         let title = if request.kind == "knowledge" {
             knowledge_title.as_deref()
@@ -2423,7 +2441,12 @@ impl Records {
         Some((knowledge_id, relay.and_then(|relay| relay.version)))
     }
 
-    fn answer(&self, row: &change::Model, request: &request::Model) -> String {
+    fn answer(
+        &self,
+        row: &change::Model,
+        request: &request::Model,
+        catalogs: &lorebay_messages::Catalogs,
+    ) -> String {
         let decision = stored_decision(row);
         let proposal = decision.and_then(|id| {
             self.proposals_by_decision
@@ -2446,7 +2469,7 @@ impl Records {
                 .flatten();
             return knowledge_decision_outcome(&proposal.status, reason.as_deref()).1;
         }
-        let (label, words) = self.request_answer(row, request);
+        let (label, words) = self.request_answer(row, request, catalogs);
         words.unwrap_or(label)
     }
 
@@ -2454,6 +2477,7 @@ impl Records {
         &self,
         row: &change::Model,
         request: &request::Model,
+        catalogs: &lorebay_messages::Catalogs,
     ) -> (String, Option<String>) {
         stored_decision(row)
             .filter(|id| request.decision_id != Some(*id))
@@ -2462,8 +2486,13 @@ impl Records {
                 relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
             })
             .map_or_else(
-                || (decision_label(request).to_owned(), own_words(request)),
-                |relay| (relay_outcome(request, relay), None),
+                || {
+                    (
+                        decision_label(request).to_owned(),
+                        own_words(request, catalogs),
+                    )
+                },
+                |relay| (relay_outcome(request, relay, catalogs), None),
             )
     }
 }

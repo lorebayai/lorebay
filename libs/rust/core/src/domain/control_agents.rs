@@ -297,6 +297,8 @@ impl ControlOperation for RemoveAgent {
                     member.agent_name.as_deref().unwrap_or_default(),
                     sponsor,
                 ),
+                title_code: None,
+                title_values: None,
                 version: Some(1),
             }))
         }

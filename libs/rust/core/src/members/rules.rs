@@ -1502,7 +1502,7 @@ async fn verify_agent_viewer_confirmation(
         .map_err(agent_member_error)?;
     let now = write.pick_now().await?;
     let effects = rows
-        .effective_counts(write.transaction(), now)
+        .effective_counts(write.transaction(), now, &write.state().settings().catalogs)
         .await
         .map_err(agent_member_error)?;
     let preview =

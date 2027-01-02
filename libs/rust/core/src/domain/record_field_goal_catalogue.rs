@@ -11,12 +11,10 @@ use uuid::Uuid;
 
 use super::goals::{Draft, GoalText, GoalTextPart, GoalUpdateVerification};
 use super::operator_record::OperatorRecord;
-use super::person_request_list::RequestOption;
 use super::record_field_catalogue::{
     DraftTarget, FieldColumn, FieldRows, FieldTable, JsonTarget, RowKey, SelectedField,
     parse_number, select,
 };
-use super::request_ask::ApprovalValue;
 use crate::entity::{
     space_goal as goal, space_goal_check as goal_check, space_goal_plan as plan,
     space_goal_proposal_version as proposal_version, space_goal_pursuit as pursuit,
@@ -94,26 +92,32 @@ pub(super) fn rewrite_json_target(
             Ok(Some(serde_json::to_value(items)?))
         }
         JsonTarget::RequestOption(index) => {
-            let mut items: Vec<RequestOption> = serde_json::from_value(value)?;
-            let Some(item) = items.get_mut(*index) else {
+            let mut items: Vec<Value> = serde_json::from_value(value)?;
+            let Some(item) = items.get_mut(*index).and_then(Value::as_object_mut) else {
                 return Ok(None);
             };
-            if item.label.is_empty() {
+            let Some(existing) = item.get("label").and_then(Value::as_str) else {
+                return Ok(None);
+            };
+            if existing.is_empty() {
                 return Ok(None);
             }
-            item.label = text.to_owned();
-            Ok(Some(serde_json::to_value(items)?))
+            item.insert("label".into(), Value::String(text.to_owned()));
+            Ok(Some(Value::Array(items)))
         }
         JsonTarget::ApprovalValue(index) => {
-            let mut items: Vec<ApprovalValue> = serde_json::from_value(value)?;
-            let Some(item) = items.get_mut(*index) else {
+            let mut items: Vec<Value> = serde_json::from_value(value)?;
+            let Some(item) = items.get_mut(*index).and_then(Value::as_object_mut) else {
                 return Ok(None);
             };
-            if item.value.is_empty() {
+            let Some(existing) = item.get("value").and_then(Value::as_str) else {
+                return Ok(None);
+            };
+            if existing.is_empty() {
                 return Ok(None);
             }
-            item.value = text.to_owned();
-            Ok(Some(serde_json::to_value(items)?))
+            item.insert("value".into(), Value::String(text.to_owned()));
+            Ok(Some(Value::Array(items)))
         }
         JsonTarget::ProposalDraft(draft_target) => rewrite_draft(value, draft_target, text),
         JsonTarget::AchievementEvidence {
@@ -962,9 +966,13 @@ async fn select_request_field(
         ["options", n, "label"] => {
             let index = usize::try_from(parse_number(n)? - 1).context("invalid option index")?;
             let raw = row.options.as_ref().context("nothing to erase")?;
-            let items: Vec<RequestOption> = serde_json::from_value(raw.clone())?;
-            let item = items.get(index).context("nothing to erase")?;
-            ensure!(!item.label.is_empty(), "nothing to erase");
+            let items: Vec<Value> = serde_json::from_value(raw.clone())?;
+            let label = items
+                .get(index)
+                .and_then(|item| item.get("label"))
+                .and_then(Value::as_str)
+                .context("nothing to erase")?;
+            ensure!(!label.is_empty(), "nothing to erase");
             Ok(SelectedField {
                 rows: FieldRows::builder()
                     .table(FieldTable::Request)
@@ -1062,11 +1070,15 @@ fn select_request_approval_value(
         (FieldColumn::Details, row.details.as_ref())
     };
     let raw = raw.context("nothing to erase")?;
-    let Ok(items) = serde_json::from_value::<Vec<ApprovalValue>>(raw.clone()) else {
+    let Ok(items) = serde_json::from_value::<Vec<Value>>(raw.clone()) else {
         bail!("nothing to erase");
     };
-    let item = items.get(index).context("nothing to erase")?;
-    ensure!(!item.value.is_empty(), "nothing to erase");
+    let val = items
+        .get(index)
+        .and_then(|item| item.get("value"))
+        .and_then(Value::as_str)
+        .context("nothing to erase")?;
+    ensure!(!val.is_empty(), "nothing to erase");
     Ok(SelectedField {
         rows: FieldRows::builder()
             .table(FieldTable::Request)

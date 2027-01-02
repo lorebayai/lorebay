@@ -1400,6 +1400,7 @@ pub(super) fn new_request_model(
         host_kind: None,
         host_target: None,
         host_target_kind: None,
+        host_words: None,
     }
 }
 

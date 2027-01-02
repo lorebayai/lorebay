@@ -373,6 +373,12 @@ pub(crate) struct PersonRequestEntryResponse {
     #[serde(skip_serializing_if = "String::is_empty")]
     path: String,
     title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    title_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    title_values: Option<serde_json::Map<String, serde_json::Value>>,
     #[schema(required = true)]
     version: Option<i64>,
 }
@@ -537,6 +543,12 @@ pub(crate) struct PersonRequestListItemResponse {
     words: Option<RequestWords>,
     #[schema(required = true)]
     already_holds: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    already_holds_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    already_holds_values: Option<serde_json::Map<String, serde_json::Value>>,
     #[schema(required = true)]
     resolution: Option<RequestResolution>,
     #[schema(required = true)]
@@ -1048,6 +1060,8 @@ impl From<PersonRequestEntry> for PersonRequestEntryResponse {
             short_link: entry.short_link,
             path: entry.path,
             title: entry.title,
+            title_code: entry.title_code,
+            title_values: entry.title_values,
             version: entry.version,
         }
     }
@@ -1257,6 +1271,8 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             deciders: item.deciders,
             words: item.words,
             already_holds: item.already_holds,
+            already_holds_code: item.already_holds_code,
+            already_holds_values: item.already_holds_values,
             resolution: item.resolution,
             hold: item.hold,
             receipts: item.receipts,

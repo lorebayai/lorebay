@@ -22,6 +22,7 @@ use super::request_notifications::{TargetNames, target_names};
 use super::space_access::readable_space_roles;
 use super::spaces::space_address;
 use super::stored::require_stored_id;
+use super::stored_reason::decode_host_target;
 use crate::entity::{
     event, space_goal, space_person as person, space_person_request as request, space_task,
     space_tenant as tenant,
@@ -29,8 +30,8 @@ use crate::entity::{
 use crate::events::{REQUEST_ASKER, REQUEST_RESOLVED};
 use crate::repository::{GoalRepository, PersonRepository, TaskRepository};
 use crate::{
-    Actor, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, HostTarget,
-    InboxSpace, LibrarySettings, Refs, TargetKind, namespace_slugs_in,
+    Actor, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, InboxSpace,
+    LibrarySettings, Refs, TargetKind, namespace_slugs_in,
 };
 
 /// The goal a recorded answer offered.
@@ -137,7 +138,7 @@ pub async fn read_decisions_in(
         return Ok(relayed);
     };
     for (event, read) in build_reads(
-        (tenant_id, &caller.tenant_id, web_base),
+        (tenant_id, &caller.tenant_id, web_base, &settings.catalogs),
         open,
         &places,
         &targets,
@@ -459,7 +460,7 @@ async fn load_people(
 }
 
 fn build_reads(
-    (tenant_id, tenant_str, web_base): (Uuid, &str, &Url),
+    (tenant_id, tenant_str, web_base, catalogs): (Uuid, &str, &Url, &lorebay_messages::Catalogs),
     open: HashMap<Uuid, (CandidateEvent, request::Model)>,
     places: &HashMap<Uuid, InboxSpace>,
     targets: &ReadTargets,
@@ -474,7 +475,7 @@ fn build_reads(
                 decision_from_operation(&event.operation)
             };
             let words = same_decision
-                .then(|| own_words(&row))
+                .then(|| own_words(&row, catalogs))
                 .flatten()
                 .filter(|text| !text.trim().is_empty());
             let decided_at = if same_decision {
@@ -483,7 +484,7 @@ fn build_reads(
                 None
             }
             .or(Some(event.occurred_at));
-            let (target_key, target_title) = resolve_target(&row, targets);
+            let (target_key, target_title) = resolve_target(&row, targets, catalogs);
             let link = decision_link(&row, (&targets.namespace, tenant_str, web_base), places);
             let mut names = BTreeMap::new();
             if let Some(space_id) = row.space_id
@@ -544,11 +545,13 @@ fn decision_from_operation(operation: &str) -> Option<String> {
     }
 }
 
-fn resolve_target(row: &request::Model, targets: &ReadTargets) -> (Option<String>, Option<String>) {
+fn resolve_target(
+    row: &request::Model,
+    targets: &ReadTargets,
+    catalogs: &lorebay_messages::Catalogs,
+) -> (Option<String>, Option<String>) {
     if let Some(value) = &row.host_target {
-        let title = serde_json::from_value::<HostTarget>(value.clone())
-            .ok()
-            .map(|target| target.title);
+        let title = decode_host_target(value, catalogs).map(|target| target.title);
         return (None, title);
     }
     if let Some(id) = row.goal_id

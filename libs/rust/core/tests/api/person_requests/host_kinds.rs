@@ -6,23 +6,24 @@ use chrono::Utc;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentDepartureInput, AgentListFactsRequest, AgentMembershipEffect,
-    AgentMembershipError, AllowAll, Allowance, ApprovalValue, ApproveRequestOutcome, AskApproval,
-    AskHostRequest, AskQuestionOption, AskedRequest, CallContext, CallTarget, Caller, CallerError,
-    CallerPolicy, CreatedTask, DecisionRequiredParts, ExportScope, HostReason, HostRequestKind,
-    HostRequestWords, HostTarget, KindDecision, KindDecisionAsk, KindDetails, KindFreshSignIn,
-    KindOperation, KindReadAsk, LibraryState, OrgRole, PageOptions, PersonRequestError,
-    PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget, Refusal,
-    RefusalKind, RequestAnswer, RequestApproval, RequestDecline, RequestForm, RequestKinds,
-    RouteAsk, SpaceRole, StoredReason, TaskTextError, WaitingRequestFilters, Write, WriteOperation,
-    add_space_member, answer_request, approve_request, approve_request_in_namespace, ask_approval,
-    ask_request, decline_request, end_agent_work, list_arrivals, list_person_requests,
-    list_waiting_requests, load_agent_list_facts, lock_tenant_for_person_change,
-    preview_agent_departure, preview_person_departure, read_person_request,
-    read_person_request_by_id, remove_agent, withdraw_host_request, withdraw_person_request,
+    AgentMembershipError, AllowAll, Allowance, ApproveRequestOutcome, AskApproval, AskHostRequest,
+    AskHostTarget, AskedRequest, CallContext, CallTarget, Caller, CallerError, CallerPolicy,
+    CreatedTask, DecisionRequiredParts, ExportScope, HostApprovalValue, HostIfNoAnswer,
+    HostQuestionOption, HostReason, HostRequestKind, HostRequestWords, KindDecision,
+    KindDecisionAsk, KindDetails, KindFreshSignIn, KindOperation, KindReadAsk, LibraryState,
+    OrgRole, PageOptions, PersonRequestError, PersonRequestFilters, PersonRequestListItem,
+    PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind, RequestAnswer, RequestApproval,
+    RequestDecline, RequestForm, RequestKinds, RequestText, RouteAsk, SpaceRole, StoredReason,
+    TaskTextError, WaitingRequestFilters, Write, WriteOperation, add_space_member, answer_request,
+    approve_request, approve_request_in_namespace, ask_approval, ask_request, decline_request,
+    end_agent_work, list_arrivals, list_person_requests, list_waiting_requests,
+    load_agent_list_facts, lock_tenant_for_person_change, preview_agent_departure,
+    preview_person_departure, read_person_request, read_person_request_by_id, remove_agent,
+    withdraw_host_request, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::{Message, Value as MessageValue, message};
-use sea_orm::sea_query::{Alias, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -110,7 +111,7 @@ impl HostRequestKind for HostKind {
         Box::pin(async move {
             Ok(self.people.then(|| {
                 let row = |name: &str, value: &str| {
-                    ApprovalValue::builder().name(name).value(value).build()
+                    HostApprovalValue::builder().name(name).value(value).build()
                 };
                 let mut values = vec![row("Email", "kim@example.com")];
                 if !read.reader.is_agent() {
@@ -118,7 +119,7 @@ impl HostRequestKind for HostKind {
                 }
                 KindDetails::builder()
                     .values(values)
-                    .already_holds(Some("Kim has already joined.".to_owned()))
+                    .already_holds(Some(RequestText::plain("Kim has already joined.")))
                     .build()
             }))
         })
@@ -279,13 +280,11 @@ fn registered_kind(fixture: &Fixture, kind: HostKind, gates: Gates) -> (LibraryS
     let counts = kind.counts.clone();
     let kinds: Vec<Arc<dyn HostRequestKind>> = vec![Arc::new(kind)];
     let request_kinds = RequestKinds::from(kinds);
-    (
-        fixture.state_with(Gates {
-            request_kinds,
-            ..gates
-        }),
-        counts,
-    )
+    let state = fixture.state_with(Gates {
+        request_kinds,
+        ..gates
+    });
+    (state, counts)
 }
 
 fn input(to: &Caller, form: RequestForm) -> AskHostRequest {
@@ -293,7 +292,7 @@ fn input(to: &Caller, form: RequestForm) -> AskHostRequest {
         kind: "ref.vendor_check".into(),
         space: Some(SPACE.into()),
         to: to.person_id.clone(),
-        target: Some(HostTarget {
+        target: Some(AskHostTarget {
             kind: "vendor".into(),
             id: "vendor-42".into(),
             title: "Vendor 42".into(),
@@ -306,7 +305,7 @@ fn input(to: &Caller, form: RequestForm) -> AskHostRequest {
             },
             RequestForm::Question => HostRequestWords::Question {
                 question: "Which vendor?".into(),
-                options: vec![AskQuestionOption {
+                options: vec![HostQuestionOption {
                     label: "Vendor 42".into(),
                     recommended: true,
                 }],
@@ -692,7 +691,7 @@ async fn assert_resolved_agent_target_filtering(
     state: &LibraryState,
 ) -> anyhow::Result<()> {
     let mut request = input(&fixture.person, RequestForm::Approval);
-    request.target = Some(HostTarget {
+    request.target = Some(AskHostTarget {
         kind: "agent".into(),
         id: "vendor-42".into(),
         title: "Agent worker".into(),
@@ -757,9 +756,11 @@ async fn decides_task_linked_at_result_v2(
     let details = serde_json::to_value(read.details)?;
     let advertised = details["target"]["version"].as_i64().unwrap();
     assert_eq!(advertised, 1);
-    assert_eq!(
-        details["decisions"][0]["bound"],
-        json!({"version": advertised})
+    assert_eq!(details["decisions"][0]["bound"]["version"], advertised);
+    assert!(
+        details["decisions"][0]["bound"]["preview"]
+            .as_str()
+            .is_some_and(|preview| !preview.is_empty())
     );
     change_result(fixture, &task, "Third result").await?;
     assert_eq!(
@@ -1354,4 +1355,554 @@ async fn assert_withdrawn_alone(
     let events = wait_for_events(&fixture.database, 1, withdrawn).await?;
     assert_eq!(events.iter().filter(|event| withdrawn(event)).count(), 1);
     Ok(())
+}
+
+mod host_v1_messages {
+    use lorebay_messages::{Catalog, File};
+    pub const FILES: &[File] = &[File::new(
+        "en",
+        "host",
+        "host-action = Allow vendor { $vendor }\n\
+         host-value-name = Vendor scope\n\
+         host-value-text = Read only { $scope }\n\
+         host-meanwhile = Wait for { $vendor }\n\
+         host-target = Partner { $vendor }\n\
+         host-question = Pick { $vendor } option?\n\
+         host-option = Option { $choice }\n\
+         host-why = Needed for { $vendor }\n\
+         host-fallback = Default to { $choice }\n",
+    )];
+    pub static MESSAGES: Catalog = Catalog::new(FILES);
+}
+
+mod host_v2_messages {
+    use lorebay_messages::{Catalog, File};
+    pub const FILES: &[File] = &[File::new(
+        "en",
+        "host",
+        "host-action = Permit partner { $vendor } now\n\
+         host-value-name = Vendor scope\n\
+         host-value-text = Read only { $scope }\n\
+         host-meanwhile = Wait for { $vendor }\n\
+         host-target = Partner { $vendor }\n\
+         host-question = Pick { $vendor } option?\n\
+         host-option = Option { $choice }\n\
+         host-why = Needed for { $vendor }\n\
+         host-fallback = Default to { $choice }\n",
+    )];
+    pub static MESSAGES: Catalog = Catalog::new(FILES);
+}
+
+fn host_catalog_state(
+    fixture: &Fixture,
+    form: RequestForm,
+    catalog: &'static lorebay_messages::Catalog,
+) -> LibraryState {
+    let catalogs = Arc::new(lorebay_messages::Catalogs::new(&[
+        &lorebay_problem::MESSAGES,
+        &lorebay_http::MESSAGES,
+        &lorebay_core::MESSAGES,
+        &messages::MESSAGES,
+        catalog,
+    ]));
+    registered_with(
+        fixture,
+        form,
+        Gates {
+            catalogs: Some(catalogs),
+            ..Gates::default()
+        },
+    )
+    .0
+}
+
+async fn request_row_json(fixture: &Fixture, id: &str) -> anyhow::Result<sea_orm::QueryResult> {
+    let id = Uuid::parse_str(id)?;
+    let query = Query::select()
+        .columns([
+            Alias::new("prompt"),
+            Alias::new("why"),
+            Alias::new("meanwhile"),
+            Alias::new("if_no_answer_text"),
+            Alias::new("host_words"),
+            Alias::new("host_target"),
+            Alias::new("options"),
+            Alias::new("values"),
+        ])
+        .from(Alias::new("space_person_request"))
+        .and_where(Expr::col(Alias::new("id")).eq(id))
+        .to_owned();
+    let row = fixture
+        .database
+        .query_one(&query)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("missing request row"))?;
+    Ok(row)
+}
+
+fn coded_approval_input(to: &Caller) -> AskHostRequest {
+    let text = |value: &str| MessageValue::Text(value.to_owned());
+    AskHostRequest {
+        kind: "ref.vendor_check".into(),
+        space: Some(SPACE.into()),
+        to: to.person_id.clone(),
+        target: Some(AskHostTarget {
+            kind: "vendor".into(),
+            id: "vendor-42".into(),
+            title: RequestText::coded(
+                "host.target",
+                message!(host_v1_messages, "host-target", vendor = text("Acme")),
+            ),
+        }),
+        words: HostRequestWords::Approval {
+            action: RequestText::coded(
+                "host.action",
+                message!(host_v1_messages, "host-action", vendor = text("Acme")),
+            ),
+            values: vec![
+                HostApprovalValue::builder()
+                    .name(RequestText::coded(
+                        "host.value_name",
+                        message!(host_v1_messages, "host-value-name"),
+                    ))
+                    .value(RequestText::coded(
+                        "host.value_text",
+                        message!(host_v1_messages, "host-value-text", scope = text("docs")),
+                    ))
+                    .build(),
+                HostApprovalValue::builder()
+                    .name(RequestText::plain("Note"))
+                    .value(RequestText::plain("Person typed note"))
+                    .build(),
+            ],
+            meanwhile: Some(RequestText::coded(
+                "host.meanwhile",
+                message!(host_v1_messages, "host-meanwhile", vendor = text("Acme")),
+            )),
+        },
+        task_id: None,
+        blocking: None,
+    }
+}
+
+#[tokio::test]
+async fn ask_request_stores_coded_approval_and_target_without_english() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let state = host_catalog_state(fixture, RequestForm::Approval, &host_v1_messages::MESSAGES);
+        let asked = ask(
+            &state,
+            &fixture.agent,
+            coded_approval_input(&fixture.person),
+        )
+        .await
+        .unwrap();
+        let id = asked.request.details.id.clone();
+        let row = request_row_json(fixture, &id).await.unwrap();
+        assert!(
+            row.try_get::<Option<String>>("", "prompt")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            row.try_get::<Option<String>>("", "meanwhile")
+                .unwrap()
+                .is_none()
+        );
+        let host_words: Value = row.try_get("", "host_words").unwrap();
+        assert_eq!(host_words["prompt"]["code"], "host.action");
+        assert!(!host_words.to_string().contains("Allow vendor"));
+        let target: Value = row.try_get("", "host_target").unwrap();
+        assert!(target.get("title").is_none());
+        assert_eq!(target["title_code"], "host.target");
+        let read = read_person_request(&state, &fixture.person, SPACE, &id)
+            .await
+            .unwrap();
+        let details = serde_json::to_value(read.details).unwrap();
+        assert_eq!(details["words"]["action"], "Allow vendor Acme");
+        assert_eq!(details["words"]["action_code"], "host.action");
+        assert_eq!(
+            details["words"]["values"][0]["name_code"],
+            "host.value_name"
+        );
+        assert_eq!(
+            details["words"]["values"][0]["value_code"],
+            "host.value_text"
+        );
+        assert_eq!(details["words"]["values"][1]["value"], "Person typed note");
+        assert!(details["words"]["values"][1].get("value_code").is_none());
+        assert_eq!(details["target"]["title_code"], "host.target");
+        assert!(
+            details["decisions"][0]["bound"]["preview"]
+                .as_str()
+                .is_some()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ask_request_stores_coded_question_fields_without_english() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let state = host_catalog_state(fixture, RequestForm::Question, &host_v1_messages::MESSAGES);
+        let text = |value: &str| MessageValue::Text(value.to_owned());
+        let input = AskHostRequest {
+            kind: "ref.vendor_check".into(),
+            space: Some(SPACE.into()),
+            to: fixture.person.person_id.clone(),
+            target: None,
+            words: HostRequestWords::Question {
+                question: RequestText::coded(
+                    "host.question",
+                    message!(host_v1_messages, "host-question", vendor = text("Acme")),
+                ),
+                options: vec![
+                    HostQuestionOption::builder()
+                        .label(RequestText::coded(
+                            "host.option",
+                            message!(host_v1_messages, "host-option", choice = text("A")),
+                        ))
+                        .recommended(true)
+                        .build(),
+                    HostQuestionOption::builder()
+                        .label(RequestText::coded(
+                            "host.option",
+                            message!(host_v1_messages, "host-option", choice = text("B")),
+                        ))
+                        .build(),
+                ],
+                why: Some(RequestText::coded(
+                    "host.why",
+                    message!(host_v1_messages, "host-why", vendor = text("Acme")),
+                )),
+                meanwhile: Some(RequestText::coded(
+                    "host.meanwhile",
+                    message!(host_v1_messages, "host-meanwhile", vendor = text("Acme")),
+                )),
+                if_no_answer: Some(HostIfNoAnswer {
+                    text: RequestText::coded(
+                        "host.fallback",
+                        message!(host_v1_messages, "host-fallback", choice = text("A")),
+                    ),
+                    by: lorebay_http::ApiTime(Utc::now() + chrono::Duration::hours(1)),
+                }),
+            },
+            task_id: None,
+            blocking: None,
+        };
+        let asked = ask(&state, &fixture.agent, input).await.unwrap();
+        let id = asked.request.details.id.clone();
+        let row = request_row_json(fixture, &id).await.unwrap();
+        for col in ["prompt", "why", "meanwhile", "if_no_answer_text"] {
+            assert!(row.try_get::<Option<String>>("", col).unwrap().is_none());
+        }
+        let options: Value = row.try_get("", "options").unwrap();
+        assert!(options[0].get("label").is_none());
+        assert_eq!(options[0]["label_code"], "host.option");
+        let read = read_person_request(&state, &fixture.person, SPACE, &id)
+            .await
+            .unwrap();
+        let details = serde_json::to_value(read.details).unwrap();
+        assert_eq!(details["words"]["question_code"], "host.question");
+        assert_eq!(details["words"]["why_code"], "host.why");
+        assert_eq!(details["words"]["meanwhile_code"], "host.meanwhile");
+        assert_eq!(
+            details["words"]["if_no_answer"]["text_code"],
+            "host.fallback"
+        );
+        assert_eq!(details["words"]["options"][0]["label_code"], "host.option");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ask_request_refuses_unregistered_host_message_code() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let state = host_catalog_state(fixture, RequestForm::Approval, &host_v1_messages::MESSAGES);
+        let bad = |code: &str, msg: Message| AskHostRequest {
+            kind: "ref.vendor_check".into(),
+            space: Some(SPACE.into()),
+            to: fixture.person.person_id.clone(),
+            target: None,
+            words: HostRequestWords::Approval {
+                action: RequestText::coded(code, msg),
+                values: Vec::new(),
+                meanwhile: None,
+            },
+            task_id: None,
+            blocking: None,
+        };
+        let invalid_code = ask(
+            &state,
+            &fixture.agent,
+            bad("INVALID", message!(host_v1_messages, "host-value-name")),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid_code.code(), "validation.failed");
+        let unknown_code = ask(
+            &state,
+            &fixture.agent,
+            bad(
+                "host.missing",
+                message!(host_v1_messages, "host-value-name"),
+            ),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unknown_code.code(), "validation.failed");
+        let listed = list_person_requests(
+            &state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(None, None, PageSizes::default()).unwrap(),
+            PersonRequestFilters::new(None, None).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(listed.items.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn approve_request_checks_host_preview_digest_and_ignores_language() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let state_v1 =
+            host_catalog_state(fixture, RequestForm::Approval, &host_v1_messages::MESSAGES);
+        let state_v2 =
+            host_catalog_state(fixture, RequestForm::Approval, &host_v2_messages::MESSAGES);
+        let asked = ask(
+            &state_v1,
+            &fixture.agent,
+            coded_approval_input(&fixture.person),
+        )
+        .await
+        .unwrap();
+        let id = asked.request.details.id.clone();
+        let details_v1 = serde_json::to_value(
+            read_person_request(&state_v1, &fixture.person, SPACE, &id)
+                .await
+                .unwrap()
+                .details,
+        )
+        .unwrap();
+        let preview_v1 = details_v1["decisions"][0]["bound"]["preview"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let details_v2 = serde_json::to_value(
+            read_person_request(&state_v2, &fixture.person, SPACE, &id)
+                .await
+                .unwrap()
+                .details,
+        )
+        .unwrap();
+        assert_eq!(details_v2["words"]["action"], "Permit partner Acme now");
+        let stale = state_v2
+            .run_write(async |write| {
+                approve_request(
+                    write,
+                    &browser(&fixture.person),
+                    SPACE,
+                    &id,
+                    RequestApproval {
+                        preview: Some("0000000000000000".into()),
+                        ..RequestApproval::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(stale.code(), "request.preview_changed");
+        let ok = state_v2
+            .run_write(async |write| {
+                approve_request(
+                    write,
+                    &browser(&fixture.person),
+                    SPACE,
+                    &id,
+                    RequestApproval {
+                        preview: Some(preview_v1),
+                        ..RequestApproval::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert!(matches!(ok, ApproveRequestOutcome::Done(_)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ask_request_keeps_plain_words_verbatim() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let (state, _) = registered(fixture, RequestForm::Approval);
+        let asked = ask(
+            &state,
+            &fixture.agent,
+            input(&fixture.person, RequestForm::Approval),
+        )
+        .await
+        .unwrap();
+        let id = asked.request.details.id.clone();
+        let row = request_row_json(fixture, &id).await.unwrap();
+        assert_eq!(
+            row.try_get::<Option<String>>("", "prompt")
+                .unwrap()
+                .as_deref(),
+            Some("Use this vendor")
+        );
+        assert!(
+            row.try_get::<Option<Value>>("", "host_words")
+                .unwrap()
+                .is_none()
+        );
+        let read = read_person_request(&state, &fixture.person, SPACE, &id)
+            .await
+            .unwrap();
+        let details = serde_json::to_value(read.details).unwrap();
+        assert!(details["words"].get("action_code").is_none());
+        assert!(details["target"].get("title_code").is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn personal_token_hold_and_org_join_store_coded_prompt() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let held = lorebay_core::HeldJoin {
+            kind: "ref.vendor_check".into(),
+            code: "test.held_join",
+            line: message!(messages, "test-held-join"),
+            request: None,
+        };
+        struct JoinHoldPolicy(lorebay_core::HeldJoin);
+        impl CallerPolicy for JoinHoldPolicy {
+            fn permissions<'a>(
+                &'a self,
+                tx: &'a DatabaseTransaction,
+                caller: &'a Caller,
+            ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+                AllowAll.permissions(tx, caller)
+            }
+            fn allow<'a>(
+                &'a self,
+                _tx: &'a DatabaseTransaction,
+                call: &'a CallContext<'a>,
+            ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+                let held = self.0.clone();
+                Box::pin(async move {
+                    Ok(match call.target {
+                        CallTarget::AgentJoin { .. } if call.new_agent => Allowance::Hold(held),
+                        _ => Allowance::Allowed,
+                    })
+                })
+            }
+        }
+        let (state, _) = registered_with(
+            fixture,
+            RequestForm::Approval,
+            Gates {
+                caller_policy: Some(Arc::new(JoinHoldPolicy(held.clone()))),
+                ..Gates::default()
+            },
+        );
+        let token = lorebay_core::TokenIdentity::builder()
+            .id(Uuid::now_v7().to_string())
+            .name("Deploy token")
+            .space(None)
+            .can(lorebay_core::TokenGrant::Read)
+            .build();
+        let token_req_id = state
+            .run_write(async |write| {
+                write
+                    .begin_operation(
+                        &fixture.person,
+                        WriteOperation::AskApproval,
+                        CallTarget::None,
+                    )
+                    .await??;
+                lorebay_core::hold_personal_token(write, &fixture.person, &token, &held).await
+            })
+            .await
+            .unwrap();
+        let row = request_row_json(fixture, &token_req_id.to_string())
+            .await
+            .unwrap();
+        assert!(
+            row.try_get::<Option<String>>("", "prompt")
+                .unwrap()
+                .is_none()
+        );
+        let host_words: Value = row.try_get("", "host_words").unwrap();
+        assert_eq!(host_words["prompt"]["code"], "test.held_join");
+        let target: Value = row.try_get("", "host_target").unwrap();
+        assert_eq!(target["title"], "Deploy token");
+        let agent = lorebay_core::AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Scout".into(),
+        };
+        let agent_caller = Caller {
+            agent: Some(agent.clone()),
+            agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+            ..fixture.person.clone()
+        };
+        let admission = state
+            .run_write(async |write| {
+                let resolved =
+                    lorebay_core::resolve_space(write.transaction(), &agent_caller, SPACE).await?;
+                let code = lorebay_core::agent_join_code(
+                    write.transaction(),
+                    &agent_caller.tenant_id,
+                    &resolved.id,
+                )
+                .await?;
+                let held = match write
+                    .begin_agent_join(&agent_caller, &resolved.id, "Scout", true)
+                    .await?
+                {
+                    Allowance::Hold(held) => Some(held),
+                    _ => None,
+                };
+                lorebay_core::admit_named_agent(
+                    write,
+                    &agent_caller,
+                    lorebay_core::AgentAdmissionInput {
+                        graph_changed: false,
+                        agent,
+                        code,
+                        held,
+                        now: lorebay_types::now_millis().map_err(anyhow::Error::from)?,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let join_req_id = admission.request.expect("held join opens request");
+        let join_row = request_row_json(fixture, &join_req_id).await.unwrap();
+        assert!(
+            join_row
+                .try_get::<Option<String>>("", "prompt")
+                .unwrap()
+                .is_none()
+        );
+        let join_words: Value = join_row.try_get("", "host_words").unwrap();
+        assert_eq!(
+            join_words["prompt"]["code"],
+            "core.request.allow_agent_join"
+        );
+        let join_target: Value = join_row.try_get("", "host_target").unwrap();
+        assert_eq!(join_target["title"], "Scout");
+    })
+    .await;
 }

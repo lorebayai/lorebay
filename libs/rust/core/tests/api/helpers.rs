@@ -375,7 +375,14 @@ pub async fn notification_reads(
     requests: &[Uuid],
 ) -> Result<HashMap<Uuid, RequestNotificationRead>> {
     let tx = begin_read(&fixture.database).await?;
-    let reads = request_notifications_in(&tx, reader, "https://lorebay.example", requests).await?;
+    let catalogs = lorebay_messages::Catalogs::new(&[&lorebay_core::MESSAGES, &messages::MESSAGES]);
+    let reads = request_notifications_in(
+        &tx,
+        reader,
+        ("https://lorebay.example", &catalogs),
+        requests,
+    )
+    .await?;
     tx.commit().await?;
     Ok(reads)
 }
@@ -560,6 +567,7 @@ pub struct Gates {
     pub renderer_kinds: Vec<PreviewKind>,
     pub hash_key: Option<lorebay_types::HashKey>,
     pub request_kinds: lorebay_core::RequestKinds,
+    pub catalogs: Option<Arc<Catalogs>>,
     pub decision_pages: lorebay_core::DecisionPages,
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
     pub person_time_zones: Option<Arc<dyn lorebay_core::PersonTimeZones>>,
@@ -1699,13 +1707,16 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         surfaces.insert(lorebay_core::SEEN_STATE_SURFACE);
     }
     surfaces.extend(take(&mut gates.surfaces));
-    LibrarySettings::builder()
-        .catalogs(Arc::new(Catalogs::new(&[
+    let catalogs = gates.catalogs.take().unwrap_or_else(|| {
+        Arc::new(Catalogs::new(&[
             &lorebay_problem::MESSAGES,
             &lorebay_http::MESSAGES,
             &lorebay_core::MESSAGES,
             &messages::MESSAGES,
-        ])))
+        ]))
+    });
+    LibrarySettings::builder()
+        .catalogs(catalogs)
         .released(
             lorebay_types::Released::builder()
                 .surfaces(surfaces)
