@@ -370,8 +370,8 @@ impl HostRequestKind for InviteKind {
         &'a self,
         _tx: &'a DatabaseTransaction,
         ask: &'a RouteAsk,
-    ) -> BoxFuture<'a, Result<Uuid>> {
-        ready(Ok(ask.sponsor)).boxed()
+    ) -> BoxFuture<'a, Result<Option<Uuid>>> {
+        ready(Ok(Some(ask.sponsor))).boxed()
     }
 
     fn check<'a>(

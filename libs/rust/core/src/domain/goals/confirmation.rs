@@ -814,7 +814,7 @@ async fn replace_removed_check_evidence(
     Ok(true)
 }
 
-async fn is_standing_setter(
+pub(in crate::domain) async fn is_standing_setter(
     tx: &DatabaseTransaction,
     goal: &space_goal::Model,
     finding: &space_goal_finding::Model,
@@ -1374,6 +1374,7 @@ pub(super) fn new_request_model(
         created_at: opening.created_at,
         target_version: revision,
         blocking: false,
+        words_removed: false,
         prompt: None,
         why: None,
         meanwhile: None,

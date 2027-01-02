@@ -2,6 +2,11 @@
   display: grid;
   gap: var(--space-xs);
   min-inline-size: 0;
+}
+
+.well {
+  display: grid;
+  gap: var(--space-xs);
   padding: var(--space-sm) var(--space-md);
   border: var(--space-border) solid var(--color-outline-subtle);
   border-radius: var(--radius-md);
@@ -13,6 +18,23 @@
   color: var(--color-on-surface);
   font: var(--type-label-md);
   overflow-wrap: anywhere;
+}
+
+.wellHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
+.headingCopy {
+  margin-inline-start: auto;
+  padding-inline-end: 0;
+}
+
+.headingCopy :global([data-label]) {
+  justify-self: end;
 }
 
 .label {
@@ -30,18 +52,24 @@
   user-select: text;
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  gap: var(--space-xs);
+.text[data-scrollable] {
+  max-block-size: min(27dvh, 12rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-.root[data-phone] .actions {
-  flex-direction: column;
-  align-items: stretch;
-}
+@media (height < 30rem) {
+  .root[data-phone] .well:has(.text[data-scrollable]) {
+    gap: var(--space-2xs);
+    padding-block: var(--space-xs);
+  }
 
-.root[data-phone] .actions > button {
-  inline-size: 100%;
+  .root[data-phone] .text[data-scrollable] {
+    max-block-size: 5.5lh;
+  }
+
+  .root[data-phone] .text[data-fade-after] {
+    --fade-after: var(--space-xl);
+    --fade-after-edge: var(--space-2xs);
+  }
 }

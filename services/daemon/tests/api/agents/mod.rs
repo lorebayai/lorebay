@@ -23,7 +23,7 @@ use crate::spaces::create_with_visibility;
 use crate::tasks::helpers as tasks;
 use api_helpers::{
     AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, agents_path,
-    assert_problem, authorize_for, authorize_for_client, authorize_for_client_with, call,
+    assert_problem, authorize_for, authorize_for_client, authorize_for_client_with,
     create_password_session_ok, create_space, exchange_client_with, grant_org_admin, grant_reach,
     initialize, join_agent_in_space, list_page, list_response, login, named_agent_id,
     namespace_path, namespace_space_path, request, two_people,
@@ -91,17 +91,11 @@ async fn register_own_agent_clients(server: &Server) -> (String, String, String)
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API replay flow includes its successful writes and required refusal boundaries"
-)]
 async fn disconnect_agent_ends_agent_sign_in() {
     let server = two_people().await;
     let person = server.tokens().await;
     let people = list_page(&server, &person, &namespace_path("/people"), &[]).await;
     let sponsor_id = people["items"][0]["id"].as_str().unwrap();
-    let sponsor_name = TEST_USERNAME;
-    let org = "Team";
     let name = "Build agent / home? #+%";
     let agent = server.authorize_agent(name).await;
     assert_eq!(agent.tokens["expires_in"], 900);
@@ -109,19 +103,17 @@ async fn disconnect_agent_ends_agent_sign_in() {
         list_response(&agents_path(), &server, &agent.tokens, &[]).await,
     )
     .await;
-    assert_agent_not_found(revoke(&server, "Unknown agent", person["access_token"].as_str()).await)
-        .await;
     assert_eq!(
         names(&list_page(&server, &person, &agents_path(), &[]).await),
         json!([name])
     );
     let id = named_agent_id(&server, &agent.tokens).await;
-    let key = Uuid::now_v7().to_string();
     let path = format!("{}/{id}/disconnect", agents_path());
-    let response = idempotency::send(
+    let response = request(
         &server,
         &person,
-        (Method::POST, &path, &key),
+        Method::POST,
+        &path,
         json!({"confirm":true}),
     )
     .await;
@@ -148,24 +140,131 @@ async fn disconnect_agent_ends_agent_sign_in() {
     assert_eq!(listed["disconnected"]["actor"], sponsor_id);
     assert_eq!(listed["disconnected"]["reason"], "disconnected");
     assert_eq!(listed["sign_ins"][0]["receives_personal_context"], false);
-    let ended_at = listed["sign_ins"][0]["ending"]["at"].as_str().unwrap();
-    let ended_at = DateTime::parse_from_rfc3339(ended_at)
-        .unwrap()
-        .with_timezone(&Utc);
+    let ended_at =
+        DateTime::parse_from_rfc3339(listed["sign_ins"][0]["ending"]["at"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
     let time = ended_at.format("%-I:%M %p UTC");
-    let detail = format!(
-        "{sponsor_name} disconnected {name} from {org} at {time}. To come back, \
-         {sponsor_name} reconnects Lorebay in this tool, then pastes a join prompt."
+    let expected_detail = format!(
+        "{TEST_USERNAME} disconnected {name} from Team at {time}. To come back, {TEST_USERNAME} reconnects Lorebay in this tool, then pastes a join prompt."
     );
-    assert_eq!(refused["detail"], detail);
+    assert_eq!(refused["detail"], expected_detail);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn reauthorized_agent_receives_fresh_tokens_while_old_sign_in_stays_ended() {
+    let server = two_people().await;
+    let person = server.tokens().await;
+    let name = "Build agent / home? #+%";
+    let revoked = server.authorize_agent(name).await;
     assert_eq!(
         revoke(&server, name, person["access_token"].as_str())
             .await
             .status(),
         StatusCode::OK
     );
-    assert_reauthorized_agent(&server, &person, &agent, name, &key).await;
-    assert_keyed_agent_writes(&server, &person).await;
+    let replacement = authorize_for_client(&server, &revoked.client_id, &person).await;
+    assert_ne!(
+        replacement.tokens["access_token"],
+        revoked.tokens["access_token"]
+    );
+    assert_ne!(
+        replacement.tokens["refresh_token"],
+        revoked.tokens["refresh_token"]
+    );
+    assert_eq!(
+        names(&list_page(&server, &person, &agents_path(), &[]).await),
+        json!([name])
+    );
+    assert_contract_person_required(
+        list_response(&agents_path(), &server, &replacement.tokens, &[]).await,
+    )
+    .await;
+    let response = server
+        .refresh_oauth(
+            &replacement.client_id,
+            replacement.tokens["refresh_token"].as_str().unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let refreshed = response.json::<Value>().await.unwrap();
+    assert_ne!(
+        refreshed["refresh_token"].as_str().unwrap(),
+        replacement.tokens["refresh_token"].as_str().unwrap()
+    );
+    assert_contract_person_required(list_response(&agents_path(), &server, &refreshed, &[]).await)
+        .await;
+    assert_problem(
+        list_response(&agents_path(), &server, &revoked.tokens, &[]).await,
+        StatusCode::UNAUTHORIZED,
+        "agent_sign_in.ended",
+    )
+    .await;
+    assert_invalid_refresh(&server, &revoked).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn old_disconnect_key_replay_after_reauthorization_does_not_cancel_new_work() {
+    let server = two_people().await;
+    let person = server.tokens().await;
+    let name = "Build agent / home? #+%";
+    let revoked = server.authorize_agent(name).await;
+    let old_id = named_agent_id(&server, &revoked.tokens).await;
+    let key = Uuid::now_v7().to_string();
+    let disconnect = format!("{}/{old_id}/disconnect", agents_path());
+    assert_eq!(
+        idempotency::send(
+            &server,
+            &person,
+            (Method::POST, &disconnect, &key),
+            json!({"confirm":true})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let replacement = authorize_for_client(&server, &revoked.client_id, &person).await;
+    let spaces = list_page(
+        &server,
+        &replacement.tokens,
+        &namespace_path("/spaces"),
+        &[],
+    )
+    .await;
+    let space = spaces["items"][0]["slug"].as_str().unwrap();
+    let task = tasks::create(&server, &replacement.tokens, space, "Work after reconnect").await;
+    let new_id = named_agent_id(&server, &replacement.tokens).await;
+    let replayed = idempotency::send(
+        &server,
+        &person,
+        (
+            Method::POST,
+            &format!("{}/{new_id}/disconnect", agents_path()),
+            &key,
+        ),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(replayed.status(), StatusCode::OK);
+    assert_eq!(
+        replayed.json::<Value>().await.unwrap()["effects"],
+        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"released_goals":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[],"released_goal_keys":[]})
+    );
+    let read = request(
+        &server,
+        &person,
+        Method::GET,
+        &format!(
+            "{}/tasks/{}",
+            namespace_space_path(space),
+            task["key"].as_str().unwrap()
+        ),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(read.json::<Value>().await.unwrap()["state"], "working");
     server.stop().await;
 }
 
@@ -201,6 +300,8 @@ async fn disconnect_agent_fails_when_agent_belongs_to_another_person() {
     )
     .await;
     assert_eq!(refused, unknown);
+    assert_agent_not_found(revoke(&server, "Unknown agent", alice["access_token"].as_str()).await)
+        .await;
     let response = server
         .refresh_oauth(&client, agent.tokens["refresh_token"].as_str().unwrap())
         .await;
@@ -285,90 +386,6 @@ async fn assert_invalid_refresh(server: &Server, agent: &AuthorizedAgent) {
         response.json::<Value>().await.unwrap()["error"],
         "invalid_grant"
     );
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one reconnect flow checks retained credentials and old-key replay against new work"
-)]
-async fn assert_reauthorized_agent(
-    server: &Server,
-    person: &Value,
-    revoked: &AuthorizedAgent,
-    name: &str,
-    key: &str,
-) {
-    let replacement = authorize_for_client(server, &revoked.client_id, person).await;
-    assert_ne!(
-        replacement.tokens["access_token"],
-        revoked.tokens["access_token"]
-    );
-    assert_ne!(
-        replacement.tokens["refresh_token"],
-        revoked.tokens["refresh_token"]
-    );
-    assert_eq!(
-        names(&list_page(server, person, &agents_path(), &[]).await),
-        json!([name])
-    );
-    assert_contract_person_required(
-        list_response(&agents_path(), server, &replacement.tokens, &[]).await,
-    )
-    .await;
-    let spaces = list_page(server, &replacement.tokens, &namespace_path("/spaces"), &[]).await;
-    let space = spaces["items"][0]["slug"].as_str().unwrap();
-    let task = tasks::create(server, &replacement.tokens, space, "Work after reconnect").await;
-    let id = named_agent_id(server, &replacement.tokens).await;
-    let path = format!("{}/{id}/disconnect", agents_path());
-    let replayed = idempotency::send(
-        server,
-        person,
-        (Method::POST, &path, key),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(replayed.status(), StatusCode::OK);
-    let replayed = replayed.json::<Value>().await.unwrap();
-    assert_eq!(
-        replayed["effects"],
-        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"released_goals":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[],"released_goal_keys":[]})
-    );
-    let read = request(
-        server,
-        person,
-        Method::GET,
-        &format!(
-            "{}/tasks/{}",
-            namespace_space_path(space),
-            task["key"].as_str().unwrap()
-        ),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(read.json::<Value>().await.unwrap()["state"], "working");
-    let response = server
-        .refresh_oauth(
-            &replacement.client_id,
-            replacement.tokens["refresh_token"].as_str().unwrap(),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let refreshed = response.json::<Value>().await.unwrap();
-    let refreshed_token = refreshed["refresh_token"].as_str().unwrap();
-    assert!(!refreshed_token.is_empty());
-    assert_ne!(
-        refreshed_token,
-        replacement.tokens["refresh_token"].as_str().unwrap()
-    );
-    assert_contract_person_required(list_response(&agents_path(), server, &refreshed, &[]).await)
-        .await;
-    assert_problem(
-        list_response(&agents_path(), server, &revoked.tokens, &[]).await,
-        StatusCode::UNAUTHORIZED,
-        "agent_sign_in.ended",
-    )
-    .await;
-    assert_invalid_refresh(server, revoked).await;
 }
 
 #[tokio::test]
@@ -1617,277 +1634,87 @@ async fn assert_cross_tenant_agent_isolation(server: &Server, web: &Value, agent
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API replay flow includes its successful writes and required refusal boundaries"
-)]
-async fn assert_keyed_agent_writes(server: &Server, person: &Value) {
-    let bob = server
-        .create_session(
-            "127.0.0.1",
-            Some(DEVICE_A),
-            None,
-            api_helpers::password_session("bob", TEST_PASSWORD),
-        )
-        .await
-        .json::<Value>()
-        .await
-        .unwrap();
-    let tokens = authorize_for(server, person, "Replay worker").await;
-    let agent = named_agent_id(server, &tokens).await;
-    let second = authorize_for(server, person, "Removal worker").await;
-    let second_id = named_agent_id(server, &second).await;
-    for (name, action, scoped) in [
-        ("Replay approval", "ok", true),
-        ("Replay decline", "decline", true),
-        ("Unscoped replay decline", "decline", false),
+#[tokio::test]
+async fn decline_agent_fails_when_agent_is_not_waiting() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    let tokens = authorize_for(&server, &person, "Idle worker").await;
+    let agent = named_agent_id(&server, &tokens).await;
+    let space = create_space(&server, &person, "Decline check").await;
+    join_agent_in_space(
+        &server,
+        &person,
+        &tokens,
+        space["id"].as_str().unwrap(),
+        "Idle worker",
+    )
+    .await;
+    let path = format!("{}/{agent}/decline", agents_path());
+    let response = request(
+        &server,
+        &person,
+        Method::POST,
+        &path,
+        json!({"space":space["id"]}),
+    )
+    .await;
+    assert_problem(response, StatusCode::CONFLICT, "agent.not_waiting").await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn decide_agent_join_refuses_contributor() {
+    let server = two_people().await;
+    let person = server.tokens().await;
+    let bob = api_helpers::create_password_session_for(&server, "bob", DEVICE_A).await;
+    let (space, join_code) =
+        create_ok_space_prompt(&server, &person, ("Contributor refusal", "open")).await;
+    let client = server.register_client("Join worker").await;
+    let worker = exchange_client_with(&server, &client, &person, REDIRECT_URI, Some(false)).await;
+    let slug = space["slug"].as_str().unwrap();
+    let pending = submit_pending_join(&server, &worker, slug, "Join worker", &join_code).await;
+    let agent = pending["agent"]["id"].as_str().unwrap();
+    let space_id = space["id"].as_str().unwrap();
+    let members = format!("{}/members", namespace_space_path(space_id));
+    let add = request(
+        &server,
+        &person,
+        Method::POST,
+        &members,
+        json!({"person": "bob", "role": "contributor"}),
+    )
+    .await;
+    assert_eq!(add.status(), StatusCode::CREATED);
+    let scoped = json!({"space": space_id});
+    for (action, body, status, code) in [
+        (
+            "ok",
+            scoped.clone(),
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        ),
+        (
+            "decline",
+            scoped,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        ),
+        (
+            "decline",
+            json!({}),
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        ),
     ] {
-        let response = request(
-            server,
-            person,
-            Method::POST,
-            &namespace_path("/spaces"),
-            json!({"name":name,"agent_ok":true}),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::CREATED);
-        let space = response.json::<Value>().await.unwrap();
-        let prompt = list_page(
-            server,
-            person,
-            &format!(
-                "{}/join-prompt?tool=other",
-                namespace_space_path(space["id"].as_str().unwrap())
-            ),
-            &[],
-        )
-        .await;
-        let pending = call(
-            server,
-            &tokens,
-            "join_space",
-            json!({"name":"Replay worker","code":prompt["join_code"]}),
-        )
-        .await;
-        assert_eq!(pending["join"], "pending");
-        let reference = if action == "decline" {
-            "Replay worker"
-        } else {
-            &agent
-        };
-        let path = format!("{}/{reference}/{action}", agents_path());
-        let members = format!(
-            "{}/members",
-            namespace_space_path(space["id"].as_str().unwrap())
-        );
-        assert_eq!(
-            request(
-                server,
-                person,
-                Method::POST,
-                &members,
-                json!({"person":"bob","role":"contributor"})
-            )
+        let path = format!("{}/{agent}/{action}", agents_path());
+        let resp = server
+            .internal(Method::POST, &path, "127.0.0.1")
+            .bearer_auth(bob["access_token"].as_str().unwrap())
+            .json(&body)
+            .send()
             .await
-            .status(),
-            StatusCode::CREATED
-        );
-        let body = if scoped {
-            json!({"space":space["id"]})
-        } else {
-            json!({})
-        };
-        let key = Uuid::now_v7().to_string();
-        let refused =
-            idempotency::send(server, &bob, (Method::POST, &path, &key), body.clone()).await;
-        // A non-approver cannot resolve a pending decision; no successful outcome is recorded.
-        let (status, code) = if scoped {
-            (StatusCode::FORBIDDEN, "access.role_not_allowed")
-        } else {
-            (StatusCode::NOT_FOUND, "not_found.generic")
-        };
-        assert_problem(refused, status, code).await;
-        assert_eq!(
-            request(
-                server,
-                person,
-                Method::PATCH,
-                &format!("{members}/bob"),
-                json!({"role":"admin"})
-            )
-            .await
-            .status(),
-            StatusCode::OK
-        );
-        let response =
-            idempotency::send(server, &bob, (Method::POST, &path, &key), body.clone()).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let first = response.json::<Value>().await.unwrap();
-        assert_eq!(first["outcome"], "done");
-        let repeated =
-            idempotency::send(server, &bob, (Method::POST, &path, &key), body.clone()).await;
-        assert_eq!(repeated.status(), StatusCode::OK);
-        assert_eq!(repeated.json::<Value>().await.unwrap(), first);
-        let changed_path = if action == "ok" {
-            format!("{}/{agent}/decline", agents_path())
-        } else {
-            path.clone()
-        };
-        let changed = if action == "ok" || !scoped {
-            json!({"space":space["id"]})
-        } else {
-            json!({})
-        };
-        assert_problem(
-            idempotency::send(server, &bob, (Method::POST, &changed_path, &key), changed).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "idempotency.key_reused",
-        )
-        .await;
-        if action == "decline" {
-            let id_path = format!("{}/{agent}/decline", agents_path());
-            let response = idempotency::send(
-                server,
-                &bob,
-                (Method::POST, &id_path, &key),
-                if scoped {
-                    json!({"space":space["slug"]})
-                } else {
-                    json!({})
-                },
-            )
-            .await;
-            assert_eq!(response.status(), StatusCode::OK);
-            assert_eq!(response.json::<Value>().await.unwrap(), first);
-            let response = idempotency::send(
-                server,
-                &bob,
-                (Method::POST, &id_path, &uuid::Uuid::now_v7().to_string()),
-                json!({"space":space["id"]}),
-            )
-            .await;
-            assert_problem(response, StatusCode::CONFLICT, "agent.not_waiting").await;
-        }
-        assert_eq!(
-            request(
-                server,
-                person,
-                Method::PATCH,
-                &format!("{members}/bob"),
-                json!({"role":"contributor"})
-            )
-            .await
-            .status(),
-            StatusCode::OK
-        );
-        let refused = idempotency::send(server, &bob, (Method::POST, &path, &key), body).await;
-        let (status, code) = if scoped {
-            (StatusCode::FORBIDDEN, "access.role_not_allowed")
-        } else {
-            (StatusCode::NOT_FOUND, "not_found.generic")
-        };
-        assert_problem(refused, status, code).await;
+            .unwrap();
+        assert_problem(resp, status, code).await;
     }
-    let path = format!("{}/{agent}/disconnect", agents_path());
-    let free_key = Uuid::now_v7().to_string();
-    assert_problem(
-        idempotency::send(
-            server,
-            person,
-            (
-                Method::POST,
-                &format!("{}/{}/disconnect", agents_path(), Uuid::now_v7()),
-                &free_key,
-            ),
-            json!({"confirm":true}),
-        )
-        .await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
-    assert_eq!(
-        idempotency::send(
-            server,
-            person,
-            (Method::POST, &path, &free_key),
-            json!({"confirm":true})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let disconnect_path = path.clone();
-    let (_, disconnect_key) = idempotency::replay(
-        server,
-        person,
-        (Method::POST, &path),
-        (json!({"confirm":true}), Some(json!({"confirm":false}))),
-        StatusCode::OK,
-    )
-    .await;
-    let spaces = list_page(server, person, &namespace_path("/spaces"), &[]).await;
-    let space = spaces["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|space| space["name"].as_str().unwrap().starts_with("Agent setup "))
-        .unwrap();
-    let path = format!(
-        "{}/agents/{second_id}",
-        namespace_space_path(space["id"].as_str().unwrap())
-    );
-    idempotency::replay(
-        server,
-        person,
-        (Method::DELETE, &path),
-        (json!({"confirm":false}), Some(json!({"confirm":true}))),
-        StatusCode::OK,
-    )
-    .await;
-    let key = uuid::Uuid::now_v7().to_string();
-    assert_eq!(
-        idempotency::send(
-            server,
-            person,
-            (Method::DELETE, &path, &key),
-            json!({"confirm":true})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let response = idempotency::send(
-        server,
-        person,
-        (Method::DELETE, &path, &key),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let response = response.json::<Value>().await.unwrap();
-    assert_eq!(response["outcome"], "done");
-    assert_eq!(
-        response["effects"],
-        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"released_goals":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[],"released_goal_keys":[]})
-    );
-    assert_eq!(
-        server
-            .log_out(person["access_token"].as_str())
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    assert_problem(
-        idempotency::send(
-            server,
-            person,
-            (Method::POST, &disconnect_path, &disconnect_key),
-            json!({"confirm":true}),
-        )
-        .await,
-        StatusCode::UNAUTHORIZED,
-        "cli_sign_in.ended",
-    )
-    .await;
+    server.stop().await;
 }

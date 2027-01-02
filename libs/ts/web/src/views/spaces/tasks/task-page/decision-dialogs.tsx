@@ -25,6 +25,7 @@ import { Textarea } from "@lorebay/ui/textarea";
 import { useScalarLimit } from "@lorebay/ui/input";
 import { ChevronDown } from "lucide-react";
 import { useId, useRef, useState, type RefObject } from "react";
+import { DialogDone } from "../../../../shell/dialog-parts";
 import { Who } from "./frame";
 import css from "./decision-dialogs.module.css";
 
@@ -263,6 +264,7 @@ export function StopPromptDialog({
               copiedLabel={t("web.tasks.taskPage.copied")}
               size={phone ? "touch" : "lg"}
             />
+            {phone && <DialogDone variant="ghost" />}
           </DialogFooter>
         </div>
         <DialogClose className={css.close} />
@@ -326,6 +328,7 @@ export function TaskPromptDialog({
               copiedLabel={t("web.tasks.taskPage.copied")}
               size={phone ? "touch" : "lg"}
             />
+            {phone && <DialogDone variant="ghost" />}
           </DialogFooter>
         </div>
         <DialogClose className={css.close} />

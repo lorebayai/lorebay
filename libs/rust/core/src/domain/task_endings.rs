@@ -346,23 +346,12 @@ async fn finish_review_and_events(
         returner,
     }: FinishReview,
 ) -> Result<TaskWrite, TaskError> {
-    let (delivery, (say, address), reviewer_note) = if version.is_some() && requested {
-        let (outcome, reviewer_note) = ask_task_review(
-            write,
-            caller,
-            (&task, reviewer.as_ref(), returner),
-            WriteOperation::FinishTask,
-            now,
-        )
-        .await?;
-        let delivery = match outcome {
-            ReviewAskOutcome::Opened { .. } => TaskFinishDelivery::OpenedResult,
-            ReviewAskOutcome::NoReviewerYet => TaskFinishDelivery::NoReviewerYet,
+    let (delivery, (say, address), reviewer_note, review_request) =
+        if version.is_some() && requested {
+            open_finish_review(write, caller, (&task, reviewer.as_ref(), returner), now).await?
+        } else {
+            (TaskFinishDelivery::WithoutReview, (None, None), None, None)
         };
-        (delivery, outcome.into_words(), reviewer_note)
-    } else {
-        (TaskFinishDelivery::WithoutReview, (None, None), None)
-    };
     task_event_with_delivery(
         write,
         &caller.tenant_id,
@@ -399,7 +388,44 @@ async fn finish_review_and_events(
     };
     written.reviewer_note = reviewer_note;
     written.address = address;
+    written.review_request = review_request;
     Ok(written)
+}
+
+async fn open_finish_review(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (task, reviewer, returner): (&task::Model, Option<&ReviewerRef>, Option<Uuid>),
+    now: i64,
+) -> Result<
+    (
+        TaskFinishDelivery,
+        (Option<String>, Option<String>),
+        Option<String>,
+        Option<Uuid>,
+    ),
+    TaskError,
+> {
+    let (outcome, reviewer_note) = ask_task_review(
+        write,
+        caller,
+        (task, reviewer, returner),
+        WriteOperation::FinishTask,
+        now,
+    )
+    .await?;
+    let (delivery, review_request) = match &outcome {
+        ReviewAskOutcome::Opened { request, .. } => {
+            (TaskFinishDelivery::OpenedResult, Some(request.id))
+        }
+        ReviewAskOutcome::NoReviewerYet => (TaskFinishDelivery::NoReviewerYet, None),
+    };
+    Ok((
+        delivery,
+        outcome.into_words(),
+        reviewer_note,
+        review_request,
+    ))
 }
 
 async fn apply_ending(

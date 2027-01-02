@@ -1,3 +1,4 @@
+use crate::helpers;
 use crate::space_hold::hold_for_review;
 use anyhow::Context as _;
 use futures_util::future::BoxFuture;
@@ -8,14 +9,13 @@ use lorebay_core::{
     HeldJoin, HostReason, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
     KindOperation, LeaveRecipients, LibraryState, NewSpace, PageOptions, PersonRequest,
     PersonRequestError, PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind,
-    RemovalConfirmation, RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk,
-    SpaceChanges, SpaceRole, SpaceVisibility, TaskState, TenantError, TenantKind,
-    WaitingRequestFilters, Write, add_space_member, admit_named_agent, agent_join_code,
-    approve_host_request, approve_request_in_namespace, ask_approval, ask_question, ask_request,
-    change_space, create_space, create_space_as_owner, decide_agent_join_in,
-    decline_request_in_namespace, delete_tenant, leave_space, list_waiting_requests,
-    read_agent_admissions, read_agent_session_start_spaces, read_person_request_by_id, read_space,
-    withdraw_host_request, withdraw_person_request,
+    RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceChanges, SpaceRole,
+    SpaceVisibility, TaskState, TenantError, TenantKind, WaitingRequestFilters, Write,
+    add_space_member, admit_named_agent, agent_join_code, approve_host_request,
+    approve_request_in_namespace, ask_approval, ask_question, ask_request, change_space,
+    create_space, create_space_as_owner, decide_agent_join_in, decline_request_in_namespace,
+    delete_tenant, list_waiting_requests, read_agent_admissions, read_agent_session_start_spaces,
+    read_person_request_by_id, read_space, withdraw_host_request, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
@@ -77,9 +77,9 @@ impl HostRequestKind for TestHeldJoinKind {
         &'a self,
         _tx: &'a DatabaseTransaction,
         ask: &'a RouteAsk,
-    ) -> BoxFuture<'a, anyhow::Result<Uuid>> {
+    ) -> BoxFuture<'a, anyhow::Result<Option<Uuid>>> {
         let routed = *self.host.lock().unwrap();
-        Box::pin(async move { Ok(routed.unwrap_or(ask.sponsor)) })
+        Box::pin(async move { Ok(Some(routed.unwrap_or(ask.sponsor))) })
     }
 
     #[expect(
@@ -1236,14 +1236,7 @@ async fn assert_org_approval_hides_private_space(fixture: &Fixture) -> anyhow::R
     let (_, pending) = join_held_agent(state, &dana, &cedar.id, (&agent_id, "Echo", true)).await?;
     let request_id = pending.request.context("a pending join")?;
 
-    leave_space(
-        state,
-        &dana,
-        &cedar.slug,
-        &LeaveRecipients::default(),
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
+    helpers::leave_space_confirmed(state, &dana, &cedar.slug, &LeaveRecipients::default()).await?;
 
     let for_bob = list_waiting_requests(
         state,
@@ -1326,14 +1319,7 @@ async fn assert_hidden_after_leave_and_rename(
     host: &Caller,
     (slug, request_id): (&str, &str),
 ) -> anyhow::Result<()> {
-    leave_space(
-        state,
-        host,
-        slug,
-        &LeaveRecipients::default(),
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
+    helpers::leave_space_confirmed(state, host, slug, &LeaveRecipients::default()).await?;
     let renamed = SpaceChanges::new(Some("Renamed Cedar".into()), None, None, None, None)?;
     state
         .run_write(async |w| change_space(w, owner, slug, renamed).await)

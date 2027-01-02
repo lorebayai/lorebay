@@ -360,7 +360,7 @@ fn fake_mcp_url(fake: &FakeServer) -> String {
     format!("{}/mcp/team/{}", fake.url, fake.namespace_id)
 }
 
-async fn fake_agent_shell(
+pub(crate) async fn fake_agent_shell(
     fake: &FakeServer,
     token: Option<&str>,
     choice: (Option<&str>, Option<&str>),
@@ -681,10 +681,22 @@ async fn agent_shell_refuses_person_only_command() {
         );
     }
 
-    assert_person_only_commands(&fake.home, &env).await;
+    assert_person_only_commands(&fake.home, &env, &fake.username).await;
 }
 
-async fn assert_person_only_commands(home: &CliHome, env: &[(String, String)]) {
+async fn assert_person_only_commands(home: &CliHome, env: &[(String, String)], sponsor: &str) {
+    let refused = run_shell(
+        home,
+        env,
+        &["feed", "add-mute", "G-1", "--space", "hidden", "--json"],
+    )
+    .await;
+    assert_eq!(
+        assert_json_error(&refused, 1, "caller.person_only")["detail"],
+        format!(
+            "lorebay feed runs only as a person. Ask {sponsor} to run it from their own CLI sign-in."
+        )
+    );
     let task_id = "00000000-0000-4000-8000-000000000001";
     for (args, command) in [
         (&["namespace", "list"][..], "namespace list"),

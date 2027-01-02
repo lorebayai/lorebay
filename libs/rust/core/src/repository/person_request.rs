@@ -39,11 +39,12 @@ use crate::entity::{
 use crate::events::REQUEST_WITHDRAWN;
 use crate::search_text::folded_text;
 
-/// Whose requests outside any space end with them.
+/// Which party's open requests outside any space to read.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum OutsideAsker {
+pub(crate) enum OutsideParty {
     Agent(Uuid),
     Person(Uuid),
+    WaitsOn(Uuid),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -326,12 +327,22 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         let query = Entity::find()
             .filter(Column::GoalId.is_in(goals.iter().copied()))
-            .filter(Column::FromTaskId.is_null())
+            .filter(
+                Condition::any().add(Column::FromTaskId.is_null()).add(
+                    Condition::all()
+                        .add(Column::Kind.eq("approval"))
+                        .add(Column::Gate.is_not_null()),
+                ),
+            )
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id);
-        let status = self.status_with_gates(&query, now, reopened_gates).await?;
+        let picks = self.picks_with_gates(&query, now, reopened_gates).await?;
+        let waits_on = effective_waits_on(now, &picks);
         query
-            .filter(status.eq("pending"))
+            .filter(effective_request_status(now, &picks).eq("pending"))
+            .select_only()
+            .columns(Column::iter().filter(|c| !matches!(c, Column::WaitsOn)))
+            .expr_as(waits_on, Column::WaitsOn)
             .all(self.connection)
             .await
     }
@@ -1101,24 +1112,25 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
-    /// The open requests an asker has outside any space, with those a held Not me may reopen.
+    /// The open requests a party has outside any space, with those a held Not me may reopen.
     pub async fn open_outside_spaces(
         &self,
         tenant: Uuid,
-        asker: OutsideAsker,
+        party: OutsideParty,
     ) -> Result<Vec<Model>, DbErr> {
-        let asked = match asker {
-            OutsideAsker::Agent(agent) => Column::RequesterAgentId.eq(agent),
-            OutsideAsker::Person(person) => Column::RequestedBy.eq(person),
-        };
-        Entity::find()
+        let mut query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::SpaceId.is_null())
-            .filter(asked)
             .filter(held_void_scope())
-            .order_by_asc(Column::Id)
-            .all(self.connection)
-            .await
+            .order_by_asc(Column::Id);
+        query = match party {
+            OutsideParty::Agent(agent) => query.filter(Column::RequesterAgentId.eq(agent)),
+            OutsideParty::Person(person) => query.filter(Column::RequestedBy.eq(person)),
+            OutsideParty::WaitsOn(person) => query
+                .filter(Column::WaitsOn.eq(person))
+                .filter(Column::HostKind.is_not_null()),
+        };
+        query.all(self.connection).await
     }
 
     pub async fn pending_for_archive(
@@ -1801,7 +1813,7 @@ fn active_request_hold() -> SelectStatement {
         .to_owned()
 }
 
-fn folded_request_text(model: &ActiveModel) -> String {
+pub(crate) fn folded_request_text(model: &ActiveModel) -> String {
     let mut fields = Vec::new();
     let options = model.options.try_as_ref().and_then(Option::as_ref);
     let values = model.values.try_as_ref().and_then(Option::as_ref);

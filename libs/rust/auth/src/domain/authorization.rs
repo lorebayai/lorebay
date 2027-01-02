@@ -37,7 +37,7 @@ use crate::AuthState;
 use crate::domain::stored::{millis, require_stored_id, stored_time};
 use crate::entity::oauth_code::ActiveModel;
 use crate::messages;
-use crate::rate_limit::AGENT_SIGN_IN_START_PREFIX;
+use crate::rate_limit::{AGENT_SIGN_IN_START_PREFIX, record_hit};
 use crate::repository::OAuthClientRepository;
 use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::{AgentSignInRepository, PostsSetBy};
@@ -535,16 +535,20 @@ pub(super) async fn charge_sign_in_start(
         SIGN_IN_RATE_WINDOW,
         &limit,
     ) {
-        Some(future) => future.await?,
-        None => TransactionHit::builder()
-            .decision(
-                state
-                    .identity
-                    .rate_limits
-                    .hit(key.as_str(), SIGN_IN_RATE_WINDOW, &limit)
-                    .await?,
-            )
-            .build(),
+        Some(future) => {
+            let answer = future.await;
+            record_hit(&key, answer.as_ref().map(|hit| &hit.decision));
+            answer?
+        }
+        None => {
+            let answer = state
+                .identity
+                .rate_limits
+                .hit(key.as_str(), SIGN_IN_RATE_WINDOW, &limit)
+                .await;
+            record_hit(&key, answer.as_ref());
+            TransactionHit::builder().decision(answer?).build()
+        }
     };
     if let Decision::Limited { retry_after } = hit.decision {
         if let Some(reservation) = hit.reservation {

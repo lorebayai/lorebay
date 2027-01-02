@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
 use std::slice;
 
 use chrono::{DateTime, Utc};
@@ -34,13 +36,16 @@ use super::knowledge::{policy_readable_entries, readable_entries, readable_entri
 use super::knowledge_diff::{ProposalDifference, find_content_version, proposal_difference};
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::{KnowledgeProposalEntryFile, review_entry_links};
+use super::latest_results::allowed_space_files;
 use super::live::{ReadRecord, allowed_records, readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::names_and_former;
 use super::person_requests::{
     is_approved_archive, is_asking_agent, is_party, withhold_change_words,
 };
+use super::previews::{file_kind, readable_versions};
 use super::request_arrivals_format::passed_reason_message;
+use super::request_ask::stored_approval_file;
 use super::request_decide::{
     decision_outcome, live_database_now, option_label, own_words, relay_outcome,
 };
@@ -67,8 +72,9 @@ use super::{
 };
 use crate::domain::stored::{require_stored_id, stored_id, valid_wire_time, wire_time};
 use crate::entity::{
-    member, space_agent_approval, space_goal, space_goal_pursuit, space_knowledge as entry,
-    space_knowledge_proposal as proposal, space_knowledge_version as version, space_person_request,
+    member, space_agent_approval, space_agent_file_version, space_goal, space_goal_pursuit,
+    space_knowledge as entry, space_knowledge_proposal as proposal,
+    space_knowledge_version as version, space_person_request,
     space_request_assignment as assignment, space_request_hold, space_request_relay as relay,
     space_task, space_task_result, space_task_verdict,
 };
@@ -234,15 +240,40 @@ pub struct LeaveHandoffs {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub struct ApprovalFileRef {
+    pub id: String,
+    pub version_id: String,
+    pub version_number: i64,
+    pub name: String,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub size_bytes: Option<i64>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub file_kind: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct ApprovalWords {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub gate: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub gate_wording: Option<String>,
     pub action: String,
     pub values: Vec<ApprovalValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meanwhile: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub file: Option<ApprovalFileRef>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -1061,6 +1092,7 @@ async fn project_nonempty_requests(
         verdicts: &verdicts,
         decline_tasks: &decline_tasks,
         extras: &tail.extras,
+        approval_files: &tail.approval_files,
         caller,
         mode,
     };
@@ -1078,6 +1110,88 @@ struct ProjectionTail {
     extras: RequestExtras,
     erase: EraseTargets,
     viewed: HashMap<Uuid, String>,
+    approval_files: HashMap<Uuid, ApprovalFileRef>,
+}
+
+async fn load_approval_files(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    (tenant, reader): (&str, Option<&Caller>),
+    rows: &[space_person_request::Model],
+) -> Result<HashMap<Uuid, ApprovalFileRef>, PersonRequestError> {
+    let (Some(reader), Some(tenant_id)) = (reader, stored_id(tenant)) else {
+        return Ok(HashMap::new());
+    };
+    let refs: Vec<(Uuid, Uuid, Uuid)> = rows
+        .iter()
+        .filter_map(|row| {
+            stored_approval_file(row).map(|(file_id, version_id)| (row.id, file_id, version_id))
+        })
+        .collect();
+    if refs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let version_ids: Vec<Uuid> = refs.iter().map(|(_, _, version_id)| *version_id).collect();
+    let by_version =
+        readable_approval_versions((tx, state), reader, (tenant_id, &version_ids)).await?;
+    Ok(refs
+        .into_iter()
+        .filter_map(|(request_id, file_id, version_id)| {
+            let (version, name) = by_version.get(&version_id)?;
+            if version.file_id != file_id {
+                return None;
+            }
+            Some((
+                request_id,
+                ApprovalFileRef {
+                    id: file_id.to_string(),
+                    version_id: version.id.to_string(),
+                    version_number: version.version_number.unwrap_or(1),
+                    file_kind: file_kind(name).map(|kind| kind.as_str().to_owned()),
+                    size_bytes: version.size,
+                    name: name.clone(),
+                },
+            ))
+        })
+        .collect())
+}
+
+async fn readable_approval_versions(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    reader: &Caller,
+    (tenant_id, version_ids): (Uuid, &[Uuid]),
+) -> Result<HashMap<Uuid, (space_agent_file_version::Model, String)>, PersonRequestError> {
+    let fut: Pin<Box<dyn Future<Output = _> + Send>> = Box::pin(readable_versions(
+        (tx, state),
+        reader,
+        "list_requests",
+        (tenant_id, version_ids),
+    ));
+    let readable = fut
+        .await
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    let pairs: Vec<(String, String)> = readable
+        .iter()
+        .map(|(version, _)| (version.space_id.to_string(), version.file_id.to_string()))
+        .collect();
+    let allowed_fut: Pin<Box<dyn Future<Output = _> + Send>> = Box::pin(allowed_space_files(
+        state,
+        tx,
+        reader,
+        pairs
+            .iter()
+            .map(|(space, file)| (space.as_str(), file.as_str())),
+    ));
+    let (allowed_spaces, allowed_files) = allowed_fut
+        .await
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Ok(readable
+        .into_iter()
+        .filter(|(version, _)| {
+            allowed_spaces.contains(&version.space_id.to_string())
+                && allowed_files.contains(&version.file_id.to_string())
+        })
+        .map(|(version, name)| (version.id, (version, name)))
+        .collect())
 }
 
 async fn load_projection_tail(
@@ -1097,6 +1211,8 @@ async fn load_projection_tail(
     let erase =
         load_erase_targets((handle, state), ctx, (rows, mode, &roles), linkable_entries).await?;
     let viewed = load_viewed_proposals(handle.transaction(), ctx.0, ctx.2, children).await?;
+    let approval_files =
+        load_approval_files((handle.transaction(), state), (ctx.0, ctx.2), rows).await?;
     Ok(ProjectionTail {
         spaces,
         private,
@@ -1106,6 +1222,7 @@ async fn load_projection_tail(
         extras,
         erase,
         viewed,
+        approval_files,
     })
 }
 
@@ -1179,6 +1296,7 @@ struct ProjectionData<'a> {
     verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
     decline_tasks: &'a HashMap<Uuid, ParentTask>,
     extras: &'a RequestExtras,
+    approval_files: &'a HashMap<Uuid, ApprovalFileRef>,
     caller: Option<&'a Caller>,
     mode: RequestProjectionMode<'a>,
 }
@@ -1219,6 +1337,7 @@ impl<'a> ProjectionData<'a> {
             verdicts: self.verdicts,
             decline_tasks: self.decline_tasks,
             agent_counts: &self.extras.3,
+            approval_files: self.approval_files,
             caller: self.caller,
             mode: self.mode,
             leave_projection: &self.extras.4,
@@ -2169,6 +2288,7 @@ struct RequestProjection<'a> {
     verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
     decline_tasks: &'a HashMap<Uuid, ParentTask>,
     agent_counts: &'a HashMap<(Uuid, Uuid), i64>,
+    approval_files: &'a HashMap<Uuid, ApprovalFileRef>,
     caller: Option<&'a Caller>,
     mode: RequestProjectionMode<'a>,
     leave_projection: &'a LeaveProjectionData,
@@ -2748,6 +2868,9 @@ impl RequestProjection<'_> {
             "approval" => {
                 let mut approve =
                     request_decision("approve_request", "Approve", row.target_version);
+                if super::step_ups::approval_requires_step_up(self.settings, row) {
+                    approve.requires_step_up = true;
+                }
                 if row
                     .operation
                     .as_deref()
@@ -2943,7 +3066,7 @@ impl RequestProjection<'_> {
 
     // A control Approval's target is the record its change is on.
     fn control_target(&self, row: &space_person_request::Model) -> Option<PersonRequestEntry> {
-        if row.details.is_some() && erase_target(row).is_none() {
+        if row.operation.is_some() && row.details.is_some() && erase_target(row).is_none() {
             return None;
         }
         let space = self.spaces.get(&row.space_id?)?;
@@ -3912,52 +4035,57 @@ impl RequestProjection<'_> {
         })
     }
 
+    fn goal_proposal_words(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Result<RequestWords, PersonRequestError> {
+        let rationale = row.values.as_ref().and_then(|v| v["rationale"].as_str());
+        let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
+        Ok(RequestWords::Proposal(ProposalWords {
+            erased_at: None,
+            proposals: vec![ProposalWordItem {
+                id: goal.id.to_string(),
+                removes_rule: None,
+                goal: None,
+                effects: None,
+                preview: None,
+                rationale: rationale.map(str::to_owned),
+                base_version: (row.kind == "goal_change")
+                    .then(|| row.values.as_ref().and_then(|v| v["base_version"].as_i64()))
+                    .flatten(),
+                target: ProposalWordTarget {
+                    kind: "goal".into(),
+                    id: goal.id.to_string(),
+                    key: format_key(KeyKind::Goal, goal.number),
+                    short_link: super::short_links::short_link(
+                        self.settings,
+                        super::LinkKind::Goal,
+                        &goal.link_token,
+                    ),
+                },
+                difference: row
+                    .values
+                    .as_ref()
+                    .and_then(|v| v.get("lines"))
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(anyhow::Error::from)?
+                    .unwrap_or_default(),
+            }],
+            note: None,
+        }))
+    }
+
     fn request_words(
         &self,
         row: &space_person_request::Model,
         readable_goals: &HashSet<Uuid>,
     ) -> Result<Option<RequestWords>, PersonRequestError> {
-        let rationale = row.values.as_ref().and_then(|v| v["rationale"].as_str());
         let words = match row.kind.as_str() {
             "agent_join" => self.join_approval_words(row)?,
             "ownership" => self.ownership_words(row, readable_goals)?,
-            "goal_proposal" | "goal_change" => {
-                let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
-                RequestWords::Proposal(ProposalWords {
-                    erased_at: None,
-                    proposals: vec![ProposalWordItem {
-                        id: goal.id.to_string(),
-                        removes_rule: None,
-                        goal: None,
-                        effects: None,
-                        preview: None,
-                        rationale: rationale.map(str::to_owned),
-                        base_version: (row.kind == "goal_change")
-                            .then(|| row.values.as_ref().and_then(|v| v["base_version"].as_i64()))
-                            .flatten(),
-                        target: ProposalWordTarget {
-                            kind: "goal".into(),
-                            id: goal.id.to_string(),
-                            key: format_key(KeyKind::Goal, goal.number),
-                            short_link: super::short_links::short_link(
-                                self.settings,
-                                super::LinkKind::Goal,
-                                &goal.link_token,
-                            ),
-                        },
-                        difference: row
-                            .values
-                            .as_ref()
-                            .and_then(|v| v.get("lines"))
-                            .cloned()
-                            .map(serde_json::from_value)
-                            .transpose()
-                            .map_err(anyhow::Error::from)?
-                            .unwrap_or_default(),
-                    }],
-                    note: None,
-                })
-            }
+            "goal_proposal" | "goal_change" => self.goal_proposal_words(row)?,
             "knowledge" => self.proposal_words(row)?,
             "approval"
                 if row.status == "pending" && row.operation.as_deref() == Some("leave_space") =>
@@ -3971,9 +4099,15 @@ impl RequestProjection<'_> {
                 {
                     return Ok(Some(RequestWords::Approval(words)));
                 }
-                return request_words(row, self.goal(row));
+                return request_words(row, self.goal(row), None);
             }
-            _ => return request_words(row, self.goal(row)),
+            _ => {
+                return request_words(
+                    row,
+                    self.goal(row),
+                    self.approval_files.get(&row.id).cloned(),
+                );
+            }
         };
         Ok(Some(words))
     }
@@ -4017,9 +4151,11 @@ impl RequestProjection<'_> {
         }
         Ok(RequestWords::Approval(ApprovalWords {
             gate: None,
+            gate_wording: None,
             action: join_approval_action(&self.join_asker(row, &agent_name)?, space_name),
             values,
             meanwhile: None,
+            file: None,
             leave_handoffs: None,
             server_worded: false,
             server_acted: true,
@@ -4666,6 +4802,7 @@ fn result_decision(
 fn request_words(
     row: &space_person_request::Model,
     goal: Option<&space_goal::Model>,
+    file: Option<ApprovalFileRef>,
 ) -> Result<Option<RequestWords>, PersonRequestError> {
     let words = match row.kind.as_str() {
         "ownership" => return Ok(None),
@@ -4693,9 +4830,14 @@ fn request_words(
             gate: goal
                 .map(|goal| approval_gate_words(row, goal))
                 .transpose()?,
+            gate_wording: goal
+                .map(|_| approval_gate_wording(row))
+                .transpose()?
+                .flatten(),
             action: row.prompt.clone().unwrap_or_default(),
             values: approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?,
             meanwhile: row.meanwhile.clone(),
+            file,
             leave_handoffs: super::control_members::leave_handoffs(row),
             server_worded: false,
             server_acted: row.host_kind.is_some() || row.operation.is_some(),
@@ -5169,6 +5311,16 @@ fn request_due(row: &space_person_request::Model) -> Option<ApiTime> {
     row.acknowledged_for
         .or(row.if_no_answer_at)
         .map(|at| ApiTime(at.to_utc()))
+}
+
+fn approval_gate_wording(
+    row: &space_person_request::Model,
+) -> Result<Option<String>, PersonRequestError> {
+    let Some(gate) = &row.gate else {
+        return Ok(None);
+    };
+    let wording = super::goals::gate_wording(&gate["wording"]).map_err(anyhow::Error::from)?;
+    Ok(Some(wording))
 }
 
 fn approval_gate_words(

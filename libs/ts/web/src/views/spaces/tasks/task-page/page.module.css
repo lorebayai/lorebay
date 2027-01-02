@@ -89,6 +89,41 @@
   }
 }
 
+.page[data-page-column]:not([data-phone]):has(
+    :is([data-files-open], [data-task-files-fold])
+  ) {
+  max-inline-size: var(--task-files-column-width);
+}
+
+.page[data-page-column]:not([data-phone]):has(
+    :is([data-files-open], [data-task-files-fold])
+  )
+  > :not([data-slot="popover-content"]) {
+  max-inline-size: none;
+}
+
+.filesTrigger {
+  inline-size: 100%;
+  padding-inline: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.filesTriggerContent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  text-align: start;
+}
+
+.filesTriggerContent > svg {
+  flex: none;
+  inline-size: var(--disclosure-row-size);
+  block-size: var(--disclosure-row-size);
+}
+
 .page[data-single] {
   grid-template-rows: none;
   grid-template-columns: minmax(0, 1fr);
@@ -113,11 +148,29 @@
 }
 
 .foldBody,
+.detailsBody,
+.versionControls {
+  min-inline-size: 0;
+  padding-block: var(--space-xs) var(--space-sm);
+}
+
+.foldBody,
 .detailsBody {
   display: grid;
   gap: var(--space-md);
-  min-inline-size: 0;
-  padding-block: var(--space-xs) var(--space-sm);
+}
+
+.versionControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+/* Flex shares would differ: the switcher has no start padding. */
+.versionControls[data-phone]:has(> button ~ button) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .detailsBody {

@@ -10,7 +10,8 @@ use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, timeout};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
 
-use crate::runner::{RestartBackoff, RunOutcome, run_job_once};
+use crate::metrics::JobMetrics;
+use crate::runner::{RestartBackoff, RunOutcome, join_failure_reason, run_job_once};
 use crate::{Job, JobLimits, LeaseKey, LeaseSession, RunnerSettings};
 
 pub(crate) struct Supervisor {
@@ -21,6 +22,7 @@ pub(crate) struct Supervisor {
     session: Option<Box<dyn LeaseSession>>,
     releases: VecDeque<(LeaseKey, Option<Duration>)>,
     runs: HashMap<Id, RunningLease>,
+    metrics: Arc<JobMetrics>,
 }
 
 impl Supervisor {
@@ -28,6 +30,7 @@ impl Supervisor {
         settings: &RunnerSettings,
         stop: CancellationToken,
         jobs: BTreeMap<LeaseKey, Arc<dyn Job>>,
+        metrics: Arc<JobMetrics>,
     ) -> Self {
         Self {
             settings: settings.clone(),
@@ -40,6 +43,7 @@ impl Supervisor {
             session: None,
             releases: VecDeque::new(),
             runs: HashMap::new(),
+            metrics,
         }
     }
 
@@ -160,6 +164,7 @@ impl Supervisor {
             leased.job.clone(),
             self.settings.clone(),
             self.stop.clone(),
+            self.metrics.clone(),
         ));
         self.runs.insert(task.id(), RunningLease { key, started });
     }
@@ -182,7 +187,14 @@ impl Supervisor {
             }
             result if !self.stop.is_cancelled() => {
                 if let Err(error) = result {
-                    error!(job = leased.job.key(), %error, "leased job task failed");
+                    error!(
+                        job = leased.job.key(),
+                        reason = join_failure_reason(&error),
+                        "leased job task failed"
+                    );
+                    if error.is_panic() {
+                        self.metrics.record_restart(leased.job.key(), "panicked");
+                    }
                 }
                 Some(leased.backoff.next_delay(started.elapsed()))
             }
@@ -192,7 +204,7 @@ impl Supervisor {
     }
 
     async fn free_next(&mut self) {
-        let Some((key, delay)) = self.releases.pop_front() else {
+        let Some((key, delay)) = self.releases.front().copied() else {
             return;
         };
         if let Some(session) = self.session.as_mut() {
@@ -203,9 +215,21 @@ impl Supervisor {
                     key = key.key(),
                     "job lease was no longer held"
                 );
+                if !self.stop.is_cancelled()
+                    && let Some(leased) = self.jobs.get(&key)
+                {
+                    self.metrics.record_lease_loss(leased.job.key());
+                }
             }
         }
-        self.finish_release(key, delay);
+        if self
+            .releases
+            .front()
+            .is_some_and(|&(front, _)| front == key)
+        {
+            self.releases.pop_front();
+            self.finish_release(key, delay);
+        }
     }
 
     fn finish_release(&mut self, key: LeaseKey, delay: Option<Duration>) {
@@ -224,7 +248,11 @@ impl Supervisor {
         while let Some((key, delay)) = self.releases.pop_front() {
             self.finish_release(key, delay);
         }
+        let stopping = self.stop.is_cancelled();
         for job in self.jobs.values_mut() {
+            if job.held && !stopping {
+                self.metrics.record_lease_loss(job.job.key());
+            }
             job.held = false;
         }
     }

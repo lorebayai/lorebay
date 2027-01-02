@@ -18,6 +18,7 @@ export type Variant =
   | "space_mode"
   | "settings"
   | "second-step"
+  | "second-step-plain"
   | "hosted";
 const initial = (extraProblem?: string) => ({
   page: true,
@@ -39,6 +40,9 @@ const initial = (extraProblem?: string) => ({
   usernameConfirmed: true,
   password: undefined as string | undefined,
   secondStep: "off" as SecondStep,
+  secondStepLock: undefined as { retryAt?: string } | undefined,
+  backupCodesOffered: true,
+  setupFinish: undefined as "other" | "no-answer" | undefined,
   refusal: undefined as string | undefined,
   shortLinks: false,
   gatewayRefuses: false,
@@ -106,7 +110,14 @@ export async function startBackend(
 ) {
   let web = "";
   const state = initial(extraProblem);
-  const counts = { payload: 0, extra: 0, namespace: 0, signOut: 0 };
+  const counts = {
+    payload: 0,
+    extra: 0,
+    namespace: 0,
+    signOut: 0,
+    startSetup: 0,
+    finishSetup: 0,
+  };
   const calls: unknown[] = [];
   const namespace = {
     id: "tenant",
@@ -142,7 +153,7 @@ export async function startBackend(
               : []),
             ...(variant === "hosted" ? ["sign_up"] : []),
             ...(variant === "hosted" && state.recovery ? ["recovery"] : []),
-            ...(variant === "second-step"
+            ...(variant.startsWith("second-step")
               ? ["sign_in_security", "second_step"]
               : []),
             ...(variant === "settings"
@@ -179,10 +190,9 @@ export async function startBackend(
               social_sign_in: "run",
               session_token: variant === "hosted" ? "hosted" : "run",
             },
-            account:
-              variant === "second-step"
-                ? ["password", "second_step"]
-                : ["password"],
+            account: variant.startsWith("second-step")
+              ? ["password", "second_step"]
+              : ["password"],
             sign_in_methods: {
               password: true,
               email_link: false,
@@ -290,7 +300,29 @@ export async function startBackend(
       return json({ password: { set_at: null }, identities: [] });
     if (path === "/v1/fixture/second-step") {
       void (readBody(request) as Promise<SecondStepCall>).then((input) => {
-        const { step, answer } = answerSecondStep(state.secondStep, input, web);
+        if (input.call === "start") counts.startSetup++;
+        if (input.call === "finish") {
+          counts.finishSetup++;
+          if (state.setupFinish === "no-answer") {
+            response.destroy();
+            return;
+          }
+          if (state.setupFinish === "other") {
+            return json({
+              kind: "refused",
+              code: "unavailable",
+              reason: "other",
+              sentence: "Sign in again before you change your authenticator.",
+            });
+          }
+        }
+        const { step, answer } = answerSecondStep(
+          state.secondStep,
+          input,
+          web,
+          state.secondStepLock,
+          state.backupCodesOffered,
+        );
         state.secondStep = step;
         json(answer);
       });
@@ -457,6 +489,8 @@ export async function startBackend(
       counts.extra = 0;
       counts.namespace = 0;
       counts.signOut = 0;
+      counts.startSetup = 0;
+      counts.finishSetup = 0;
       calls.length = 0;
     },
     async close() {

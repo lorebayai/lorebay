@@ -11,13 +11,14 @@ use chrono::{DateTime, Utc};
 use lorebay_core::{
     AccountCall, ActorChannel, Caller, CallerError, KnowledgeProposalVendor, LinkKind, OrgRole,
     PersonDeparturePreview, Preview, SpaceAccessError, TenantKind, WriteAsk, WriteOperation,
-    WriteSubject, preview_person_departure, short_link_address, tenant_content_counts_in,
-    tenants_by_id,
+    WriteSubject, live_space_names_in, preview_person_departure, short_link_address,
+    tenant_content_counts_in, tenants_by_id,
 };
+use lorebay_database::is_database_timeout;
 use lorebay_http::{
     HttpLimits, IdempotencyCaller, IdempotencyKey, KeyedWrite, ProblemResponse, RouteCall,
     SERVER_FEATURE_UNSUPPORTED, WriteOutcome, WriteResult, check_idempotency_headers, malformed,
-    payload_too_large,
+    payload_too_large, record_server_error, server_internal, server_timeout,
 };
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::{PreviewItem, PreviewWords, Problem, ProblemDocument, ProblemMembers};
@@ -37,7 +38,7 @@ use crate::domain::account_deletion::{
     refuse_inactive_account,
 };
 use crate::domain::named_agents::build_keyed_write;
-use crate::domain::people_admin::merge_sponsored_agents;
+use crate::domain::people_admin::{merge_sponsored_agents, named_agent_work, named_requests};
 use crate::oauth::no_store_headers;
 use crate::problem::{
     ACCOUNT_CONFIRM_MISMATCH, AuthProblem, PERSON_USERS_FILE, field_not_accepted_message,
@@ -114,7 +115,7 @@ pub(crate) async fn delete(
 ) -> Result<Response, AuthProblem> {
     let caller = caller?;
     if caller.cli_tenant_id.is_some() {
-        return cli_delete_hand_off(&state, caller.account_id).await;
+        return cli_delete_hand_off(&state, caller.account_id, caller.session_id).await;
     }
     let confirm = read_confirm(request, &state).await?;
     let kept = state.library.settings().core.write_replay;
@@ -146,7 +147,11 @@ pub(crate) async fn delete(
     Ok((no_store_headers(), Json(WriteResult::done(body))).into_response())
 }
 
-async fn cli_delete_hand_off(state: &AuthState, account_id: Uuid) -> Result<Response, AuthProblem> {
+async fn cli_delete_hand_off(
+    state: &AuthState,
+    account_id: Uuid,
+    session_id: Uuid,
+) -> Result<Response, AuthProblem> {
     let settings = state.library.settings();
     if !settings.decision_pages.step_up {
         return Err(Problem::builder()
@@ -158,7 +163,7 @@ async fn cli_delete_hand_off(state: &AuthState, account_id: Uuid) -> Result<Resp
             .build()
             .into());
     }
-    let token = give_deletion_hand_off(state, account_id)
+    let token = give_deletion_hand_off(state, account_id, session_id)
         .await
         .map_err(deletion_problem)?;
     let short_link = short_link_address(&settings.web_base, LinkKind::StepUpHandOff, &token);
@@ -352,6 +357,12 @@ async fn personal_preview(
     let counts = tenant_content_counts_in(tx, &personal.to_string())
         .await
         .map_err(|error| internal_problem(&error, "personal deletion counts"))?;
+    let spaces: Vec<_> = live_space_names_in(tx, personal)
+        .await
+        .map_err(|error| internal_problem(&error, "personal deletion spaces"))?
+        .into_iter()
+        .map(|(id, name, slug)| json!({"id": id, "slug": slug, "name": name}))
+        .collect();
     let now = unix_millis(state.clock.now())
         .map_err(|error| internal_problem(&error, "personal agent clock"))?;
     let agents = AgentRepository::builder()
@@ -364,6 +375,7 @@ async fn personal_preview(
         "namespace",
         [
             ("spaces", json!(counts.spaces)),
+            ("space_names", json!(spaces)),
             ("goals", json!(counts.goals)),
             ("files", json!(counts.files)),
             ("agents", json!(agents)),
@@ -419,7 +431,14 @@ async fn org_previews(
             tool_counts.get(&row.tenant_id).copied().unwrap_or(0),
             cli_counts.get(&row.tenant_id).copied().unwrap_or(0),
         );
-        let item = org_preview_for_row(state, tx, account_id, &row, (&tenant.name, counts)).await?;
+        let item = org_preview_for_row(
+            state,
+            tx,
+            account_id,
+            &row,
+            ((&tenant.name, &tenant.slug), counts),
+        )
+        .await?;
         items.push(item);
         live_orgs.push((row.tenant_id, row.person_id));
     }
@@ -431,7 +450,7 @@ async fn org_preview_for_row(
     tx: &DatabaseTransaction,
     account_id: Uuid,
     row: &AccountPersonRow,
-    (org_name, (sign_ins, cli_sign_ins)): (&str, (u64, u64)),
+    (org, (sign_ins, cli_sign_ins)): ((&str, &str), (u64, u64)),
 ) -> Result<PreviewItem, AuthProblem> {
     let org_role = row.role.as_deref().and_then(OrgRole::parse);
     let org_caller = Caller::builder()
@@ -448,7 +467,7 @@ async fn org_preview_for_row(
         state,
         tx,
         (&org_caller, row.tenant_id, row.person_id),
-        (org_name, sign_ins, cli_sign_ins),
+        (org, sign_ins, cli_sign_ins),
     )
     .await
 }
@@ -457,7 +476,7 @@ async fn single_org_preview(
     state: &AuthState,
     tx: &DatabaseTransaction,
     (caller, tenant_uuid, person_uuid): (&Caller, Uuid, Uuid),
-    (org_name, sign_ins, cli_sign_ins): (&str, u64, u64),
+    ((org_name, org_slug), sign_ins, cli_sign_ins): ((&str, &str), u64, u64),
 ) -> Result<PreviewItem, AuthProblem> {
     let mut departure = preview_person_departure(&state.library, tx, caller, &caller.person_id)
         .await
@@ -485,6 +504,7 @@ async fn single_org_preview(
         [
             ("namespace_id", json!(tenant_uuid.to_string())),
             ("name", json!(org_name)),
+            ("slug", json!(org_slug)),
             ("sign_ins", json!(sign_ins)),
             ("cli_sign_ins", json!(cli_sign_ins)),
             ("tokens", json!(0)),
@@ -503,12 +523,15 @@ fn render_org_agents(
     departure: &PersonDeparturePreview,
     vendors: &BTreeMap<String, KnowledgeProposalVendor>,
 ) -> Vec<Value> {
+    let slugs = &departure.visible_space_slugs;
     departure
         .agents
         .iter()
         .map(|agent| {
             let vendor = vendors.get(&agent.agent_id);
             let harness = vendor.map(|vendor| vendor.name.as_str()).unwrap_or("");
+            let mut withdrawn = named_agent_work(&agent.withdrawn_requests, slugs);
+            withdrawn.extend(named_requests(&agent.outside_withdrawn_requests, slugs));
             json!({
                 "id": agent.agent_id,
                 "name": agent.agent_name,
@@ -518,6 +541,10 @@ fn render_org_agents(
                 "planned_tasks_returned": agent.planned_tasks_returned,
                 "goals_released": agent.goals_released,
                 "requests": agent.requests_withdrawn,
+                "canceled_tasks": named_agent_work(&agent.canceled_tasks, slugs),
+                "returned_tasks": named_agent_work(&agent.returned_tasks, slugs),
+                "released_goals": named_agent_work(&agent.released_goals, slugs),
+                "withdrawn_requests": withdrawn,
             })
         })
         .collect()
@@ -531,6 +558,7 @@ fn render_passing_requests(departure: &PersonDeparturePreview) -> Vec<Value> {
             json!({
                 "space_id": group.space_id,
                 "space_name": group.space_name,
+                "space_slug": departure.visible_space_slugs.get(&group.space_id),
                 "count": group.count,
                 "recipient": group.recipient.as_ref().map(|person| {
                     json!({ "id": person.id, "username": person.username, "name": person.name })
@@ -541,6 +569,7 @@ fn render_passing_requests(departure: &PersonDeparturePreview) -> Vec<Value> {
 }
 
 fn render_withdrawn_requests(departure: &PersonDeparturePreview) -> Vec<Value> {
+    let slugs = &departure.visible_space_slugs;
     departure
         .withdrawn_requests
         .iter()
@@ -548,7 +577,9 @@ fn render_withdrawn_requests(departure: &PersonDeparturePreview) -> Vec<Value> {
             json!({
                 "space_id": group.space_id,
                 "space_name": group.space_name,
+                "space_slug": group.space_id.as_ref().and_then(|id| slugs.get(id)),
                 "count": group.count,
+                "requests": named_requests(&group.requests, slugs).collect::<Vec<_>>(),
             })
         })
         .collect()
@@ -562,6 +593,7 @@ fn render_passing_goals(departure: &PersonDeparturePreview) -> Vec<Value> {
             json!({
                 "space_id": goal.space_id,
                 "space_name": goal.space_name,
+                "space_slug": departure.visible_space_slugs.get(&goal.space_id),
                 "goal_id": goal.goal_id,
                 "key": goal.key,
                 "title": goal.title,
@@ -590,6 +622,7 @@ fn render_space_owners(departure: &PersonDeparturePreview) -> Vec<Value> {
             json!({
                 "space_id": space.space_id,
                 "space_name": space.space_name,
+                "space_slug": departure.visible_space_slugs.get(&space.space_id),
                 "private": space.private,
                 "gains_access": space.gains_access,
                 "gaining_owner_ids": space.gaining_owner_ids,
@@ -645,11 +678,15 @@ fn deletion_problem(error: AccountDeletionCheckError) -> AuthProblem {
         AccountDeletionCheckError::SessionEnded => CallerError::SessionEnded.into(),
         AccountDeletionCheckError::Idempotency(error) => idempotency_problem(error),
         AccountDeletionCheckError::JournalAfterCommit(error) => {
-            tracing::error!(
-                ?error,
-                "account deletion committed before journal append failed"
+            record_server_error(
+                "account deletion committed before journal append",
+                format_args!("{error:?}"),
             );
-            internal_problem(error.as_ref(), "account deletion journal").into()
+            if is_database_timeout(error.as_ref()) {
+                server_timeout().into()
+            } else {
+                server_internal().into()
+            }
         }
         AccountDeletionCheckError::Unavailable(error) => {
             internal_problem(error.as_ref(), "account deletion").into()

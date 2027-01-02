@@ -323,6 +323,7 @@ export function AppShell({
         ref={frame}
         className={styles.frame}
         data-phone-page={phonePage}
+        data-phone-tabs={phoneSections != null || undefined}
         data-sidebar={sidebar != null || undefined}
         data-scroll-phone-workspace={scrollPhoneWorkspace || undefined}
         data-scroll-desktop-navigation={scrollDesktopNavigation || undefined}

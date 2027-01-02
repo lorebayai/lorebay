@@ -27,6 +27,7 @@ mod error;
 mod jobs;
 mod keys;
 mod local;
+mod metered;
 mod migration;
 mod restore;
 mod retention;

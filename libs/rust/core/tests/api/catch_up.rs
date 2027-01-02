@@ -3,6 +3,7 @@ use std::io;
 use std::iter::once;
 use std::mem::take;
 use std::slice::from_ref;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::yield_now;
@@ -18,19 +19,18 @@ use lorebay_core::{
     DisplayNameChange, Event, FeedError, FeedFilters, FeedPosition, Hint, KnowledgeChanges,
     KnowledgeTarget, LibraryState, LiveBus, LiveBusCapabilities, LiveMessage, LogHandler,
     NewKnowledgeEntry, NewTask, Position, Presence, RESYNC_KIND, RecordRef, Refs, Refusal,
-    RefusalKind, RemovalConfirmation, Scope, SeenMark, SeenMutes, SeenRead, SpaceAccessError,
-    States, TargetKind, TaskError, VersionedKnowledgeTarget, WriteOperation,
-    catch_up_purge_functions, change_index_consumer, change_knowledge_entry, check_live_scopes,
-    create_knowledge_entry, create_task, delete_task, finish_task, get_since_you_looked, list_feed,
-    mark_seen, read_events, remove_space_member, resolve_live_open, resolve_task_viewer,
-    resolve_viewer_scopes_in_namespace, space_of_target,
+    RefusalKind, Scope, SeenMark, SeenMutes, SeenObject, SeenRead, SpaceAccessError, States,
+    TargetKind, TaskError, VersionedKnowledgeTarget, WriteOperation, catch_up_purge_functions,
+    change_index_consumer, change_knowledge_entry, check_live_scopes, create_knowledge_entry,
+    create_task, delete_task, finish_task, get_since_you_looked, list_feed, mark_seen, read_events,
+    resolve_live_open, resolve_task_viewer, resolve_viewer_scopes_in_namespace, space_of_target,
 };
 
 use lorebay_core::{
     FeedLine, Goal, GoalHealthValue, GoalState, GoalVerdict, LinkAddress, NewAgentFileLink,
-    NewFinding, NewGoal, NewPlanItem, NewPlanRevision, NewRound, NewRoundFinding, PursuitTarget,
-    TaskTarget, add_finding, add_round, claim_task, get_goal, link_agent_file, pursue_goal,
-    release_goal, revise_plan, set_goal,
+    NewFinding, NewGoal, NewGoalUpdate, NewPlanItem, NewPlanRevision, NewRound, NewRoundFinding,
+    PursuitTarget, TaskTarget, add_finding, add_goal_update, add_round, claim_task, get_goal,
+    link_agent_file, pursue_goal, release_goal, revise_plan, set_goal,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -42,7 +42,7 @@ use lorebay_storage::{
     Scope as ErasureScope, ScopeKind, erase, purge_functions,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, Func, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -422,35 +422,55 @@ impl LiveBus for Hints {
 }
 
 #[tokio::test]
-async fn feed_pages_matching_cards_across_spaces_and_resolves_bridged_ids() {
+async fn feed_merges_bridged_cards_and_resolves_requested_ids() {
     with_postgres(check_feed).await;
     with_sqlite(async |fixture, _| check_feed(fixture).await).await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the scenario compares both sides of the same card merge"
-)]
+#[tokio::test]
+async fn feed_merges_arrivals_in_any_order() {
+    let scenario = async |fixture: &Fixture| {
+        let (_, events) = seed_purge_events(fixture).await;
+        let result = events.iter().find(|e| e.kind == "task.finished").unwrap();
+        let knowledge = events
+            .iter()
+            .find(|e| e.kind == "knowledge.written")
+            .unwrap();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let base = Utc::now();
+        let mut group = [
+            base,
+            base + TimeDelta::minutes(20),
+            base + TimeDelta::minutes(40),
+        ]
+        .map(|at| {
+            let mut event = feed_event(result, at);
+            event.kind = "task.started".into();
+            event
+        });
+        group[1].actor = knowledge.actor.clone();
+        check_arrival_orders(fixture, consumer.after_commit().unwrap(), &group).await;
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
 async fn check_feed(fixture: &Fixture) {
     let (task, events) = seed_purge_events(fixture).await;
-    let result = events
-        .iter()
-        .find(|event| event.kind == "task.finished")
-        .unwrap();
+    let result = events.iter().find(|e| e.kind == "task.finished").unwrap();
     let knowledge = events
         .iter()
-        .find(|event| event.kind == "knowledge.written")
+        .find(|e| e.kind == "knowledge.written")
         .unwrap();
     let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
-
     let base = Utc::now();
-    let times = [
+    let mut group = [
         base,
         base + TimeDelta::minutes(20),
         base + TimeDelta::minutes(40),
-    ];
-    let mut group = times.map(|at| {
+    ]
+    .map(|at| {
         let mut event = feed_event(result, at);
         event.kind = "task.started".into();
         event
@@ -463,36 +483,19 @@ async fn check_feed(fixture: &Fixture) {
     )
     .await
     .unwrap();
-    let before = list_feed(
-        &fixture.state,
-        &fixture.person,
-        "team",
-        FeedFilters::default(),
-        FeedPosition::default(),
-    )
-    .await
-    .unwrap();
+    let before = read_feed(fixture, &fixture.state, FeedFilters::default()).await;
     assert_eq!(
-        before.items.iter().map(|card| card.id).collect::<Vec<_>>(),
+        before.items.iter().map(|c| c.id).collect::<Vec<_>>(),
         [group[2].id, group[0].id]
     );
     apply_batch(&fixture.runtime, handler, from_ref(&group[1]))
         .await
         .unwrap();
-
     let selected = FeedFilters {
         cards: Some(BTreeSet::from([group[2].id, group[0].id])),
         ..FeedFilters::default()
     };
-    let merged = list_feed(
-        &fixture.state,
-        &fixture.person,
-        "team",
-        selected,
-        FeedPosition::default(),
-    )
-    .await
-    .unwrap();
+    let merged = read_feed(fixture, &fixture.state, selected).await;
     let card = &merged.items[0];
     assert_eq!(merged.total, 1);
     assert_eq!(card.id, group[0].id);
@@ -502,24 +505,241 @@ async fn check_feed(fixture: &Fixture) {
         card.requested_ids.iter().copied().collect::<BTreeSet<_>>(),
         BTreeSet::from([group[0].id, group[2].id])
     );
-    let folded = &card.lines[0];
-    assert_eq!(folded.actor.as_ref().unwrap().kind, "agent");
-    assert_eq!(
-        folded
-            .folded
-            .iter()
-            .flat_map(|line| line.changes.iter().copied())
-            .collect::<Vec<_>>(),
-        [group[2].id, group[0].id]
-    );
+    assert_eq!(card.lines[0].actor.as_ref().unwrap().kind, "agent");
+    let folded_ids: Vec<_> = card.lines[0]
+        .folded
+        .iter()
+        .flat_map(|l| l.changes.iter().copied())
+        .collect();
+    assert_eq!(folded_ids, [group[2].id, group[0].id]);
     assert_eq!(card.lines[1].changes, [group[1].id]);
+}
 
-    check_arrival_orders(fixture, handler, &group).await;
-    check_feed_pages(fixture, handler, knowledge, (&task, result), base).await;
-    check_feed_history(fixture, handler, knowledge).await;
-    check_question_cards(fixture, handler, &task, result, base - TimeDelta::days(30)).await;
-    check_knowledge_answer(fixture, handler).await;
-    check_feed_identities(fixture, handler).await;
+#[tokio::test]
+async fn feed_pages_across_spaces_with_cursor_and_before() {
+    with_postgres(check_feed_pages).await;
+    with_sqlite(async |fixture, _| check_feed_pages(fixture).await).await;
+}
+
+#[tokio::test]
+async fn feed_refuses_before_card_combined_with_cursor() {
+    let scenario = async |fixture: &Fixture| {
+        let (_, events) = seed_purge_events(fixture).await;
+        let knowledge = events
+            .iter()
+            .find(|e| e.kind == "knowledge.written")
+            .unwrap();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let handler = consumer.after_commit().unwrap();
+        let remote = seed_feed_space(fixture).await;
+        let at =
+            DateTime::from_timestamp_millis((Utc::now() + TimeDelta::hours(2)).timestamp_millis())
+                .unwrap();
+        apply_batch(
+            &fixture.runtime,
+            handler,
+            &[feed_event(&remote, at), feed_event(knowledge, at)],
+        )
+        .await
+        .unwrap();
+        let filters = FeedFilters {
+            kinds: BTreeSet::from(["knowledge".into(), "results".into()]),
+            ..FeedFilters::default()
+        };
+        let first = list_feed(
+            &fixture.state,
+            &fixture.person,
+            "team",
+            filters.clone(),
+            FeedPosition {
+                limit: Some(1),
+                ..FeedPosition::default()
+            },
+        )
+        .await
+        .unwrap();
+        let pos = FeedPosition {
+            cursor: first.next_cursor,
+            before_card: first.next_before.unwrap().card,
+            ..FeedPosition::default()
+        };
+        let orphan = list_feed(&fixture.state, &fixture.person, "team", filters, pos).await;
+        assert!(matches!(orphan, Err(FeedError::Invalid("before_card", _))));
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn feed_hides_removed_remote_knowledge_entry_title() {
+    with_postgres(check_removed_remote_knowledge).await;
+    with_sqlite(async |fixture, _| check_removed_remote_knowledge(fixture).await).await;
+}
+
+async fn check_removed_remote_knowledge(fixture: &Fixture) {
+    let _ = seed_purge_events(fixture).await;
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    let handler = consumer.after_commit().unwrap();
+    let remote = seed_feed_space(fixture).await;
+    let at = DateTime::from_timestamp_millis((Utc::now() + TimeDelta::hours(2)).timestamp_millis())
+        .unwrap();
+    let top = feed_event(&remote, at + TimeDelta::microseconds(101));
+    apply_batch(&fixture.runtime, handler, from_ref(&top))
+        .await
+        .unwrap();
+    mark(
+        fixture,
+        &remote,
+        ErasureScope {
+            kind: ScopeKind::Version,
+            id: version(&remote),
+        },
+        ErasureCause::Removal,
+    )
+    .await;
+    let filters = FeedFilters {
+        kinds: BTreeSet::from(["knowledge".into(), "results".into()]),
+        ..FeedFilters::default()
+    };
+    let page = read_feed(fixture, &fixture.state, filters).await;
+    let remote_card = page.items.iter().find(|c| c.id == top.id).unwrap();
+    assert_eq!(
+        remote_card.newest_at,
+        at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    );
+    assert_eq!(remote_card.lines[0].records[0].path, None);
+    assert_eq!(remote_card.lines[0].text, "Wrote a removed Knowledge entry");
+}
+
+#[tokio::test]
+async fn feed_erases_result_version_and_rewinds_card() {
+    with_postgres(check_erased_result_version).await;
+    with_sqlite(async |fixture, _| check_erased_result_version(fixture).await).await;
+}
+
+async fn check_erased_result_version(fixture: &Fixture) {
+    let (_, events) = seed_purge_events(fixture).await;
+    let result = events.iter().find(|e| e.kind == "task.finished").unwrap();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    let handler = consumer.after_commit().unwrap();
+    let erased = feed_event(result, Utc::now() - TimeDelta::hours(8));
+    let starter = Event {
+        states: Some(States {
+            before: Some("working".into()),
+            after: Some("failed".into()),
+        }),
+        ..feed_event(result, erased.occurred_at - TimeDelta::minutes(5))
+    };
+    apply_batch(&fixture.runtime, handler, &[erased, starter.clone()])
+        .await
+        .unwrap();
+    mark(
+        fixture,
+        result,
+        ErasureScope {
+            kind: ScopeKind::Version,
+            id: version(result),
+        },
+        ErasureCause::Erasure,
+    )
+    .await;
+    let filters = FeedFilters {
+        kinds: BTreeSet::from(["results".into()]),
+        ..FeedFilters::default()
+    };
+    let page = read_feed(fixture, &fixture.state, filters).await;
+    assert_eq!(page.items.len(), 1);
+    let later = &page.items[0];
+    assert_eq!(later.id, starter.id);
+    assert_eq!(later.count, 1);
+    assert_eq!(later.lines[0].changes, [starter.id]);
+    assert_eq!(
+        later.newest_at,
+        starter
+            .occurred_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    );
+}
+
+#[tokio::test]
+async fn feed_hides_removed_task_results_and_reviews() {
+    let scenario = async |fixture: &Fixture| {
+        let (task, events) = seed_purge_events(fixture).await;
+        let result = events
+            .iter()
+            .find(|event| event.kind == "task.finished")
+            .unwrap();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let handler = consumer.after_commit().unwrap();
+        let erased = feed_event(result, Utc::now() - TimeDelta::hours(8));
+        let starter = Event {
+            states: Some(States {
+                before: Some("working".into()),
+                after: Some("failed".into()),
+            }),
+            ..feed_event(result, erased.occurred_at - TimeDelta::minutes(5))
+        };
+        apply_batch(
+            &fixture.runtime,
+            handler,
+            &[erased.clone(), starter.clone()],
+        )
+        .await
+        .unwrap();
+        check_result_card(fixture, handler, &task, &starter, &erased).await;
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn feed_filters_knowledge_history_and_membership_events() {
+    let scenario = async |fixture: &Fixture| {
+        let (_, events) = seed_purge_events(fixture).await;
+        let knowledge = events
+            .iter()
+            .find(|event| event.kind == "knowledge.written")
+            .unwrap();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        check_feed_history(fixture, consumer.after_commit().unwrap(), knowledge).await;
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn feed_question_cards_respect_since_and_request_policy() {
+    let scenario = async |fixture: &Fixture| {
+        let (task, events) = seed_purge_events(fixture).await;
+        let result = events
+            .iter()
+            .find(|event| event.kind == "task.finished")
+            .unwrap();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        check_question_cards(
+            fixture,
+            consumer.after_commit().unwrap(),
+            &task,
+            result,
+            Utc::now() - TimeDelta::days(30),
+        )
+        .await;
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn feed_renders_approved_knowledge_and_removes_identities() {
+    let scenario = async |fixture: &Fixture| {
+        let _ = seed_purge_events(fixture).await;
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let handler = consumer.after_commit().unwrap();
+        check_knowledge_answer(fixture, handler).await;
+        check_feed_identities(fixture, handler).await;
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
 }
 
 async fn check_arrival_orders(fixture: &Fixture, handler: &dyn LogHandler, events: &[Event; 3]) {
@@ -565,154 +785,58 @@ fn feed_event(event: &Event, at: chrono::DateTime<Utc>) -> Event {
     event
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "both paging forms read the same two-space selection"
-)]
-async fn check_feed_pages(
-    fixture: &Fixture,
-    handler: &dyn LogHandler,
-    knowledge: &Event,
-    (task, result): (&lorebay_core::CreatedTask, &Event),
-    base: chrono::DateTime<Utc>,
-) {
+async fn check_feed_pages(fixture: &Fixture) {
+    let (_, events) = seed_purge_events(fixture).await;
+    let knowledge = events
+        .iter()
+        .find(|e| e.kind == "knowledge.written")
+        .unwrap();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    let handler = consumer.after_commit().unwrap();
     let remote = seed_feed_space(fixture).await;
-    let at =
-        chrono::DateTime::from_timestamp_millis((base + TimeDelta::hours(2)).timestamp_millis())
-            .unwrap();
+    let at = DateTime::from_timestamp_millis((Utc::now() + TimeDelta::hours(2)).timestamp_millis())
+        .unwrap();
     let top = feed_event(&remote, at + TimeDelta::microseconds(101));
     let tied = feed_event(knowledge, at + TimeDelta::microseconds(900));
-    let erased = feed_event(result, base - TimeDelta::hours(8));
-    let starter = Event {
-        states: Some(States {
-            before: Some("working".into()),
-            after: Some("failed".into()),
-        }),
-        ..feed_event(result, erased.occurred_at - TimeDelta::minutes(5))
-    };
-    let earlier = (1..=130)
-        .flat_map(|offset| {
-            let at = at - TimeDelta::hours(2 * offset);
-            [feed_event(knowledge, at), feed_event(&remote, at)]
+    let mut batch: Vec<_> = (1..=130)
+        .flat_map(|o| {
+            let t = at - TimeDelta::hours(2 * o);
+            [feed_event(knowledge, t), feed_event(&remote, t)]
         })
-        .collect::<Vec<_>>();
-    apply_batch(&fixture.runtime, handler, &earlier)
+        .collect();
+    batch.extend([top.clone(), tied.clone()]);
+    apply_batch(&fixture.runtime, handler, &batch)
         .await
         .unwrap();
-    apply_batch(
-        &fixture.runtime,
-        handler,
-        &[top.clone(), tied.clone(), erased.clone(), starter.clone()],
-    )
-    .await
-    .unwrap();
-    check_result_card(fixture, handler, task, &starter, &erased).await;
-    mark(
-        fixture,
-        result,
-        ErasureScope {
-            kind: ScopeKind::Version,
-            id: version(result),
-        },
-        ErasureCause::Erasure,
-    )
-    .await;
-    mark(
-        fixture,
-        &remote,
-        ErasureScope {
-            kind: ScopeKind::Version,
-            id: version(&remote),
-        },
-        ErasureCause::Removal,
-    )
-    .await;
-
-    let read = async |filters, position| {
-        list_feed(&fixture.state, &fixture.person, "team", filters, position)
-            .await
-            .unwrap()
-    };
     let filters = FeedFilters {
         kinds: BTreeSet::from(["knowledge".into(), "results".into()]),
         ..FeedFilters::default()
     };
-    let first = read(
-        filters.clone(),
-        FeedPosition {
-            limit: Some(1),
-            ..FeedPosition::default()
-        },
-    )
-    .await;
+    let p1 = FeedPosition::builder().limit(Some(1)).build();
+    let first = list_feed(&fixture.state, &fixture.person, "team", filters.clone(), p1)
+        .await
+        .unwrap();
     let before = first.next_before.unwrap();
-    assert_eq!(first.total, 263);
+    assert_eq!(first.total, 262);
     assert_eq!(first.items[0].id, top.id.max(tied.id));
     assert_eq!(before.card, Some(first.items[0].id));
-    let printed = read(
-        filters.clone(),
-        FeedPosition {
-            before: Some(before.at.parse().unwrap()),
-            before_card: before.card,
-            ..FeedPosition::default()
-        },
-    )
-    .await;
-    let orphan = list_feed(
-        &fixture.state,
-        &fixture.person,
-        "team",
-        filters.clone(),
-        FeedPosition {
-            cursor: first.next_cursor.clone(),
-            before_card: before.card,
-            ..FeedPosition::default()
-        },
-    )
-    .await;
-    assert!(matches!(orphan, Err(FeedError::Invalid("before_card", _))));
-    let cursor = read(
-        filters.clone(),
-        FeedPosition {
-            cursor: first.next_cursor,
-            ..FeedPosition::default()
-        },
-    )
-    .await;
+    let before_at = Some(before.at.parse().unwrap());
+    let p2 = FeedPosition::builder()
+        .before(before_at)
+        .before_card(before.card)
+        .build();
+    let printed = list_feed(&fixture.state, &fixture.person, "team", filters.clone(), p2)
+        .await
+        .unwrap();
+    let p3 = FeedPosition::builder().cursor(first.next_cursor).build();
+    let cursor = list_feed(&fixture.state, &fixture.person, "team", filters, p3)
+        .await
+        .unwrap();
     assert_eq!(printed.total, first.total);
     assert_eq!(cursor.total, first.total);
     assert_eq!(printed.items[0].id, top.id.min(tied.id));
-    assert_eq!(
-        printed.items.iter().map(|card| card.id).collect::<Vec<_>>(),
-        cursor.items.iter().map(|card| card.id).collect::<Vec<_>>()
-    );
-    let remote_card = [&first.items[0], &printed.items[0]]
-        .into_iter()
-        .find(|card| card.id == top.id)
-        .unwrap();
-    assert_eq!(
-        remote_card.newest_at,
-        at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-    );
-    let later = printed
-        .items
-        .iter()
-        .find(|card| card.id == starter.id)
-        .unwrap();
-    assert_eq!(later.count, 1);
-    assert_eq!(later.lines[0].changes, [starter.id]);
-    assert_eq!(
-        later.newest_at,
-        starter
-            .occurred_at
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-    );
-    assert_eq!(remote_card.lines[0].records[0].path, None);
-    assert!(
-        remote_card.lines[0].text == "Wrote a removed Knowledge entry",
-        "{}",
-        remote_card.lines[0].text
-    );
+    let ids = |p: &lorebay_core::FeedPage| p.items.iter().map(|c| c.id).collect::<Vec<_>>();
+    assert_eq!(ids(&printed), ids(&cursor));
 }
 
 #[tokio::test]
@@ -1394,8 +1518,7 @@ async fn resolve_task_viewer_names_only_space_members() {
         let other = mk_space(state, owner, "other").await;
         let (_, outsider) = org_member(state, &resolver, owner, "outsider", &[&other]).await;
         let (_, former) = org_member(state, &resolver, owner, "former", &[SPACE]).await;
-        let confirmation = RemovalConfirmation::Confirmed;
-        remove_space_member(state, owner, SPACE, "former", confirmation)
+        super::helpers::remove_space_member_confirmed(state, owner, SPACE, "former")
             .await
             .unwrap();
         let foreign = other_tenant(fixture).await.person_id;
@@ -2631,15 +2754,9 @@ async fn check_agent_space_intersection(fixture: &Fixture) {
     let _ = new_task_in_space(&fixture.state, &harbor, SPACE, "Shared task").await;
     let _ = new_task_in_space(&fixture.state, &sam_other, &left, "Left task").await;
     let _ = new_task_in_space(&fixture.state, &sam_other, &unjoined, "Unjoined task").await;
-    remove_space_member(
-        &fixture.state,
-        owner,
-        &left,
-        "sam",
-        RemovalConfirmation::Confirmed,
-    )
-    .await
-    .unwrap();
+    super::helpers::remove_space_member_confirmed(&fixture.state, owner, &left, "sam")
+        .await
+        .unwrap();
     index_feed(fixture, 3, |record| record.kind == "task").await;
     let page = list_feed(
         &fixture.state,
@@ -4222,4 +4339,1153 @@ async fn assert_departure_feed(fixture: &Fixture, canceled_key: &str) {
     .unwrap();
     let dep_filtered = find_line(&filtered.items, |l| l.text.contains("G-1"));
     assert_eq!(dep_filtered.changes, goal_dep.changes);
+}
+
+async fn mute_databases(run: impl AsyncFn(&Fixture)) {
+    with_postgres(async |fixture| run(fixture).await).await;
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+}
+
+fn mutes_state(f: &Fixture, feed_mutes: usize) -> LibraryState {
+    let mut core = lorebay_core::Settings::default();
+    core.spaces.feed_mutes = feed_mutes;
+    f.state_with(Gates {
+        seen_state: true,
+        surfaces: vec![lorebay_core::MUTES_SURFACE],
+        core: Some(core),
+        ..Gates::default()
+    })
+}
+
+fn mute_person(f: &Fixture) -> Caller {
+    Caller {
+        account_id: Some(Uuid::now_v7().to_string()),
+        ..f.person.clone()
+    }
+}
+
+async fn add_mute_row(
+    state: &LibraryState,
+    caller: &Caller,
+    agent: Option<Uuid>,
+    goal: Option<Uuid>,
+) -> Result<(bool, lorebay_core::FeedMute), FeedError> {
+    state
+        .run_write(async |w| {
+            lorebay_core::add_mute(w, caller, SPACE, lorebay_core::MuteInput { agent, goal }).await
+        })
+        .await
+}
+
+#[tokio::test]
+async fn mutes_add_repeat_limit_cursor_validation_and_tombstone_exclusion() {
+    mute_databases(async |f| {
+        let state = mutes_state(f, 3);
+        let person = mute_person(f);
+        let (agents, goals) = seed_mute_limit_fixture(f).await;
+        assert_mute_validation_and_surface(f, &state, &person, &agents[0], goals[0].id).await;
+        let ids = assert_mute_add_repeat_and_limit(&person, &state, &agents, &goals).await;
+        assert_mute_paging_tombstone_and_remove(
+            f,
+            &state,
+            &person,
+            &agents,
+            (goals[0].space.id, &ids),
+        )
+        .await;
+    })
+    .await;
+}
+
+async fn seed_mute_limit_fixture(f: &Fixture) -> ([Caller; 3], [lorebay_core::Goal; 2]) {
+    f.space().await;
+    let a1 = f.agent_named(&f.person, "agent-a").await;
+    let a2 = f.agent_named(&f.person, "agent-b").await;
+    let a3 = f.agent_named(&f.person, "agent-c").await;
+    f.state
+        .run_write(async |w| super::helpers::new_space(w, &f.person, "sales").await)
+        .await
+        .unwrap();
+    let g1 = f
+        .state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, super::goals::input()).await)
+        .await
+        .unwrap();
+    let g2 = f
+        .state
+        .run_write(async |w| set_goal(w, &f.person, "sales", super::goals::input()).await)
+        .await
+        .unwrap();
+    ([a1, a2, a3], [g1, g2])
+}
+
+async fn assert_mute_validation_and_surface(
+    f: &Fixture,
+    state: &LibraryState,
+    person: &Caller,
+    agent: &Caller,
+    goal_id: Uuid,
+) {
+    let err = lorebay_core::list_mutes(&f.state, person, SPACE, FeedPosition::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, FeedError::MutesUnsupported));
+    let person_only = lorebay_core::list_mutes(state, agent, SPACE, FeedPosition::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        person_only,
+        FeedError::PersonOnly(Some(ref sponsor)) if sponsor == "alice"
+    ));
+    assert_eq!(
+        person_only.message().english(),
+        "lorebay feed runs only as a person. Ask alice to run it from their own CLI sign-in."
+    );
+    let both = add_mute_row(state, person, agent.agent_id(), Some(goal_id))
+        .await
+        .unwrap_err();
+    assert!(matches!(both, FeedError::Invalid("target", _)));
+    let missing = add_mute_row(state, person, Some(Uuid::now_v7()), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(missing, FeedError::NotFound));
+
+    let (outsider, _) = org_member(
+        &f.state,
+        &TestCallerResolver::default(),
+        &f.person,
+        "outsider",
+        &[],
+    )
+    .await;
+    f.state
+        .run_write(async |w| super::helpers::new_space(w, &outsider, "hidden").await)
+        .await
+        .unwrap();
+    let hidden_goal = f
+        .state
+        .run_write(async |w| set_goal(w, &outsider, "hidden", super::goals::input()).await)
+        .await
+        .unwrap();
+    let hidden_agent = Caller {
+        account_id: None,
+        agent: Some(lorebay_core::AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "hidden-agent".into(),
+        }),
+        ..outsider.clone()
+    };
+    f.join_agent(&hidden_agent, "hidden").await;
+    assert!(matches!(
+        add_mute_row(state, person, None, Some(hidden_goal.id)).await,
+        Err(FeedError::NotFound)
+    ));
+    assert!(matches!(
+        add_mute_row(state, person, hidden_agent.agent_id(), None).await,
+        Err(FeedError::NotFound)
+    ));
+}
+
+async fn assert_mute_add_repeat_and_limit(
+    person: &Caller,
+    state: &LibraryState,
+    agents: &[Caller; 3],
+    goals: &[lorebay_core::Goal; 2],
+) -> [Uuid; 3] {
+    let (created_a, mute_a) = add_mute_row(state, person, agents[0].agent_id(), None)
+        .await
+        .unwrap();
+    assert!(created_a);
+    let (_, mute_team) = add_mute_row(state, person, None, Some(goals[0].id))
+        .await
+        .unwrap();
+    let (_, mute_sales) = add_mute_row(state, person, None, Some(goals[1].id))
+        .await
+        .unwrap();
+    let (repeat_at_cap, mute_a_repeat) = add_mute_row(state, person, agents[0].agent_id(), None)
+        .await
+        .unwrap();
+    assert!(!repeat_at_cap);
+    assert_eq!(mute_a_repeat.id, mute_a.id);
+    let too_many = add_mute_row(state, person, agents[1].agent_id(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        &too_many,
+        FeedError::TooManyMutes { count: 3, namespace } if namespace == "Team"
+    ));
+    assert!(too_many.message().english().contains("Team"));
+    [mute_a.id, mute_team.id, mute_sales.id]
+}
+
+async fn assert_mute_paging_tombstone_and_remove(
+    f: &Fixture,
+    state: &LibraryState,
+    person: &Caller,
+    agents: &[Caller; 3],
+    (team_space_id, ids): (Uuid, &[Uuid; 3]),
+) {
+    let p1 = lorebay_core::list_mutes(
+        state,
+        person,
+        SPACE,
+        FeedPosition {
+            limit: Some(2),
+            ..FeedPosition::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(p1.items.len(), 2);
+    let p2 = lorebay_core::list_mutes(
+        state,
+        person,
+        SPACE,
+        FeedPosition {
+            limit: Some(2),
+            cursor: p1.next_cursor,
+            ..FeedPosition::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(p2.items.len(), 1);
+    assert!(p2.next_cursor.is_none());
+    assert_eq!(
+        lorebay_core::replay_mute(state, person, SPACE, ids[1])
+            .await
+            .unwrap()
+            .id,
+        ids[1]
+    );
+    assert_mute_tombstone_exclusion(
+        f,
+        state,
+        person,
+        agents[0].agent_id().unwrap(),
+        agents[2].agent_id(),
+    )
+    .await;
+    assert_mute_removal(f, state, person, team_space_id, (ids[1], ids[2])).await;
+}
+
+async fn assert_mute_tombstone_exclusion(
+    f: &Fixture,
+    state: &LibraryState,
+    person: &Caller,
+    erased_agent: Uuid,
+    replacement_agent: Option<Uuid>,
+) {
+    let base_only = lorebay_storage::ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
+    let tombstone = Erasure {
+        scope: ErasureScope {
+            kind: ScopeKind::Record,
+            id: erased_agent,
+        },
+        covers_record: None,
+        tenant_id: Some(uid(&person.tenant_id)),
+        space_id: None,
+        cause: ErasureCause::Erasure,
+        class: PurgeClass::Hour,
+    };
+    f.runtime
+        .write(async |tx| erase(tx, &base_only, &[tombstone], &ErasureParts::new()).await)
+        .await
+        .unwrap();
+    assert_eq!(
+        lorebay_core::list_mutes(state, person, SPACE, FeedPosition::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        2
+    );
+    assert!(
+        add_mute_row(state, person, replacement_agent, None)
+            .await
+            .unwrap()
+            .0
+    );
+}
+
+async fn assert_mute_removal(
+    f: &Fixture,
+    state: &LibraryState,
+    person: &Caller,
+    team_space_id: Uuid,
+    (team_mute_id, sales_mute_id): (Uuid, Uuid),
+) {
+    let mut space_token = person.clone();
+    space_token.token = Some(
+        lorebay_core::TokenIdentity::builder()
+            .id(Uuid::now_v7().to_string())
+            .name("team-bot")
+            .space(Some(team_space_id))
+            .can(lorebay_core::TokenGrant::ReadWrite)
+            .build(),
+    );
+    let sales_id = sales_mute_id.to_string();
+    let wrong_space = state
+        .run_write(async |w| lorebay_core::remove_mute(w, &space_token, SPACE, &sales_id).await)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        wrong_space,
+        FeedError::Caller(lorebay_core::CallerError::Refused(ref r)) if r.code == "token.space_only"
+    ));
+    let team_id = team_mute_id.to_string();
+    state
+        .run_write(async |w| lorebay_core::remove_mute(w, &space_token, SPACE, &team_id).await)
+        .await
+        .unwrap();
+
+    let mut other = other_tenant(f).await;
+    other.account_id = Some(Uuid::now_v7().to_string());
+    let wrong_person = state
+        .run_write(async |w| {
+            lorebay_core::remove_mute(w, &other, &other.tenant_id, &sales_id).await
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(wrong_person, FeedError::NotFound));
+    state
+        .run_write(async |w| lorebay_core::remove_mute(w, person, SPACE, &sales_id).await)
+        .await
+        .unwrap();
+    let again = state
+        .run_write(async |w| lorebay_core::remove_mute(w, person, SPACE, &sales_id).await)
+        .await
+        .unwrap_err();
+    assert!(matches!(again, FeedError::NotFound));
+}
+
+#[tokio::test]
+async fn postgres_concurrent_mutes_serialize_per_person_limit() {
+    use sea_orm::sea_query::{Func, Query};
+    use sea_orm::{ConnectionTrait, TransactionTrait};
+
+    with_postgres(async |f| {
+        f.space().await;
+        let agent_a = f.agent_named(&f.person, "conc-a").await;
+        let agent_b = f.agent_named(&f.person, "conc-b").await;
+        let state = mutes_state(f, 1);
+
+        let hash =
+            lorebay_types::sha256_hex(&format!("{}/{}", f.person.tenant_id, f.person.person_id));
+        let key = i32::from_be_bytes(u32::from_str_radix(&hash[..8], 16).unwrap().to_be_bytes());
+        let held = f.database.begin().await.unwrap();
+        held.execute(
+            Query::select().expr(
+                Func::cust(Alias::new("pg_advisory_xact_lock"))
+                    .arg(0x6375_6d74_i32)
+                    .arg(key),
+            ),
+        )
+        .await
+        .unwrap();
+
+        let person = mute_person(f);
+        let add_a = add_mute_row(&state, &person, agent_a.agent_id(), None);
+        let add_b = add_mute_row(&state, &person, agent_b.agent_id(), None);
+        let both = async { tokio::join!(add_a, add_b) };
+        tokio::pin!(both);
+        use crate::helpers::wait_for_database_lock_waiters;
+
+        let result = tokio::select! {
+            done = &mut both => panic!("concurrent mutes bypassed advisory lock: {done:?}"),
+            waiting = wait_for_database_lock_waiters(&f.database, 2, |queries| {
+                queries.iter().all(|q| q.contains("pg_advisory_xact_lock"))
+            }) => {
+                waiting.unwrap();
+                held.commit().await.unwrap();
+                both.await
+            }
+        };
+        assert!(matches!(
+            result,
+            (Ok((true, _)), Err(FeedError::TooManyMutes { count: 1, .. }))
+                | (Err(FeedError::TooManyMutes { count: 1, .. }), Ok((true, _)))
+        ));
+        assert_eq!(
+            lorebay_core::list_mutes(&state, &f.person, SPACE, FeedPosition::default())
+                .await
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+    })
+    .await;
+}
+
+struct SeededFeedMutes {
+    muted_agent: Caller,
+    active_agent: Caller,
+    muted_goal_id: Uuid,
+    quiet_space_id: Uuid,
+    quiet_task_id: String,
+    unmuted_cards: lorebay_core::FeedPage,
+}
+
+#[tokio::test]
+async fn mutes_filter_feed_seen_state_and_mark_seen_while_keeping_waiting() {
+    mute_databases(async |f| {
+        let s = seed_feed_mutes(f).await;
+        let state = mutes_state(f, 100);
+        let person = mute_person(f);
+        let unmuted_total = read_seen(
+            &state,
+            &person,
+            SeenRead::Counts {
+                space: None,
+                spaces: Vec::new(),
+                kinds: BTreeSet::new(),
+                bars: None,
+            },
+        )
+        .await["total"]
+            .as_u64()
+            .unwrap();
+        let unmuted_spaces = read_seen(&state, &person, changed_spaces()).await;
+        assert_eq!(unmuted_spaces["items"].as_array().unwrap().len(), 2);
+
+        let (_, mute_agent_row) = add_mute_row(&state, &person, s.muted_agent.agent_id(), None)
+            .await
+            .unwrap();
+        let (_, mute_goal_row) = add_mute_row(&state, &person, None, Some(s.muted_goal_id))
+            .await
+            .unwrap();
+        assert_feed_mute_filtering(f, &state, &s).await;
+        let (apply_as_of, card_as_of) =
+            assert_seen_reads_with_mutes(&state, &person, &s, unmuted_total).await;
+        assert_mark_seen_with_mutes(
+            &person,
+            &state,
+            &s,
+            (&apply_as_of, &card_as_of),
+            (mute_agent_row.id, mute_goal_row.id),
+        )
+        .await;
+    })
+    .await;
+}
+
+async fn finish_mute_task(
+    f: &Fixture,
+    space_slug: &str,
+    agent: &Caller,
+    name: &str,
+    goal_key: Option<&str>,
+) -> lorebay_core::CreatedTask {
+    let input = NewTask::builder()
+        .title(super::helpers::title(name))
+        .goal(goal_key.map(str::to_owned))
+        .build();
+    let t = f
+        .state
+        .run_write(async |w| create_task(w, agent, space_slug, input).await)
+        .await
+        .unwrap();
+    f.state
+        .run_write(async |w| finish_task(w, agent, target(&t), super::ended()).await)
+        .await
+        .unwrap();
+    t
+}
+
+async fn seed_feed_mutes(f: &Fixture) -> SeededFeedMutes {
+    f.space().await;
+    let (quiet_space, _) = f
+        .state
+        .run_write(async |w| super::helpers::new_space(w, &f.person, "quiet").await)
+        .await
+        .unwrap();
+    let muted_agent = f.agent_named(&f.person, "muted-agent").await;
+    f.join_agent(&muted_agent, "quiet").await;
+    let active_agent = f.agent_named(&f.person, "active-agent").await;
+    let muted_goal = seed_titled_goal(f, "Muted Goal Title").await;
+    let active_goal = seed_titled_goal(f, "Active Goal Title").await;
+    for (space_slug, agent, name, goal_key) in [
+        (SPACE, &muted_agent, "Task by muted agent", None),
+        (
+            SPACE,
+            &active_agent,
+            "Task on muted goal",
+            Some(muted_goal.key.as_str()),
+        ),
+        (
+            SPACE,
+            &active_agent,
+            "Active task",
+            Some(active_goal.key.as_str()),
+        ),
+    ] {
+        finish_mute_task(f, space_slug, agent, name, goal_key).await;
+    }
+    let quiet_task = finish_mute_task(f, "quiet", &muted_agent, "Quiet muted task", None).await;
+    f.state
+        .run_write(async |w| pursue_goal(w, &muted_agent, feed_goal_at(&active_goal.key)).await)
+        .await
+        .unwrap();
+    let update = NewGoalUpdate {
+        headline: Some("Muted agent update headline".into()),
+        health: Some(GoalHealthValue::OnTrack),
+        ..NewGoalUpdate::default()
+    };
+    f.state
+        .run_write(async |w| {
+            add_goal_update(w, &muted_agent, feed_goal_at(&active_goal.key), update).await
+        })
+        .await
+        .unwrap();
+    ask_mute_waiting_question(f, &muted_agent).await;
+    index_goal_events(f, "request.created", 1).await;
+    let unmuted_cards = read_feed(f, &f.state, FeedFilters::default()).await;
+    assert!(unmuted_cards.items.len() >= 5);
+    SeededFeedMutes {
+        muted_agent,
+        active_agent,
+        muted_goal_id: muted_goal.id,
+        quiet_space_id: uid(&quiet_space.id),
+        quiet_task_id: quiet_task.task_id.expose().to_owned(),
+        unmuted_cards,
+    }
+}
+
+async fn ask_mute_waiting_question(f: &Fixture, agent: &Caller) {
+    use lorebay_core::AskQuestion;
+
+    let waiting_input = NewTask::builder()
+        .title(super::helpers::title("Waiting question task"))
+        .build();
+    let t3 = f
+        .state
+        .run_write(async |w| create_task(w, agent, SPACE, waiting_input).await)
+        .await
+        .unwrap();
+    let q = AskQuestion::builder()
+        .to(f.person.person_id.clone())
+        .question("Need approval while muted?".to_owned())
+        .task_id(Some(t3.task_id.clone()))
+        .wait(true)
+        .build();
+    f.state
+        .run_write(async |w| lorebay_core::ask_question(w, agent, SPACE, q).await)
+        .await
+        .unwrap();
+}
+
+async fn seed_titled_goal(f: &Fixture, title: &str) -> lorebay_core::Goal {
+    let mut g = super::goals::input();
+    g.title = title.into();
+    f.state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, g).await)
+        .await
+        .unwrap()
+}
+
+async fn assert_feed_mute_filtering(f: &Fixture, state: &LibraryState, s: &SeededFeedMutes) {
+    let filtered = read_feed(f, state, FeedFilters::default()).await;
+    let titles: Vec<&str> = filtered
+        .items
+        .iter()
+        .map(|c| c.record.title.as_str())
+        .collect();
+    let texts: Vec<&str> = filtered
+        .items
+        .iter()
+        .flat_map(|c| c.lines.iter())
+        .map(|l| l.text.as_str())
+        .collect();
+    assert!(titles.contains(&"Active Goal Title"));
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("Need approval while muted?"))
+    );
+    assert!(!titles.contains(&"Task by muted agent"));
+    assert!(!titles.contains(&"Muted Goal Title"));
+    assert!(!titles.contains(&"Quiet muted task"));
+
+    let goal_filtered = read_feed(
+        f,
+        state,
+        FeedFilters {
+            space: Some(SPACE.into()),
+            goal: Some(s.muted_goal_id.to_string()),
+            ..FeedFilters::default()
+        },
+    )
+    .await;
+    assert!(goal_filtered.items.is_empty());
+
+    assert_include_muted_and_goal_state(f, state, s, &filtered).await;
+
+    let as_agent = list_feed(
+        state,
+        &s.active_agent,
+        SPACE,
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let agent_titles: Vec<&str> = as_agent
+        .items
+        .iter()
+        .map(|c| c.record.title.as_str())
+        .collect();
+    assert!(agent_titles.contains(&"Task by muted agent"));
+    assert!(agent_titles.contains(&"Muted Goal Title"));
+}
+
+async fn assert_include_muted_and_goal_state(
+    f: &Fixture,
+    state: &LibraryState,
+    s: &SeededFeedMutes,
+    filtered: &lorebay_core::FeedPage,
+) {
+    let included = read_feed(
+        f,
+        state,
+        FeedFilters {
+            include_muted: true,
+            ..FeedFilters::default()
+        },
+    )
+    .await;
+    assert_eq!(included.items.len(), s.unmuted_cards.items.len());
+    assert_active_goal_mute_state(filtered, &included);
+}
+
+fn assert_active_goal_mute_state(
+    filtered: &lorebay_core::FeedPage,
+    included: &lorebay_core::FeedPage,
+) {
+    let active_goal_card = filtered
+        .items
+        .iter()
+        .find(|c| c.record.title == "Active Goal Title")
+        .unwrap();
+    assert_eq!(
+        active_goal_card
+            .record
+            .goal
+            .as_ref()
+            .and_then(|goal| goal.health),
+        Some(GoalHealthValue::OnTrack)
+    );
+    assert!(
+        active_goal_card
+            .record
+            .state
+            .as_deref()
+            .is_none_or(|state| !state.contains("Muted agent update headline")
+                && !state.contains("muted-agent"))
+    );
+    assert!(
+        included
+            .items
+            .iter()
+            .find(|c| c.record.title == "Active Goal Title")
+            .and_then(|c| c.record.state.as_deref())
+            .is_some_and(|state| state.contains("Muted agent update headline"))
+    );
+}
+
+async fn assert_seen_reads_with_mutes(
+    state: &LibraryState,
+    person: &Caller,
+    s: &SeededFeedMutes,
+    unmuted_total: u64,
+) -> (String, String) {
+    let all_cards: Vec<Uuid> = s.unmuted_cards.items.iter().map(|c| c.id).collect();
+    let unseen_default = read_seen(
+        state,
+        person,
+        SeenRead::UnseenCards {
+            filters: FeedFilters::default(),
+            mutes: SeenMutes::Apply,
+            limit: None,
+            cursor: None,
+        },
+    )
+    .await;
+    assert_eq!(unseen_default["muted"], json!({"agents": 1, "goals": 1}));
+    assert!(unseen_default["items"].as_array().unwrap().len() < all_cards.len());
+
+    let unseen_show = read_seen(
+        state,
+        person,
+        SeenRead::UnseenCards {
+            filters: FeedFilters::default(),
+            mutes: SeenMutes::Show,
+            limit: None,
+            cursor: None,
+        },
+    )
+    .await;
+    assert_eq!(
+        unseen_show["items"].as_array().unwrap().len(),
+        all_cards.len()
+    );
+
+    let card_states = read_seen(
+        state,
+        person,
+        SeenRead::CardStates {
+            cards: all_cards.clone(),
+            mutes: SeenMutes::Apply,
+        },
+    )
+    .await;
+    assert!(card_states["items"].as_array().unwrap().len() < all_cards.len());
+    assert_seen_counts_and_spaces_with_mutes(state, person, s.quiet_space_id, unmuted_total).await;
+    (
+        unseen_default["as_of"].as_str().unwrap().to_owned(),
+        unseen_show["as_of"].as_str().unwrap().to_owned(),
+    )
+}
+
+async fn assert_seen_counts_and_spaces_with_mutes(
+    state: &LibraryState,
+    person: &Caller,
+    quiet_space_id: Uuid,
+    unmuted_total: u64,
+) {
+    let muted_counts = read_seen(
+        state,
+        person,
+        SeenRead::Counts {
+            space: None,
+            spaces: Vec::new(),
+            kinds: BTreeSet::new(),
+            bars: None,
+        },
+    )
+    .await;
+    let total = muted_counts["total"].as_u64().unwrap();
+    assert!(total > 0 && total < unmuted_total);
+    let spaces = read_seen(state, person, changed_spaces()).await;
+    let space_ids: Vec<&str> = spaces["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert_eq!(space_ids.len(), 1);
+    assert!(!space_ids.contains(&quiet_space_id.to_string().as_str()));
+}
+
+async fn assert_mark_seen_with_mutes(
+    person: &Caller,
+    state: &LibraryState,
+    s: &SeededFeedMutes,
+    (apply_as_of, card_as_of): (&str, &str),
+    (mute_agent_id, mute_goal_id): (Uuid, Uuid),
+) {
+    let card_id = |title: &str| {
+        s.unmuted_cards
+            .items
+            .iter()
+            .find(|c| c.record.title == title)
+            .unwrap()
+            .id
+    };
+    let (muted_goal_card, muted_agent_card, quiet_card) = (
+        card_id("Muted Goal Title"),
+        card_id("Task by muted agent"),
+        card_id("Quiet muted task"),
+    );
+    let browser = browser_caller(person);
+    let all_mark = SeenMark::All {
+        as_of: apply_as_of.to_owned(),
+        space: None,
+        goal: None,
+        task: None,
+        filters: None,
+        mutes: Some(SeenMutes::Apply),
+    };
+    let card_mark = SeenMark::Card {
+        card: muted_goal_card,
+        as_of: card_as_of.to_owned(),
+        mutes: SeenMutes::Show,
+    };
+    let open_mark = SeenMark::Open {
+        object: SeenObject {
+            kind: "task".into(),
+            id: s.quiet_task_id.clone(),
+        },
+        request: None,
+    };
+    for (space, mark) in [
+        (None, all_mark),
+        (Some(SPACE), card_mark),
+        (Some("quiet"), open_mark),
+    ] {
+        mark_seen(state, &browser, SPACE, space, mark)
+            .await
+            .unwrap();
+    }
+    for id in [mute_agent_id, mute_goal_id] {
+        state
+            .run_write(async |w| lorebay_core::remove_mute(w, person, SPACE, &id.to_string()).await)
+            .await
+            .unwrap();
+    }
+    assert_unmuted_unseen_and_catch_up(
+        state,
+        person,
+        s.quiet_space_id,
+        (muted_agent_card, muted_goal_card, quiet_card),
+    )
+    .await;
+}
+
+async fn assert_unmuted_unseen_and_catch_up(
+    state: &LibraryState,
+    person: &Caller,
+    quiet_space_id: Uuid,
+    (muted_agent_card, muted_goal_card, quiet_card): (Uuid, Uuid, Uuid),
+) {
+    let after = read_seen(
+        state,
+        person,
+        SeenRead::UnseenCards {
+            filters: FeedFilters::default(),
+            mutes: SeenMutes::Apply,
+            limit: None,
+            cursor: None,
+        },
+    )
+    .await;
+    let remaining: Vec<&str> = after["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert!(remaining.contains(&muted_agent_card.to_string().as_str()));
+    assert!(!remaining.contains(&muted_goal_card.to_string().as_str()));
+    assert!(!remaining.contains(&quiet_card.to_string().as_str()));
+    let spaces = read_seen(state, person, changed_spaces()).await;
+    let space_ids: Vec<&str> = spaces["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert_eq!(space_ids.len(), 1);
+    assert!(!space_ids.contains(&quiet_space_id.to_string().as_str()));
+    let browser = browser_caller(person);
+    mark_seen(
+        state,
+        &browser,
+        SPACE,
+        None,
+        SeenMark::All {
+            as_of: after["as_of"].as_str().unwrap().to_owned(),
+            space: None,
+            goal: None,
+            task: None,
+            filters: None,
+            mutes: Some(SeenMutes::Apply),
+        },
+    )
+    .await
+    .unwrap();
+    let total = read_seen(
+        state,
+        person,
+        SeenRead::Counts {
+            space: None,
+            spaces: Vec::new(),
+            kinds: BTreeSet::new(),
+            bars: None,
+        },
+    )
+    .await;
+    assert_eq!(total["total"], 0);
+}
+
+#[tokio::test]
+async fn mutes_purge_clears_account_tenant_space_and_record_targets() {
+    mute_databases(async |f| {
+        let state = mutes_state(f, 100);
+        let person = mute_person(f);
+        let account_person = mute_person(f);
+        let ([agent, agent2, _], [goal_team, goal_sales]) = seed_mute_limit_fixture(f).await;
+        f.join_agent(&agent2, "sales").await;
+        add_mute_row(&state, &account_person, agent2.agent_id(), None)
+            .await
+            .unwrap();
+        let account = ErasureScope {
+            kind: ScopeKind::Account,
+            id: uid(account_person.account_id.as_deref().unwrap()),
+        };
+        run_mute_erasures(f, goal_sales.space.id, ErasureCause::Deletion, &[account]).await;
+        assert!(
+            lorebay_core::list_mutes(&state, &account_person, SPACE, FeedPosition::default())
+                .await
+                .unwrap()
+                .items
+                .is_empty()
+        );
+        assert_space_record_and_tenant_mute_purges(
+            f,
+            &state,
+            &person,
+            (agent.agent_id().unwrap(), agent2.agent_id().unwrap()),
+            (&goal_team, &goal_sales),
+        )
+        .await;
+    })
+    .await;
+}
+
+async fn assert_space_record_and_tenant_mute_purges(
+    f: &Fixture,
+    state: &LibraryState,
+    person: &Caller,
+    (agent, agent2): (Uuid, Uuid),
+    (goal_team, goal_sales): (&lorebay_core::Goal, &lorebay_core::Goal),
+) {
+    for (a, g) in [
+        (Some(agent), None),
+        (None, Some(goal_team.id)),
+        (None, Some(goal_sales.id)),
+    ] {
+        add_mute_row(state, person, a, g).await.unwrap();
+    }
+    run_mute_erasures(
+        f,
+        goal_sales.space.id,
+        ErasureCause::Erasure,
+        &[
+            ErasureScope {
+                kind: ScopeKind::Record,
+                id: agent,
+            },
+            ErasureScope {
+                kind: ScopeKind::Record,
+                id: goal_sales.id,
+            },
+            ErasureScope {
+                kind: ScopeKind::Space,
+                id: goal_team.space.id,
+            },
+        ],
+    )
+    .await;
+    assert!(
+        lorebay_core::list_mutes(state, person, SPACE, FeedPosition::default())
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    add_mute_row(state, person, Some(agent2), None)
+        .await
+        .unwrap();
+    run_mute_erasures(
+        f,
+        goal_sales.space.id,
+        ErasureCause::Erasure,
+        &[ErasureScope {
+            kind: ScopeKind::Tenant,
+            id: uid(&f.person.tenant_id),
+        }],
+    )
+    .await;
+    assert!(matches!(
+        lorebay_core::list_mutes(state, person, SPACE, FeedPosition::default()).await,
+        Err(FeedError::Tenant(_))
+    ));
+}
+
+async fn run_mute_erasures(
+    f: &Fixture,
+    space_id: Uuid,
+    cause: ErasureCause,
+    scopes: &[ErasureScope],
+) {
+    let registry = lorebay_storage::ErasureRegistry::new(
+        [purge_functions(), catch_up_purge_functions()].concat(),
+        Vec::new(),
+    )
+    .unwrap();
+    for scope in scopes {
+        let erasure = Erasure {
+            scope: *scope,
+            covers_record: None,
+            tenant_id: Some(uid(&f.person.tenant_id)),
+            space_id: Some(space_id),
+            cause,
+            class: PurgeClass::Hour,
+        };
+        f.runtime
+            .write(async |tx| erase(tx, &registry, &[erasure], &ErasureParts::new()).await)
+            .await
+            .unwrap();
+        purge_parts(&f.runtime, *scope, cause).await;
+    }
+}
+
+#[tokio::test]
+async fn list_feed_makes_same_queries_when_reader_joins_more_spaces() {
+    with_postgres(check_feed_space_scaling).await;
+    with_sqlite(async |fixture, _| check_feed_space_scaling(fixture).await).await;
+}
+
+struct CountingPolicy {
+    batches: AtomicUsize,
+}
+
+impl CallerPolicy for CountingPolicy {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        AllowAll.allow(tx, call)
+    }
+
+    fn allow_batch<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        calls: &'a [CallContext<'a>],
+    ) -> BoxFuture<'a, Result<Vec<Allowance>>> {
+        self.batches.fetch_add(1, Ordering::Relaxed);
+        AllowAll.allow_batch(tx, calls)
+    }
+}
+
+async fn check_feed_space_scaling(fixture: &Fixture) {
+    let (_, events) = seed_purge_events(fixture).await;
+    let remote = seed_feed_space(fixture).await;
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    let handler = consumer.after_commit().unwrap();
+    let mut batch = events;
+    batch.push(remote);
+    apply_batch(&fixture.runtime, handler, &batch)
+        .await
+        .unwrap();
+
+    let statements = Arc::new(AtomicUsize::new(0));
+    let mut counted: DatabaseConnection = fixture.database.clone();
+    let counter = statements.clone();
+    counted.set_metric_callback(move |_| {
+        counter.fetch_add(1, Ordering::Relaxed);
+    });
+    let policy = Arc::new(CountingPolicy {
+        batches: AtomicUsize::new(0),
+    });
+    let state = fixture.state_on(
+        &counted,
+        Gates {
+            caller_policy: Some(policy.clone()),
+            ..Gates::default()
+        },
+    );
+    let agent_id = fixture.agent.agent_id().unwrap();
+    let before = measure_feed_reads(&state, fixture, &statements, &policy, agent_id).await;
+    assert_eq!(before.first_total, 3);
+    assert!(!before.second_ids.is_empty());
+    assert!(!before.agent_ids.is_empty());
+
+    for i in 0..48 {
+        let slug = format!("extra-space-{i:02}");
+        fixture
+            .state
+            .run_write(async |write| super::helpers::new_space(write, &fixture.person, &slug).await)
+            .await
+            .unwrap();
+    }
+
+    let after = measure_feed_reads(&state, fixture, &statements, &policy, agent_id).await;
+    assert_eq!(after, before);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct FeedReadSnapshot {
+    statements: usize,
+    batches: usize,
+    first_ids: Vec<Uuid>,
+    first_total: usize,
+    has_next_cursor: bool,
+    second_statements: usize,
+    second_batches: usize,
+    second_ids: Vec<Uuid>,
+    agent_statements: usize,
+    agent_batches: usize,
+    agent_ids: Vec<Uuid>,
+}
+
+async fn measure_feed_reads(
+    state: &LibraryState,
+    fixture: &Fixture,
+    statements: &AtomicUsize,
+    policy: &CountingPolicy,
+    agent_id: Uuid,
+) -> FeedReadSnapshot {
+    let stmt0 = statements.load(Ordering::Relaxed);
+    let batch0 = policy.batches.load(Ordering::Relaxed);
+    let page1 = list_feed(
+        state,
+        &fixture.person,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::builder().limit(2usize).build(),
+    )
+    .await
+    .unwrap();
+    let stmt1 = statements.load(Ordering::Relaxed);
+    let batch1 = policy.batches.load(Ordering::Relaxed);
+
+    let cursor = page1.next_cursor.clone().unwrap();
+    let page2 = list_feed(
+        state,
+        &fixture.person,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::builder().limit(2usize).cursor(cursor).build(),
+    )
+    .await
+    .unwrap();
+    let stmt2 = statements.load(Ordering::Relaxed);
+    let batch2 = policy.batches.load(Ordering::Relaxed);
+
+    let agent_page = list_feed(
+        state,
+        &fixture.person,
+        "team",
+        FeedFilters::builder().agent(agent_id).build(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let stmt3 = statements.load(Ordering::Relaxed);
+    let batch3 = policy.batches.load(Ordering::Relaxed);
+
+    FeedReadSnapshot {
+        statements: stmt1 - stmt0,
+        batches: batch1 - batch0,
+        first_ids: page1.items.iter().map(|card| card.id).collect(),
+        first_total: page1.total,
+        has_next_cursor: page1.next_cursor.is_some(),
+        second_statements: stmt2 - stmt1,
+        second_batches: batch2 - batch1,
+        second_ids: page2.items.iter().map(|card| card.id).collect(),
+        agent_statements: stmt3 - stmt2,
+        agent_batches: batch3 - batch2,
+        agent_ids: agent_page.items.iter().map(|card| card.id).collect(),
+    }
 }

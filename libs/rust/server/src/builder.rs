@@ -22,15 +22,15 @@ use lorebay_auth::{
 };
 use lorebay_config::{Checks, SectionsError};
 use lorebay_core::{
-    AllowAll, AuditLog, CallerPolicy, ChangeConsumer, DecisionPages, Entitlements, EventLog,
-    EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibrarySettings,
-    LibraryState, LiveBus, RequestKinds, SHORT_LINKS_SURFACE, STEP_UP_SURFACE, ServerWordPlace,
-    ServerWords, TenantSlug, WidgetKindEntry, WidgetKinds, comment_purge_functions,
-    default_entitlements, export_location_owners, export_purge_functions, file_location_owners,
-    file_purge_functions, home_purge_functions, log_jobs, moment_fact_purge_functions,
-    personal_context_purge_function, pin_purge_functions, record_deletion_purge_functions,
-    register_positions, render_job_location_owners, render_job_purge_functions,
-    space_layout_purge_functions, view_choice_purge_functions,
+    AllowAll, AuditLog, CallerPolicy, ChangeConsumer, ConsumerLagJob, DecisionPages, Entitlements,
+    EventLog, EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE,
+    LibrarySettings, LibraryState, LiveBus, RequestKinds, SHORT_LINKS_SURFACE, STEP_UP_SURFACE,
+    ServerWordPlace, ServerWords, TenantSlug, WidgetKindEntry, WidgetKinds,
+    comment_purge_functions, default_entitlements, export_location_owners, export_purge_functions,
+    file_location_owners, file_purge_functions, home_purge_functions, log_jobs,
+    moment_fact_purge_functions, personal_context_purge_function, pin_purge_functions,
+    record_deletion_purge_functions, register_positions, render_job_location_owners,
+    render_job_purge_functions, space_layout_purge_functions, view_choice_purge_functions,
 };
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -1332,6 +1332,34 @@ impl ServerBuilder {
             clock.clone(),
         ));
         let mut jobs = log_jobs(&consumers, &wake)?;
+        self.push_event_jobs(&mut jobs, &consumers, &wake, &clock)?;
+        self.parts
+            .insert(EventLog::new(consumers.clone(), wake.clone()));
+        self.parts.insert(consumers);
+        self.parts.insert(wake);
+        Ok(jobs)
+    }
+
+    fn push_event_jobs(
+        &self,
+        jobs: &mut Vec<Arc<dyn Job>>,
+        consumers: &[Arc<dyn ChangeConsumer>],
+        wake: &EventWake,
+        clock: &Arc<dyn Clock>,
+    ) -> Result<()> {
+        if self.config.telemetry.otlp_endpoint.is_some() {
+            let mut checks = Checks::new(Vec::new());
+            let interval = self
+                .config
+                .telemetry
+                .export_every(&mut checks.root().group("telemetry"));
+            checks.finish()?;
+            jobs.push(Arc::new(ConsumerLagJob::new(
+                consumers,
+                interval,
+                clock.clone(),
+            )));
+        }
         // Every process sends the bus wakes for its own writes, so the wake takes a role this process runs.
         let role = if self.config.roles.contains(&ProcessRole::Work) {
             ProcessRole::Work
@@ -1340,18 +1368,19 @@ impl ServerBuilder {
         };
         jobs.push(Arc::new(EventWakeJob::new(wake.clone(), role)));
         jobs.push(Arc::new(
-            LiveOutboxJob::new(bus.clone()).with_check(
+            LiveOutboxJob::new(
+                self.parts
+                    .get::<Arc<dyn LiveBus>>()
+                    .context("missing LiveBus")?,
+            )
+            .with_check(
                 self.parts
                     .get::<lorebay_live::Settings>()
                     .context("missing live Settings")?
                     .outbox_check,
             ),
         ));
-        self.parts
-            .insert(EventLog::new(consumers.clone(), wake.clone()));
-        self.parts.insert(consumers);
-        self.parts.insert(wake);
-        Ok(jobs)
+        Ok(())
     }
 
     fn log_numbers_set(&self) {
@@ -2384,7 +2413,7 @@ async fn serve_until_shutdown(
         tracing::warn!("shutdown deadline reached; closing remaining connections and jobs");
     }
     drained.unwrap_or(Ok(()))?;
-    let drain_ms = shutdown_started.elapsed().as_millis();
+    let drain_ms = u64::try_from(shutdown_started.elapsed().as_millis()).unwrap_or(u64::MAX);
     tracing::info!(drain_ms, deadline_reached, "stopped");
     shutdown_outcome
 }

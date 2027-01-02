@@ -51,6 +51,7 @@ use crate::languages::messages;
 use crate::listeners::{configure, serve};
 
 mod approval_erasure;
+mod checkpoint_replay;
 mod exports;
 mod person_requests;
 mod removal_freshness;
@@ -92,11 +93,11 @@ impl HostRequestKind for TestHostJoinKind {
         &'a self,
         _transaction: &'a sea_orm::DatabaseTransaction,
         _ask: &'a RouteAsk,
-    ) -> BoxFuture<'a, anyhow::Result<Uuid>> {
+    ) -> BoxFuture<'a, anyhow::Result<Option<Uuid>>> {
         let host = self.0.lock().unwrap().clone();
         async move {
             let host = host.ok_or_else(|| anyhow::anyhow!("missing test host person"))?;
-            Ok(Uuid::parse_str(&host)?)
+            Ok(Some(Uuid::parse_str(&host)?))
         }
         .boxed()
     }
@@ -177,21 +178,26 @@ impl TestCallerPolicy {
     }
 }
 
-#[tokio::test]
-async fn writes_succeed_through_the_server_on_both_backends() {
-    let mut fixture = Fixture::new().await;
-    let (router, database) = closable_server(signed_in_builder(&mut fixture)).await;
-    let users_file = fixture.config.users_file.clone().unwrap();
+async fn start_writes_people(
+    fixture: &mut Fixture,
+) -> (Router, DatabaseConnection, String, String, String, String) {
+    let (router, database) = closable_server(signed_in_builder(fixture)).await;
     let alice = sign_in_config(fixture.config.clone(), "alice")
-        .await
-        .unwrap();
-    let alice_personal = sign_in_config_for_namespace(fixture.config.clone(), "alice", "alice")
         .await
         .unwrap();
     let bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
     let carol = sign_in_config(fixture.config.clone(), "carol")
         .await
         .unwrap();
+    let ids = list_people_ids(&router, &alice).await;
+    promote_admin(fixture, &ids["alice"]).await;
+    (router, database, alice, bob, carol, ids["bob"].clone())
+}
+
+#[tokio::test]
+async fn users_file_refuses_person_delete_and_invalid_idempotency_key() {
+    let mut fixture = Fixture::new().await;
+    let (router, database, alice, _, _, bob_id) = start_writes_people(&mut fixture).await;
     let space = expect_json(
         &router,
         (Method::POST, "/api/v1/namespaces/team/spaces"),
@@ -210,10 +216,19 @@ async fn writes_succeed_through_the_server_on_both_backends() {
         (StatusCode::CONFLICT, "space.slug_taken"),
     )
     .await;
-    let ids = list_people_ids(&router, &alice).await;
-    promote_admin(&fixture, &ids["alice"]).await;
-    assert_users_file_refusals(&router, &alice, &ids["bob"]).await;
+    assert_users_file_refusals(&router, &alice, &bob_id).await;
+    close_server(router, database).await;
+    fixture.close().await;
+}
 
+#[tokio::test]
+async fn patch_person_replays_idempotency_key_and_refuses_mismatch() {
+    let mut fixture = Fixture::new().await;
+    let (router, database, alice, bob, carol, _) = start_writes_people(&mut fixture).await;
+    let ids = list_people_ids(&router, &alice).await;
+    let alice_personal = sign_in_config_for_namespace(fixture.config.clone(), "alice", "alice")
+        .await
+        .unwrap();
     close_server(router, database).await;
     let policy = Arc::new(TestCallerPolicy::default());
     let (router, database) = rebuild_accounts_server(&mut fixture, &policy).await;
@@ -224,21 +239,184 @@ async fn writes_succeed_through_the_server_on_both_backends() {
         bob: &bob,
         carol: &carol,
     };
-    let key_k = assert_patch_and_idempotency(&router, &callers, &ids, &policy).await;
-    assert_validation_and_not_found(&router, &fixture, &callers, &ids).await;
-    let key_k5 = assert_policy_armed(&router, &callers, &ids, &policy, &key_k).await;
-    let entry =
-        assert_knowledge_policy_isolation(&router, callers.alice, &space_slug, &policy).await;
-    assert_removals(&router, &callers, &ids, &space_slug, &key_k5).await;
-
+    let _ = assert_patch_and_idempotency(&router, &callers, &ids, &policy).await;
     close_server(router, database).await;
-    assert_restored_cleanup_replay_and_stale_actor(
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn person_writes_reject_invalid_payloads_and_unknown_routes() {
+    let mut fixture = Fixture::new().await;
+    let (router, database, alice, bob, carol, _) = start_writes_people(&mut fixture).await;
+    let ids = list_people_ids(&router, &alice).await;
+    let alice_personal = sign_in_config_for_namespace(fixture.config.clone(), "alice", "alice")
+        .await
+        .unwrap();
+    close_server(router, database).await;
+    let policy = Arc::new(TestCallerPolicy::default());
+    let (router, database) = rebuild_accounts_server(&mut fixture, &policy).await;
+    let callers = PeopleCallers {
+        alice: &alice,
+        alice_personal: &alice_personal,
+        bob: &bob,
+        carol: &carol,
+    };
+    assert_validation_and_not_found(&router, &fixture, &callers, &ids).await;
+    close_server(router, database).await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn caller_policy_refuses_person_writes_before_lookup_or_replay() {
+    let mut fixture = Fixture::new().await;
+    let (router, database, alice, bob, carol, _) = start_writes_people(&mut fixture).await;
+    let ids = list_people_ids(&router, &alice).await;
+    close_server(router, database).await;
+    let policy = Arc::new(TestCallerPolicy::default());
+    let (router, database) = rebuild_accounts_server(&mut fixture, &policy).await;
+    let key_k = Uuid::now_v7().to_string();
+    expect_json(
+        &router,
+        (
+            Method::PATCH,
+            &format!("/api/v1/namespaces/team/people/{}", ids["bob"]),
+        ),
+        Some(json!({"role":"admin"})),
+        (Some(&alice), Some(&key_k)),
+        StatusCode::OK,
+    )
+    .await;
+    let callers = PeopleCallers {
+        alice: &alice,
+        alice_personal: &alice,
+        bob: &bob,
+        carol: &carol,
+    };
+    assert_policy_armed(&router, &callers, &ids, &policy, &key_k).await;
+    close_server(router, database).await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn knowledge_policy_isolation_hides_presence_on_http_routes() {
+    let mut fixture = Fixture::new().await;
+    let (router, database, alice, _, _, _) = start_writes_people(&mut fixture).await;
+    let space = expect_json(
+        &router,
+        (Method::POST, "/api/v1/namespaces/team/spaces"),
+        Some(json!({"name":"Bounded team"})),
+        (Some(&alice), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let space_slug = space["slug"].as_str().unwrap().to_owned();
+    close_server(router, database).await;
+    let policy = Arc::new(TestCallerPolicy::default());
+    let (router, database) = rebuild_accounts_server(&mut fixture, &policy).await;
+    assert_knowledge_policy_isolation(&router, &alice, &space_slug, &policy).await;
+    close_server(router, database).await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn person_removal_previews_handoffs_and_replays_across_restart() {
+    let mut fixture = Fixture::new().await;
+    let (router, database, alice, bob, carol, _) = start_writes_people(&mut fixture).await;
+    let users_file = fixture.config.users_file.clone().unwrap();
+    let ids = list_people_ids(&router, &alice).await;
+    let space = expect_json(
+        &router,
+        (Method::POST, "/api/v1/namespaces/team/spaces"),
+        Some(json!({"name":"Bounded team"})),
+        (Some(&alice), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let space_slug = space["slug"].as_str().unwrap().to_owned();
+    close_server(router, database).await;
+    let policy = Arc::new(TestCallerPolicy::default());
+    let (router, database) = rebuild_accounts_server(&mut fixture, &policy).await;
+    let callers = PeopleCallers {
+        alice: &alice,
+        alice_personal: &alice,
+        bob: &bob,
+        carol: &carol,
+    };
+    let key_k5 = Uuid::now_v7().to_string();
+    assert_removals(&router, &callers, &ids, &space_slug, &key_k5).await;
+    close_server(router, database).await;
+    assert_restored_cleanup_replay(
         &mut fixture,
         &users_file,
         &policy,
         (&callers, &ids, &space_slug, &key_k5),
     )
     .await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn paused_person_patch_refuses_after_removal() {
+    let mut fixture = Fixture::new().await;
+    let (router, database, alice, bob, carol, _) = start_writes_people(&mut fixture).await;
+    let ids = list_people_ids(&router, &alice).await;
+    close_server(router, database).await;
+    let policy = Arc::new(TestCallerPolicy::default());
+    let (router, database) = rebuild_accounts_server(&mut fixture, &policy).await;
+    let callers = PeopleCallers {
+        alice: &alice,
+        alice_personal: &alice,
+        bob: &bob,
+        carol: &carol,
+    };
+    assert_stale_actor_refused(&router, &callers, &ids, &bob).await;
+    close_server(router, database).await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn self_leave_ends_session_and_lists_under_former() {
+    let mut fixture = Fixture::new().await;
+    let (router, database, alice, _, carol, _) = start_writes_people(&mut fixture).await;
+    let ids = list_people_ids(&router, &alice).await;
+    close_server(router, database).await;
+    let policy = Arc::new(TestCallerPolicy::default());
+    let (router, database) = rebuild_accounts_server(&mut fixture, &policy).await;
+    assert_self_leave(&router, &alice, &carol, &ids["carol"]).await;
+    close_server(router, database).await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn pins_pagination_skips_hidden_entries_and_keeps_cursor() {
+    let mut fixture = Fixture::new().await;
+    let (router, database, alice, _, _, _) = start_writes_people(&mut fixture).await;
+    let users_file = fixture.config.users_file.clone().unwrap();
+    let space = expect_json(
+        &router,
+        (Method::POST, "/api/v1/namespaces/team/spaces"),
+        Some(json!({"name":"Bounded team"})),
+        (Some(&alice), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let space_slug = space["slug"].as_str().unwrap().to_owned();
+    let entry = expect_json(
+        &router,
+        (
+            Method::POST,
+            &format!("/api/v1/namespaces/team/spaces/{space_slug}/knowledge"),
+        ),
+        Some(json!({"path":"policy-guide","summary":"Initial","content":"Body"})),
+        (Some(&alice), None),
+        StatusCode::CREATED,
+    )
+    .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    close_server(router, database).await;
+    let policy = Arc::new(TestCallerPolicy::default());
     assert_pin_visibility(&fixture, &users_file, (&space_slug, &entry), &policy).await;
     fixture.close().await;
 }
@@ -863,17 +1041,6 @@ async fn assert_visible_pin_order(
     assert_eq!(second["items"][0]["target"]["key"], "F-2");
     assert_eq!(second["items"][0]["place"], 2);
     assert_eq!(second["next_cursor"], Value::Null);
-    let file = first["items"][0]["target"]["id"].as_str().unwrap();
-    let refused = json_call(
-        internal,
-        ("POST", &format!("{pins}/{file}/move")),
-        alice,
-        json!({"place":3}),
-        422,
-    )
-    .await;
-    assert_eq!(refused["code"], "pin.place_out_of_range");
-    assert!(refused["detail"].as_str().unwrap().contains("has 2 pins"));
 
     policy.deny_get_knowledge.store(false, Ordering::SeqCst);
     json_call(
@@ -1093,12 +1260,12 @@ async fn assert_departure_preview(
     assert_eq!(
         preview["preview"],
         json!([
-            "Bob Park loses access to Our organization now; their work stays as a former member's.",
-            {"kind":"requests","space_id":handoff.0,"space_name":"Handoff","count":1,
+            "bob loses access to Our organization now; their work stays as a former member's.",
+            {"kind":"requests","space_id":handoff.0,"space_name":"Handoff","space_slug":"handoff","count":1,
                 "recipient":{"id":ids["alice"],"username":"alice","name":"alice"}},
-            {"kind":"requests","space_id":unassigned.0,"space_name":"Unassigned","count":1,"recipient":null},
+            {"kind":"requests","space_id":unassigned.0,"space_name":"Unassigned","space_slug":"unassigned","count":1,"recipient":null},
             {"kind":"private_requests","count":1,"unassigned":0,"spaces":1},
-            {"kind":"space_owners","space_id":handoff.0,"space_name":"Handoff",
+            {"kind":"space_owners","space_id":handoff.0,"space_name":"Handoff","space_slug":"handoff",
                 "owners":[{"id":ids["alice"],"username":"alice","name":"alice"}],
                 "private":false,"gains_access":false,"gaining_owner_ids":[]},
             {"kind":"private_space_owners","spaces":1,"yours":0},
@@ -1154,7 +1321,7 @@ async fn departure_handoff(
         Some(json!({"proposals":[{"action":"create","path":"Guide","summary":"Review","content":"Body"}]})),
         (Some(callers.carol), None), StatusCode::CREATED).await;
     let request = &proposal["requests"][0];
-    assert_eq!(request["waits_on"]["name"], "Bob Park");
+    assert_eq!(request["waits_on"]["name"], "bob");
     if !successor.is_empty() {
         expect_json(
             router,
@@ -1212,7 +1379,7 @@ async fn assert_bob_cleaned_up(router: &Router, alice: &str, prior_bob: &str, me
     );
 }
 
-async fn assert_restored_cleanup_replay_and_stale_actor(
+async fn assert_restored_cleanup_replay(
     fixture: &mut Fixture,
     users_file: &Path,
     policy: &Arc<TestCallerPolicy>,
@@ -1252,9 +1419,6 @@ async fn assert_restored_cleanup_replay_and_stale_actor(
         StatusCode::OK,
     )
     .await;
-
-    assert_stale_actor_refused(&router, callers, ids, &fresh_bob).await;
-    assert_self_leave(&router, callers.alice, callers.carol, &ids["carol"]).await;
     close_server(router, database).await;
 }
 

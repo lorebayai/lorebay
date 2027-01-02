@@ -8,14 +8,14 @@
   max-inline-size: 1162px;
 }
 
-.railFrame {
+.stepsFrame {
   max-inline-size: 754px;
+  margin-inline: auto;
 }
 
-.railFrame[data-phone] {
+.stepsFrame[data-phone] {
   /* The frame inset gives way when text is large for the width. */
   max-inline-size: min(334px, 100% - clamp(0px, 100% - 12rem, 56px));
-  margin-inline: auto;
 }
 
 .sheet {
@@ -192,10 +192,6 @@
   color: var(--color-on-surface-muted);
 }
 
-.connected {
-  margin-block-start: -6px;
-}
-
 .reason {
   font: var(--type-body-xs);
 }
@@ -242,4 +238,91 @@
 
 :global(:root[data-motion="reduce"]) .option {
   transition: none;
+}
+
+.connectStage {
+  box-sizing: border-box;
+  min-block-size: 100dvh;
+  padding: var(--space-3xl) var(--space-xl) var(--space-xl);
+  background: var(--color-surface);
+}
+
+.connectSheet {
+  container-type: inline-size;
+  box-sizing: border-box;
+  inline-size: min(100%, var(--steps-story-width));
+  margin-inline: auto;
+  padding: var(--space-2xl);
+}
+
+.connectTitle {
+  margin: 0;
+  font: var(--question-sheet-title-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-display-lg-tracking);
+}
+
+.connectTool[data-variant] {
+  color: var(--color-on-surface);
+}
+
+.connectTool[data-variant] > svg {
+  inline-size: var(--steps-story-tool-size);
+  block-size: var(--steps-story-tool-size);
+}
+
+.connectActions {
+  display: flex;
+  justify-self: stretch;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-lg);
+}
+
+.connectActions .connectRead[data-variant="place"] {
+  --link-typography: var(--type-label-button-touch);
+
+  text-decoration-color: var(--color-outline-strong);
+}
+
+.connectMessage {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-mono-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.connectCopy {
+  inline-size: min(100%, var(--steps-story-action-width));
+}
+
+.connectSheet[data-phone] .connectTitle {
+  font: var(--question-sheet-phone-title-typography);
+  font-size: clamp(
+    var(--question-sheet-phone-title-size),
+    10cqi,
+    var(--steps-story-phone-title-size)
+  );
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
+@media (width <= 640px) {
+  .connectStage {
+    padding: 0;
+  }
+
+  .connectSheet {
+    min-block-size: 100dvh;
+    padding: var(--space-md);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .connectSheet :global([data-slot="button"][data-size="answer"]) {
+    inline-size: 100%;
+  }
 }

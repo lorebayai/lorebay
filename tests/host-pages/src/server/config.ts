@@ -14,6 +14,7 @@ export const environment = z.object({
       "space_mode",
       "settings",
       "second-step",
+      "second-step-plain",
       "hosted",
     ])
     .default("rail"),

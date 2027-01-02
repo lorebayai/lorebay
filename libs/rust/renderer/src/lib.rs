@@ -49,6 +49,8 @@ mod media;
 #[cfg(feature = "sidecar")]
 mod messages;
 #[cfg(feature = "sidecar")]
+mod metrics;
+#[cfg(feature = "sidecar")]
 mod odf;
 #[cfg(feature = "sidecar")]
 mod odf_shape;

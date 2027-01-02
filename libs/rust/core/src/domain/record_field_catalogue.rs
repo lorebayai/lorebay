@@ -3,15 +3,20 @@ use sea_orm::DeriveIden;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Asterisk, Expr, ExprTrait, Iden, Query, SelectStatement};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryResult,
-    QuerySelect,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
+    IntoActiveModel, QueryFilter, QueryResult, QuerySelect, Set,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::operator_record::OperatorRecord;
-use crate::entity::space_checkpoint as checkpoint;
+use super::record_field_goal_catalogue::{
+    apply_composite_key_rows, rewrite_json_target, select_goal_family_field,
+};
+use crate::entity::{space_checkpoint as checkpoint, space_person_request as request};
+use crate::repository::folded_request_text;
 use crate::search_text::folded_text;
 
 #[derive(Clone, Copy, Debug, DeriveIden, Deserialize, Serialize)]
@@ -20,12 +25,44 @@ pub(super) enum FieldTable {
     Checkpoint,
     #[sea_orm(iden = "space_task_result_decision")]
     Decision,
+    #[sea_orm(iden = "space_goal")]
+    Goal,
+    #[sea_orm(iden = "space_goal_finding")]
+    GoalFinding,
+    #[sea_orm(iden = "space_goal_period")]
+    GoalPeriod,
+    #[sea_orm(iden = "space_goal_plan")]
+    GoalPlan,
+    #[sea_orm(iden = "space_goal_plan_item")]
+    GoalPlanItem,
+    #[sea_orm(iden = "space_goal_plan_milestone")]
+    GoalPlanMilestone,
+    #[sea_orm(iden = "space_goal_proposal_version")]
+    GoalProposalVersion,
+    #[sea_orm(iden = "space_goal_pursuit")]
+    GoalPursuit,
+    #[sea_orm(iden = "space_goal_round")]
+    GoalRound,
+    #[sea_orm(iden = "space_goal_round_decision")]
+    GoalRoundDecision,
+    #[sea_orm(iden = "space_goal_round_found")]
+    GoalRoundFound,
+    #[sea_orm(iden = "space_goal_term_check")]
+    GoalTermCheck,
+    #[sea_orm(iden = "space_goal_terms")]
+    GoalTerms,
+    #[sea_orm(iden = "space_goal_update")]
+    GoalUpdate,
     #[sea_orm(iden = "space_task_result_open_note")]
     OpenNote,
     #[sea_orm(iden = "space_task_verified_outcome")]
     Outcome,
     #[sea_orm(iden = "space_person_request")]
     Request,
+    #[sea_orm(iden = "space_request_assignment")]
+    RequestAssignment,
+    #[sea_orm(iden = "space_request_relay")]
+    RequestRelay,
     #[sea_orm(iden = "space_task_result")]
     Result,
     #[sea_orm(iden = "space_member_suggestion")]
@@ -43,42 +80,134 @@ pub(super) enum FieldColumn {
     AlternativesRuledOut,
     Body,
     Brief,
+    BudgetWords,
     CancelWords,
+    CheckId,
     CheckpointId,
     Choice,
     ConfidenceReason,
+    Constraints,
     CreatedAt,
     DeadEnds,
     DeclineReason,
+    Details,
+    Draft,
+    DropReason,
+    EndReason,
     Evidence,
+    EvidenceLink,
+    EvidenceNeeded,
+    EvidenceNote,
     FailureNeeds,
     FailureNext,
     FailureTried,
+    Gates,
+    GoalId,
+    GoalMode,
     Headline,
+    HealthReason,
     Id,
     IfHappens,
+    IfNoAnswerText,
     LatestCheckpointHeadline,
+    Meanwhile,
+    Name,
     Next,
+    NotYetReason,
     Note,
     Number,
+    Options,
+    Outcome,
     PassageQuote,
+    Plan,
+    PlanId,
+    PlanReadBack,
+    Position,
     Prompt,
+    Quote,
+    Rationale,
+    ReadBackLine,
     Reason,
+    Remaining,
+    RequestId,
+    ResolutionText,
     ResultHeadline,
+    RoundId,
     Sequence,
     SideEffects,
     SpaceId,
     StateReason,
+    StoppedReason,
+    TargetName,
     TaskId,
     TaskResultId,
     TenantId,
     Text,
     TextFolded,
     Title,
+    Values,
+    Verified,
     VerifiedItemId,
     Version,
     What,
+    Why,
+    Wording,
     Words,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub(super) enum RowKey {
+    GoalTermCheck {
+        goal_id: Uuid,
+        version: i64,
+        check_id: Uuid,
+    },
+    PlanItem {
+        plan_id: Uuid,
+        task_id: Uuid,
+    },
+    PlanMilestone {
+        plan_id: Uuid,
+        number: i64,
+    },
+    ProposalVersion {
+        request_id: Uuid,
+        version: i64,
+    },
+    RoundDecision {
+        round_id: Uuid,
+        position: i32,
+    },
+    RoundFound {
+        round_id: Uuid,
+        position: i32,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(super) enum DraftTarget {
+    BudgetWords,
+    CheckEvidenceNeeded(Uuid),
+    CheckTargetName(Uuid),
+    CheckWording(Uuid),
+    Constraints,
+    GateById(String),
+    Outcome,
+    Title,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(super) enum JsonTarget {
+    AchievementEvidence {
+        check_key: String,
+        line_index: usize,
+    },
+    ApprovalValue(usize),
+    GateById(String),
+    GoalText,
+    ProposalDraft(DraftTarget),
+    RequestOption(usize),
+    UpdateVerification(usize),
 }
 
 /// The replay payload records exact row identities, never the erased text.
@@ -87,7 +216,15 @@ pub(super) enum FieldColumn {
 pub(super) struct FieldRows {
     pub table: FieldTable,
     pub column: FieldColumn,
+    #[builder(default = Vec::new())]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ids: Vec<Uuid>,
+    #[builder(default = Vec::new())]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<RowKey>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<JsonTarget>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -105,6 +242,12 @@ pub(super) async fn select_field(
 ) -> Result<SelectedField> {
     use FieldColumn as C;
     use FieldTable as T;
+    if matches!(
+        record.kind.as_str(),
+        "goal" | "plan" | "round" | "update" | "request"
+    ) {
+        return select_goal_family_field(tx, record, field).await;
+    }
     let (table, column, mut query) = catalogue(record, field)?;
     let versions = result_versions(tx, record, table).await?;
     if matches!(table, T::Outcome) {
@@ -137,7 +280,11 @@ pub(super) async fn select_field(
     ids.sort_unstable();
     ids.dedup();
     Ok(SelectedField {
-        rows: FieldRows { table, column, ids },
+        rows: FieldRows::builder()
+            .table(table)
+            .column(column)
+            .ids(ids)
+            .build(),
         writer_person,
         writer_agent,
     })
@@ -150,6 +297,12 @@ pub(super) async fn logical_field_rows(
 ) -> Result<Option<FieldRows>> {
     use FieldColumn as C;
     use FieldTable as T;
+    if matches!(
+        record.kind.as_str(),
+        "goal" | "plan" | "round" | "update" | "request"
+    ) {
+        return Ok(None);
+    }
     let (table, column, mut query) = catalogue(record, field)?;
     if !matches!(
         table,
@@ -168,7 +321,13 @@ pub(super) async fn logical_field_rows(
         .into_iter()
         .map(|r| r.try_get::<Uuid>("", "id"))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok((!ids.is_empty()).then_some(FieldRows { table, column, ids }))
+    Ok((!ids.is_empty()).then_some(
+        FieldRows::builder()
+            .table(table)
+            .column(column)
+            .ids(ids)
+            .build(),
+    ))
 }
 
 fn earlier_versions(
@@ -202,19 +361,81 @@ pub(super) async fn apply_rows(
     rows: &FieldRows,
     text: &str,
 ) -> Result<()> {
-    use FieldColumn as C;
+    if !rows.keys.is_empty() {
+        apply_composite_key_rows(tx, tenant, rows, text).await?;
+    }
     if rows.ids.is_empty() {
         return Ok(());
     }
-    let mut query = Query::update();
-    query
-        .table(rows.table)
-        .value(rows.column, text)
-        .and_where(Expr::col(C::TenantId).eq(tenant))
-        .and_where(Expr::col(C::Id).is_in(rows.ids.iter().copied()))
-        .and_where(Expr::col(rows.column).is_not_null())
-        .and_where(Expr::col(rows.column).ne(""));
-    tx.execute(&query).await?;
+    if matches!(
+        (rows.table, rows.column),
+        (FieldTable::GoalPeriod, FieldColumn::HealthReason)
+    ) {
+        return super::record_field_goal_copies::rewrite_period_health_reasons(
+            tx, tenant, &rows.ids, text,
+        )
+        .await;
+    }
+    if let Some(target) = &rows.target {
+        apply_json_id_rows(tx, tenant, rows, target, text).await?;
+    } else {
+        let mut query = Query::update();
+        query
+            .table(rows.table)
+            .value(rows.column, text)
+            .and_where(Expr::col(FieldColumn::TenantId).eq(tenant))
+            .and_where(Expr::col(FieldColumn::Id).is_in(rows.ids.iter().copied()))
+            .and_where(Expr::col(rows.column).is_not_null())
+            .and_where(Expr::col(rows.column).ne(""));
+        tx.execute(&query).await?;
+    }
+    refold_rows(tx, tenant, rows).await
+}
+
+async fn apply_json_id_rows(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    rows: &FieldRows,
+    target: &JsonTarget,
+    text: &str,
+) -> Result<()> {
+    let mut query = select(rows.table, tenant);
+    query.and_where(Expr::col(FieldColumn::Id).is_in(rows.ids.iter().copied()));
+    for row in tx.query_all(&query).await? {
+        let id: Uuid = row.try_get("", "id")?;
+        let Some(val) = row.try_get::<Option<Value>>("", &rows.column.to_string())? else {
+            continue;
+        };
+        let Some(next) = rewrite_json_target(val, target, text)? else {
+            continue;
+        };
+        tx.execute(
+            Query::update()
+                .table(rows.table)
+                .value(rows.column, next)
+                .and_where(Expr::col(FieldColumn::TenantId).eq(tenant))
+                .and_where(Expr::col(FieldColumn::Id).eq(id)),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn refold_rows(tx: &DatabaseTransaction, tenant: Uuid, rows: &FieldRows) -> Result<()> {
+    use FieldColumn as C;
+    if matches!(rows.table, FieldTable::Request) {
+        let reqs = request::Entity::find()
+            .filter(request::Column::TenantId.eq(tenant))
+            .filter(request::Column::Id.is_in(rows.ids.iter().copied()))
+            .all(tx)
+            .await?;
+        for req in reqs {
+            let mut active = req.into_active_model();
+            active.text_folded = Set(folded_request_text(&active));
+            active.update(tx).await?;
+        }
+        return Ok(());
+    }
     let columns = folded_columns(rows.table);
     if columns.is_empty() {
         return Ok(());
@@ -364,7 +585,7 @@ fn column_named(name: &str) -> Result<FieldColumn> {
     })
 }
 
-fn select(table: FieldTable, tenant: Uuid) -> SelectStatement {
+pub(super) fn select(table: FieldTable, tenant: Uuid) -> SelectStatement {
     Query::select()
         .column(Asterisk)
         .from(table)
@@ -372,7 +593,7 @@ fn select(table: FieldTable, tenant: Uuid) -> SelectStatement {
         .to_owned()
 }
 
-fn parse_number(n: &str) -> Result<i64> {
+pub(super) fn parse_number(n: &str) -> Result<i64> {
     let n: i64 = n.parse().context("list number must be positive")?;
     ensure!(n > 0, "list number must be positive");
     Ok(n)

@@ -29,8 +29,58 @@
   padding-block-start: env(safe-area-inset-top);
 }
 
+.phoneEditor > footer {
+  border-block-start: 0;
+  background: transparent;
+}
+
 .editorClose {
   color: var(--cover-ink);
+}
+
+.draftSaved {
+  color: var(--cover-ink);
+  font: var(--type-body-sm);
+  white-space: nowrap;
+}
+
+.waitingBand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-md);
+  background: color-mix(
+    in oklab,
+    var(--cover) 16%,
+    var(--color-surface-raised)
+  );
+  color: var(--color-on-surface);
+}
+
+.waitingBandActor {
+  flex: none;
+  display: inline-flex;
+}
+
+.waitingBand p {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  font: var(--type-body-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.waitingBand > :is(a, button) {
+  flex: none;
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+}
+
+.phoneEditor .waitingBand > button {
+  --button-padding: var(--space-xs);
 }
 
 .editorPublish {
@@ -162,8 +212,9 @@
   flex-direction: column;
 }
 
-.historyListBody {
-  padding: 0;
+.page[data-step="list"] > .byline {
+  margin: 0;
+  padding: var(--space-xs) var(--space-md);
 }
 
 .versionList {
@@ -531,65 +582,23 @@
   align-self: start;
 }
 
-.historyTitle,
-.confirmationHead h2 {
+.historyTitle {
   margin: 0;
   font: var(--type-headline-sm);
-}
-
-.confirmationHead h2 {
-  font: var(--confirm-dialog-question-typography);
-  font-variation-settings: var(--type-headline-lg-variation);
 }
 
 .historyHeading p {
   margin: 0;
 }
 
-.confirmation {
-  display: grid;
-  min-inline-size: 0;
-  gap: var(--space-md);
-  padding: var(--space-lg);
-}
-
-.confirmationHead,
-.confirmationActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
-.confirmationHead {
-  justify-content: space-between;
-}
-
-.confirmationHead h2:focus,
 .removalNotice:focus {
   outline: none;
 }
 
-.confirmationActions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 .confirmationForm {
   display: grid;
   gap: var(--space-md);
   min-inline-size: 0;
-}
-
-.confirmationForm {
-  display: grid;
-  gap: var(--space-md);
-  min-inline-size: 0;
-}
-
-.confirmation > p,
-.fileChanges p {
-  margin: 0;
 }
 
 .fileChanges {
@@ -597,10 +606,10 @@
   gap: var(--space-xs);
 }
 
-.revision p {
-  margin: var(--space-xs) 0 0;
+.fileChanges p {
+  margin: 0;
 }
 
-.confirmation + .page[data-workflow="history"] {
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+.revision p {
+  margin: var(--space-xs) 0 0;
 }

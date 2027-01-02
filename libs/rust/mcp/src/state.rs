@@ -16,7 +16,6 @@ use crate::{McpServer, McpTool, Settings, transport};
 /// What the MCP routes' handlers share: Core's state, the built transport and the bases an address needs.
 #[derive(Clone)]
 pub struct McpState {
-    pub(crate) body_limit: usize,
     pub(crate) database: Database,
     pub(crate) library: LibraryState,
     pub(crate) tools: Arc<ToolRegistry>,
@@ -60,7 +59,6 @@ pub fn state(parts: &Parts) -> Result<McpState> {
         (REQUEST_CARD_DISPLAY_NAME, body_limit),
     )?;
     Ok(McpState {
-        body_limit,
         database: parts.get::<Database>().context("missing Database")?,
         library,
         tools,

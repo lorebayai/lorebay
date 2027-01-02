@@ -47,7 +47,10 @@ import {
 import { isPageRead, requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
-import { readDeletionPreview } from "../../server/account-deletion";
+import {
+  readDeletionPreview,
+  type DeletionPreviewRead,
+} from "../../server/account-deletion";
 import { readFrameTimeZone, readProfile } from "../../server/frame";
 import { actedBy } from "../../server/knowledge";
 import { gate } from "../../server/gate";
@@ -797,11 +800,19 @@ export default async function LinkNoticePage() {
         )
           notFound();
         const profile = await readProfile();
-        const preview = await readDeletionPreview(profile);
+        const preview = await readDeletionPreview(profile).catch(
+          (): DeletionPreviewRead => ({ deletionReadFailed: true }),
+        );
         return {
           kind: "account_deletion" as const,
           viewerId: viewer.userId,
           preview,
+          account: {
+            id: profile.id,
+            name: profile.name,
+            photo: profile.photo ?? undefined,
+          },
+          terminalName: link.name ?? undefined,
           exportHref: webAddress(host.bases, routePath("settings_export")).href,
         };
       }
@@ -856,13 +867,15 @@ export default async function LinkNoticePage() {
           (ruleStepUp.kind === "goal" ||
             ruleStepUp.kind === "goal-change" ||
             ruleStepUp.kind === "goal-proposal" ||
+            ruleStepUp.kind === "approval" ||
             ruleStepUp.changes.length > 0)
         ) {
           const isOpenStepUp =
             ruleStepUp.status === "pending" &&
             (ruleStepUp.kind === "goal" ||
               ((ruleStepUp.kind === "goal-change" ||
-                ruleStepUp.kind === "goal-proposal") &&
+                ruleStepUp.kind === "goal-proposal" ||
+                ruleStepUp.kind === "approval") &&
                 !ruleStepUp.readOnly) ||
               ruleStepUp.changes.some((item) => item.kind === "open"));
           const normalHref =
@@ -948,6 +961,8 @@ export default async function LinkNoticePage() {
             webBase={host.bases.web}
             returnPath={routePath("step_up_link", match.params)}
             exportHref={page.value.exportHref}
+            account={page.value.account}
+            terminalName={page.value.terminalName}
             {...page.value.preview}
           />
         </Messages>

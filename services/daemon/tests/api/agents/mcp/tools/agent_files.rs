@@ -762,3 +762,50 @@ async fn link_file_updates_one_record_and_refuses_a_second_agent() {
     assert_eq!(read["link"]["version"], "v2");
     server.stop().await;
 }
+
+#[tokio::test]
+async fn upload_file_and_link_file_record_evidence_copy() {
+    let (server, _person, agent) = tasks::setup().await;
+    let task = tasks::create(&server, &agent, SPACE, "Copy link").await;
+    let copy = call(
+        &server,
+        &agent,
+        "upload_file",
+        json!({
+            "task_id": task["task_id"],
+            "name": "snapshot.txt",
+            "description": "Page snapshot",
+            "capture": true,
+            "content": "Captured MCP text",
+            "encoding": "utf-8"
+        }),
+    )
+    .await;
+    let linked = call(
+        &server,
+        &agent,
+        "link_file",
+        json!({
+            "task_id": task["task_id"],
+            "address": "https://example.com/snapshot",
+            "capture": {
+                "file_id": copy["id"],
+                "taken_at": "2026-11-18T10:30:00Z"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(linked["link"]["capture"]["file_id"], copy["id"]);
+    assert_eq!(linked["link"]["capture"]["key"], copy["key"]);
+    let fetched = call(
+        &server,
+        &agent,
+        "get_file",
+        json!({"file_id": linked["id"]}),
+    )
+    .await;
+    assert_eq!(fetched["link"]["capture"]["file_id"], copy["id"]);
+    assert_eq!(fetched["link"]["capture"]["text"], "Captured MCP text");
+    assert!(fetched.get("text_cut").is_none());
+    server.stop().await;
+}

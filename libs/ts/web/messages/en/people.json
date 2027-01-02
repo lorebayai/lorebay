@@ -26,7 +26,7 @@
   "removal": {
     "resumeAccountChanged": "Your signed-in account changed, so nobody was removed.",
     "resumeUnavailable": "This removal is no longer available, so nothing was changed.",
-    "resumeFreshSignInFailed": "A fresh sign-in is still required for this removal. Try again.",
+    "resumeFreshSignInFailed": "A fresh sign-in is still required. Start a new review from Members.",
     "resumeNoAnswer": "No answer came back. Reload to see if the removal happened.",
     "resumeCheckMember": "This removal may already have gone through. Open the member to check."
   },
@@ -37,23 +37,21 @@
     "memberDescription": "Works in spaces"
   },
   "memberEffects": {
-    "losesAccess": "{name} loses access to {organization} now.",
+    "close": "Close",
+    "changed": "This changed since you opened it.",
+    "removeFirstName": "Remove {name}",
+    "usersFileTitle": "First, take {name} out of the Users file",
+    "usersFileDetail": "The file is on your server. {name} leaves when the server starts again.",
     "removeFrom": "Remove {name}?",
+    "leaveOrganization": "Leave {organization}?",
+    "leave": "Leave",
     "keepName": "Cancel",
     "removeName": "Remove",
     "checkingLabel": "Checking what this changes",
     "previewFailedSentence": "We couldn’t check what this changes.",
     "tryAgain": "Try again",
-    "requests": "{count, plural, one {# open request} other {# open requests}}",
-    "privateYours": "{count, plural, one {You can now read # private space.} other {You can now read # private spaces.}}",
-    "privateSpaceCount": "{count, plural, one {# private space} other {# private spaces}}",
-    "privateSpaces": "{count, plural, one {# private space goes to a new owner.} other {# private spaces go to new owners.}}",
-    "privateGoals": "{count, plural, one {# goal in a private space goes to that space’s owner.} other {# goals in private spaces go to those spaces’ owners.}}",
-    "privateRequests": "{count, plural, one {# request in a private space goes to that space’s owner.} other {# requests in private spaces go to those spaces’ owners.}}",
-    "stays": "Their work, marked as a former member’s.",
-    "spaces": "{count, plural, one {# space} other {# spaces}}",
-    "goals": "{count, plural, one {# goal} other {# goals}}",
-    "owners": "Pass on"
+    "signInsEnd": "Sign-ins and tokens end.",
+    "stays": "Past work stays. Sign-ins and tokens end."
   },
   "memberRoster": {
     "members": "Members",
@@ -104,6 +102,7 @@
     "couldntLoadThisPersonsRecord": "Couldn’t load this person’s record.",
     "seeAgentsInTheRegistry": "See agents in the registry",
     "actions": "Member actions",
+    "leaveAction": "Leave…",
     "removeAction": "Remove…",
     "details": "Details",
     "username": "Username",

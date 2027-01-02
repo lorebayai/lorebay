@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
 use super::agent_names::{agent_name, agent_names_for_caller};
-use super::file_scan::format_decimal_mb;
+use super::file_scan::{classify_file_kind, format_decimal_mb};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
 use super::people::{PeopleFlags, people_with_former};
@@ -67,6 +67,8 @@ pub enum AgentFileError {
     InProgress,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    #[error("{}", self.message().english())]
+    InvalidCapture { file: Option<String>, task: String },
     #[error("{}", self.message().english())]
     InvalidCursor,
     #[error("{}", self.message().english())]
@@ -241,6 +243,9 @@ pub struct AgentFileCompleted {
     pub agent_file: AgentFile,
     pub task_id: Secret<String>,
     pub task_title: String,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
     #[serde(skip_serializing)]
     pub space_id: String,
     #[serde(skip_serializing)]
@@ -432,9 +437,10 @@ impl AgentFileError {
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
-            Self::InvalidCursor | Self::InvalidFilter(_) | Self::InvalidPageSize(_) => {
-                "validation.failed"
-            }
+            Self::InvalidCapture { .. }
+            | Self::InvalidCursor
+            | Self::InvalidFilter(_)
+            | Self::InvalidPageSize(_) => "validation.failed",
             Self::DeleteConfirm(_)
             | Self::InvalidReason(_)
             | Self::TrimConfirm(_)
@@ -503,13 +509,9 @@ impl AgentFileError {
             ),
             Self::GoalRefused { detail, .. } => detail.clone(),
             Self::InProgress => IdempotencyError::InProgress.message(),
+            Self::InvalidCapture { file, task } => invalid_capture_message(file.as_deref(), task),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
-            Self::InvalidFilter(field) => match *field {
-                "task" => message!(messages, "core-validation-failed-file-filter-task"),
-                "view" => message!(messages, "core-validation-failed-file-filter-view"),
-                "space_id" => message!(messages, "core-validation-failed-file-filter-space-id"),
-                _ => message!(messages, "core-validation-failed-file-filter-default"),
-            },
+            Self::InvalidFilter(field) => invalid_filter_message(field),
             Self::InvalidPageSize(error) => error.message(),
             Self::InvalidVersion(_) => message!(messages, "file-version-invalid"),
             Self::LargerThanDeclared => message!(messages, "file-larger-than-declared"),
@@ -563,6 +565,31 @@ impl AgentFileError {
     }
 }
 
+pub(super) fn invalid_filter_message(field: &str) -> Message {
+    match field {
+        "task" => message!(messages, "core-validation-failed-file-filter-task"),
+        "view" => message!(messages, "core-validation-failed-file-filter-view"),
+        "space_id" => message!(messages, "core-validation-failed-file-filter-space-id"),
+        _ => message!(messages, "core-validation-failed-file-filter-default"),
+    }
+}
+
+fn invalid_capture_message(file: Option<&str>, task: &str) -> Message {
+    match file {
+        Some(file) => message!(
+            messages,
+            "core-validation-failed-file-not-copy",
+            file = MessageValue::Text(file.to_owned()),
+            task = MessageValue::Text(task.to_owned()),
+        ),
+        None => message!(
+            messages,
+            "core-validation-failed-file-not-copy-on-task",
+            task = MessageValue::Text(task.to_owned()),
+        ),
+    }
+}
+
 pub(super) fn restored_line(name: &str, number: u64) -> String {
     message!(
         messages,
@@ -607,30 +634,72 @@ pub(super) async fn insert_registration(
     store: version::ActiveModel,
 ) -> Result<RegisteredFile, AgentFileError> {
     let (task, agent) = registration_task(write, caller, target).await?;
-    if agent.is_some() && input.summary.is_none() {
+    let capture = input.capture;
+    let core = &write.state().settings().core;
+    let transaction = write.transaction();
+    let mut sanitizer = TextSanitizer::new();
+    let name = clean_file_name(input.file_name, &mut sanitizer)?;
+    if agent.is_some()
+        && !capture
+        && input.summary.is_none()
+        && classify_file_kind(&name) != "image"
+    {
         return Err(AgentFileError::Text {
             field: "description",
             error: AgentFileTextError::Empty,
         });
     }
-    let core = &write.state().settings().core;
-    let transaction = write.transaction();
-    let mut sanitizer = TextSanitizer::new();
-    let name = clean_file_name(input.file_name, &mut sanitizer)?;
-    let file = if agent.is_some() {
-        open_store_admission((transaction, core.short_link_tries), &task, name.clone()).await?
-    } else {
-        open_person_store((transaction, core.short_link_tries), &task, name.clone()).await?
-    };
+    let file = open_registration_parent(
+        transaction,
+        core.short_link_tries,
+        &task,
+        name.clone(),
+        (agent.is_some(), capture),
+    )
+    .await?;
+    let version = insert_registered_version(
+        transaction,
+        caller,
+        (&task, &file, agent),
+        (
+            (input.summary, input.text.map(String::from), input.role),
+            name,
+            core.texts.summary,
+        ),
+        (store, &mut sanitizer),
+    )
+    .await?;
+    write.record(
+        WriteOperation::RegisterAgentFile,
+        &caller.tenant_id,
+        vec![agent_file_refs(&file)],
+    );
+    Ok(RegisteredFile::builder()
+        .file(file)
+        .version(version)
+        .task((encode_task_id(task.random_id), task.title))
+        .removed(sanitizer.into_removals())
+        .build())
+}
+
+async fn insert_registered_version(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    (task, file, agent): (&task::Model, &agent_file::Model, Option<Uuid>),
+    ((summary, mut text, input_role), name, summary_limit): (
+        (Option<AgentFileSummary>, Option<String>, AgentFileRole),
+        String,
+        usize,
+    ),
+    (store, sanitizer): (version::ActiveModel, &mut TextSanitizer),
+) -> Result<version::Model, AgentFileError> {
     let key = format_key(KeyKind::File, file.number);
-    let summary = input
-        .summary
-        .map(|summary| clean_file_summary(summary, &key, &mut sanitizer, core.texts.summary))
+    let summary = summary
+        .map(|summary| clean_file_summary(summary, &key, sanitizer, summary_limit))
         .transpose()?;
-    let mut text = input.text.map(String::from);
     sanitizer.clean_optional(&mut text, &format!("{key}'s image text"));
-    let role = agent.map_or(AgentFileRole::Supporting, |_| input.role);
-    let version = AgentFileVersionRepository::builder()
+    let role = agent.map_or(AgentFileRole::Supporting, |_| input_role);
+    Ok(AgentFileVersionRepository::builder()
         .connection(transaction)
         .build()
         .insert(version::ActiveModel {
@@ -651,18 +720,21 @@ pub(super) async fn insert_registration(
             scanned: Set(Some(false)),
             ..store
         })
-        .await?;
-    write.record(
-        WriteOperation::RegisterAgentFile,
-        &caller.tenant_id,
-        vec![agent_file_refs(&file)],
-    );
-    Ok(RegisteredFile::builder()
-        .file(file)
-        .version(version)
-        .task((encode_task_id(task.random_id), task.title))
-        .removed(sanitizer.into_removals())
-        .build())
+        .await?)
+}
+
+async fn open_registration_parent(
+    transaction: &DatabaseTransaction,
+    tries: usize,
+    task: &task::Model,
+    name: String,
+    (is_agent, capture): (bool, bool),
+) -> Result<agent_file::Model, AgentFileError> {
+    if is_agent {
+        open_store_admission((transaction, tries), task, name, capture).await
+    } else {
+        open_person_store((transaction, tries), task, name).await
+    }
 }
 
 async fn registration_task(
@@ -698,7 +770,7 @@ async fn open_person_store(
         .into_iter()
         .collect::<HashSet<_>>();
     let name = available_file_name(&names, requested)?;
-    create_file_parent((transaction, tries), task, name).await
+    create_file_parent((transaction, tries), task, name, false).await
 }
 
 fn available_file_name(names: &HashSet<String>, name: String) -> Result<String, AgentFileError> {
@@ -746,20 +818,24 @@ async fn open_store_admission(
     (transaction, tries): (&DatabaseTransaction, usize),
     task: &task::Model,
     name: String,
+    capture: bool,
 ) -> Result<agent_file::Model, AgentFileError> {
-    let files = AgentFileRepository::builder()
-        .connection(transaction)
-        .build();
-    if let Some(file) = files.by_task_and_name(task.id, &name, true).await? {
-        return Ok(file);
+    if !capture {
+        let files = AgentFileRepository::builder()
+            .connection(transaction)
+            .build();
+        if let Some(file) = files.by_task_and_name(task.id, &name, true).await? {
+            return Ok(file);
+        }
     }
-    create_file_parent((transaction, tries), task, name).await
+    create_file_parent((transaction, tries), task, name, capture).await
 }
 
 async fn create_file_parent(
     (transaction, tries): (&DatabaseTransaction, usize),
     task: &task::Model,
     name: String,
+    capture: bool,
 ) -> Result<agent_file::Model, AgentFileError> {
     let link_token = reserve_link_token(transaction, LinkKind::File, tries).await?;
     let number = SpaceRepository::builder()
@@ -784,6 +860,7 @@ async fn create_file_parent(
             number: Set(number),
             link_token: Set(link_token),
             file_name: Set(Some(name)),
+            capture: Set(capture),
             created_at: Set(stored_time(now_millis()?)?),
             ..Default::default()
         })
@@ -799,14 +876,52 @@ pub(super) async fn completed(
 ) -> Result<AgentFileCompleted, AgentFileError> {
     let names = agent_names_for_caller(transaction, &[file.space_id], caller).await?;
     let people = file_person_names(transaction, &caller.tenant_id, &[], [stored]).await?;
+    let missing = completed_missing(&file, stored);
     Ok(AgentFileCompleted {
         agent_file: AgentFile::from_row(file, Some(stored), &names, &people, settings)?,
         task_id: task_id.into(),
         task_title,
+        missing,
         space_id: stored.space_id.to_string(),
         store_id: stored.id.to_string(),
         namespace_id: stored.tenant_id.to_string(),
     })
+}
+
+fn completed_missing(file: &agent_file::Model, stored: &version::Model) -> Vec<String> {
+    if stored.agent_id.is_none() || file.capture {
+        return Vec::new();
+    }
+    let Some(name) = file.file_name.as_deref() else {
+        return Vec::new();
+    };
+    let mut missing = Vec::new();
+    if stored.summary.is_none() {
+        missing.push(
+            message!(
+                messages,
+                "file-missing-description",
+                name = MessageValue::Text(name.to_owned()),
+            )
+            .english(),
+        );
+    }
+    if classify_file_kind(name) == "image"
+        && stored
+            .text
+            .as_deref()
+            .is_none_or(|text| text.trim().is_empty())
+    {
+        missing.push(
+            message!(
+                messages,
+                "file-missing-text",
+                name = MessageValue::Text(name.to_owned()),
+            )
+            .english(),
+        );
+    }
+    missing
 }
 
 /// A repeat can come after the work was declined or canceled, which the first answer can't.

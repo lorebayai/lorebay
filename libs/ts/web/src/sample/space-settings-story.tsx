@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { PreviewChangedNotice } from "../views/spaces/spaces/remove-someone/preview-changed-notice";
 import {
   archiveEffect,
   restoredSpaceWords,
@@ -343,9 +344,11 @@ function SpaceSettingsScenario({
   const [confirmation, setConfirmation] = useState<Confirmation | undefined>(
     state === "archive" || state === "delete"
       ? state
-      : state === "new-code"
-        ? "code"
-        : undefined,
+      : state === "archive-changed"
+        ? "archive"
+        : state === "new-code"
+          ? "code"
+          : undefined,
   );
   const [receipt, setReceipt] = useState("");
   const [exportState, setExportState] = useState<
@@ -996,8 +999,10 @@ function SpaceSettingsScenario({
           description: archiveWords,
           variant: "counted-effects",
           layout: "sectioned",
+          notice:
+            state === "archive-changed" ? <PreviewChangedNotice /> : undefined,
           confirmLabel: "Archive the space",
-          cancelLabel: "Keep the space",
+          cancelLabel: "Cancel",
           sections: [
             {
               heading: t("web.spaceManage.archive.effectsHeading"),
@@ -1082,7 +1087,7 @@ function SpaceSettingsScenario({
           description: "This happens now. There is no trash or restore window.",
           confirmLabel: "Delete for good",
           blockedLabel: "Delete for good",
-          cancelLabel: "Keep the space",
+          cancelLabel: "Cancel",
           confirmationText: space.name,
           exactConfirmation: true,
           confirmationLabel: "Space name",

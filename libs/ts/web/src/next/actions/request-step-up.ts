@@ -13,7 +13,7 @@ import {
 } from "../../api/knowledge";
 import { goalEdits, type StepUpEditReview } from "../../api/decision-review";
 import { goalEditReview } from "../../api/goals";
-import { targetWrites } from "../../api/inbox-decisions";
+import { requestWrites, targetWrites } from "../../api/inbox-decisions";
 import { createStepUp } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
@@ -21,6 +21,10 @@ import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { freshChallengeCookie } from "../../server/fresh-challenge";
 import { readFrameTimeZone } from "../../server/frame";
+import {
+  rereadGoalLinkStepUp,
+  resolveGoalDecisionLink,
+} from "../../server/goal-link-step-up";
 import {
   InvalidDuplicateError,
   resolveKnowledgeDecline,
@@ -32,7 +36,10 @@ import {
 } from "../../server/request-step-up";
 import { sessionRefusalAddress, requireViewer } from "../../server/session";
 import type { WebMessageKey } from "../../../messages";
-import type { ActionResult } from "../../shell/action-result";
+import {
+  newIdempotencyKey,
+  type ActionResult,
+} from "../../shell/action-result";
 import { answerAction } from "./answer-action";
 
 const approveSchema = z.strictObject({
@@ -49,6 +56,7 @@ const approveSchema = z.strictObject({
 
 const rereadSchema = z.strictObject({
   token: z.string().min(1),
+  goalLink: z.literal(true).optional(),
   shown: z.array(z.uuidv7()),
 });
 
@@ -65,7 +73,12 @@ const declineSchema = z.strictObject({
 
 export type RuleStepUpActionOutcome =
   | { kind: "password" }
-  | { kind: "sign_in"; viewerId: string; key: string }
+  | {
+      kind: "sign_in";
+      viewerId: string;
+      key: string;
+      stage: "step_up" | "decision";
+    }
   | { kind: "other_account" }
   | { kind: "not_recorded" }
   | { kind: "unknown_outcome" }
@@ -127,11 +140,14 @@ async function runStepUpAction(
 async function rereadAfterChange(
   token: string,
   shown: readonly string[],
+  goalLink?: true,
 ): Promise<
   RequestStepUpModel | { kind: "redirect"; href: string } | undefined
 > {
   try {
-    return await readRuleStepUp(token, { allowClosed: true, shown });
+    return goalLink
+      ? await rereadGoalLinkStepUp(token)
+      : await readRuleStepUp(token, { allowClosed: true, shown });
   } catch (error) {
     if (
       error instanceof WebApiError &&
@@ -169,9 +185,14 @@ async function sessionRedirect(
 async function changedOutcome(
   token: string,
   shown: readonly string[],
-  error: WebApiError,
+  error: WebApiError | undefined,
+  goalLink?: true,
 ): Promise<RuleStepUpActionOutcome> {
-  const goalChanged = error.code === "goal.version_changed";
+  const goalChanged =
+    !error ||
+    error.code === "goal.version_changed" ||
+    (goalLink &&
+      (error.code === "goal.check_changed" || error.code === "goal.not_ready"));
   const changedRefusal = goalChanged
     ? { messageKey: "web.goalStepUp.goalChanged" as const }
     : error.status === 409 && error.detail
@@ -183,10 +204,12 @@ async function changedOutcome(
       ? { detail: error.detail }
       : {};
   try {
-    const page = await rereadAfterChange(token, shown);
+    const page = await rereadAfterChange(token, shown, goalLink);
     if (!page) return { kind: "not_found" };
     if (page.kind === "redirect") return page;
-    return error.status === 409
+    if (goalLink && page.kind === "goal" && !page.preview)
+      return { kind: "changed", page };
+    return goalChanged || error.status === 409
       ? { kind: "changed", page, ...changedRefusal }
       : { kind: "changed", page };
   } catch (readError) {
@@ -203,9 +226,10 @@ async function changedOutcome(
 async function rereadAfterDecision(
   token: string,
   shown: readonly string[],
+  goalLink?: true,
 ): Promise<RuleStepUpActionOutcome> {
   try {
-    const page = await readRuleStepUp(token, { allowClosed: true, shown });
+    const page = await rereadAfterChange(token, shown, goalLink);
     return page?.kind === "redirect"
       ? page
       : page
@@ -252,23 +276,25 @@ async function stepUpRefusal(
     password,
     viewerId,
     stepUpKey,
+    goalLink,
   }: {
     token: string;
     shown: readonly string[];
     password?: string;
     viewerId: string;
     stepUpKey: string;
+    goalLink?: true;
   },
 ): Promise<RuleStepUpActionOutcome> {
   if (!(error instanceof WebApiError)) throw error;
   if (error.kind === "unreachable") return { kind: "unknown_outcome" };
   if (isChangedOrGone(error)) {
-    return changedOutcome(token, shown, error);
+    return changedOutcome(token, shown, error, goalLink);
   }
   if (error.code === "session.fresh_sign_in_required") {
     const challenge = freshChallengeCookie(error);
     if (challenge) (await cookies()).set(challenge);
-    return { kind: "sign_in", viewerId, key: stepUpKey };
+    return { kind: "sign_in", viewerId, key: stepUpKey, stage: "step_up" };
   }
   const passwordField = error.fieldErrors?.find(
     ({ field }) => field === "password",
@@ -328,7 +354,8 @@ export async function approveRuleAction(
         }
         throw error;
       }
-      if (!link) return { kind: "not_found" };
+      if (!link?.spaceId) return { kind: "not_found" };
+      const spaceId = link.spaceId;
 
       try {
         await call(
@@ -358,7 +385,7 @@ export async function approveRuleAction(
           approveKnowledge,
           {
             namespace: link.namespaceId,
-            space: link.spaceId,
+            space: spaceId,
             proposal,
             hash,
           },
@@ -402,7 +429,11 @@ export async function rereadRuleStepUpAction(
   return answerAction(async () => {
     await requireViewer(await requestAddress());
     await requireStepUpSurfaces();
-    return rereadAfterChange(checked.data.token, checked.data.shown);
+    return rereadAfterChange(
+      checked.data.token,
+      checked.data.shown,
+      checked.data.goalLink,
+    );
   }, unavailable);
 }
 
@@ -425,7 +456,8 @@ export async function declineRuleAction(
   return runStepUpAction(async () => {
     await requireStepUpSurfaces();
     const link = await resolveOrNotFound(token);
-    if (!link) return { kind: "not_found" };
+    if (!link?.spaceId) return { kind: "not_found" };
+    const spaceId = link.spaceId;
 
     try {
       if (dismiss) {
@@ -433,7 +465,7 @@ export async function declineRuleAction(
           dismissKnowledge,
           {
             namespace: link.namespaceId,
-            space: link.spaceId,
+            space: spaceId,
             proposal,
           },
           { idempotencyKey },
@@ -441,7 +473,7 @@ export async function declineRuleAction(
       } else {
         const decline = await resolveKnowledgeDecline({
           namespace: link.namespaceId,
-          space: link.spaceId,
+          space: spaceId,
           selectedId,
           text,
         });
@@ -449,7 +481,7 @@ export async function declineRuleAction(
           declineKnowledge,
           {
             namespace: link.namespaceId,
-            space: link.spaceId,
+            space: spaceId,
             proposal,
             hash,
             ...decline,
@@ -482,8 +514,36 @@ export async function declineRuleAction(
   }, "web.requestStepUp.dialog.declineUnavailable");
 }
 
+async function resolveGoalTarget(token: string, goal: string, goalLink?: true) {
+  if (!goalLink) {
+    const link = await resolveOrNotFound(token);
+    return (
+      link?.spaceId && {
+        namespace: link.namespaceId,
+        space: link.spaceId,
+        request: link.requestId,
+        goal,
+      }
+    );
+  }
+  try {
+    const link = await resolveGoalDecisionLink(token);
+    return link?.input.goal === goal
+      ? { ...link.input, request: undefined }
+      : undefined;
+  } catch (error) {
+    if (
+      error instanceof WebApiError &&
+      (error.status === 403 || error.status === 404)
+    )
+      return undefined;
+    throw error;
+  }
+}
+
 const confirmGoalSchema = z.strictObject({
   token: z.string().min(1),
+  goalLink: z.literal(true).optional(),
   viewerId: z.string().min(1),
   goal: z.uuidv7(),
   revision: z.int().positive(),
@@ -500,6 +560,7 @@ export async function confirmGoalAction(
   if (!checked.success) return { ok: false, code: "rejected" };
   const {
     token,
+    goalLink,
     goal,
     revision,
     passes,
@@ -513,7 +574,7 @@ export async function confirmGoalAction(
       let link;
       try {
         await requireStepUpSurfaces();
-        link = await resolveOrNotFound(token);
+        link = await resolveGoalTarget(token, goal, goalLink);
       } catch (error) {
         if (error instanceof WebApiError && error.kind === "unreachable") {
           return { kind: "unknown_outcome" };
@@ -521,52 +582,60 @@ export async function confirmGoalAction(
         throw error;
       }
       if (!link) return { kind: "not_found" };
-      try {
-        await call(
-          createStepUp,
-          {
-            namespace: link.namespaceId,
-            request: link.requestId,
-            decision: "confirm",
-            ...(password ? { password } : {}),
-          },
-          { idempotencyKey: stepUpKey },
-        );
-      } catch (error) {
-        return stepUpRefusal(error, {
-          token,
-          shown: [],
-          password,
-          viewerId,
-          stepUpKey,
-        });
+      if (link.request || passes.length) {
+        const verification = link.request
+          ? { namespace: link.namespace, request: link.request }
+          : { namespace: link.namespace, space: link.space, goal: link.goal };
+        try {
+          await call(
+            createStepUp,
+            {
+              ...verification,
+              decision: "confirm",
+              ...(password ? { password } : {}),
+            },
+            { idempotencyKey: stepUpKey },
+          );
+        } catch (error) {
+          return stepUpRefusal(error, {
+            token,
+            shown: [],
+            password,
+            viewerId,
+            stepUpKey,
+            goalLink,
+          });
+        }
       }
       try {
         const answer = await call(
           targetWrites.confirm_goal,
           {
-            namespace: link.namespaceId,
-            space: link.spaceId,
-            goal,
-            request: link.requestId,
+            ...link,
             revision,
             passes,
             confirm: true,
           },
-          { idempotencyKey: confirmKey },
+          {
+            idempotencyKey: confirmKey,
+            ...(goalLink ? { channel: "step-up" } : {}),
+          },
         );
-        if (answer.outcome === "waiting")
+        if (answer.outcome === "waiting") {
+          if (goalLink && passes.length === 0)
+            return await changedOutcome(token, [], undefined, goalLink);
           return { kind: resumed ? "not_recorded" : "password" };
+        }
       } catch (error) {
         if (error instanceof WebApiError && error.kind === "unreachable")
           return { kind: "unknown_outcome" };
         if (error instanceof WebApiError && isChangedOrGone(error))
-          return changedOutcome(token, [], error);
+          return changedOutcome(token, [], error, goalLink);
         const moved = await sessionRedirect(error);
         if (moved) return moved;
         throw error;
       }
-      return rereadAfterDecision(token, []);
+      return rereadAfterDecision(token, [], goalLink);
     },
     "web.goalStepUp.approveUnavailable",
     checked.data.viewerId,
@@ -574,6 +643,7 @@ export async function confirmGoalAction(
 }
 const notYetGoalSchema = z.strictObject({
   token: z.string().min(1),
+  goalLink: z.literal(true).optional(),
   goal: z.uuidv7(),
   revision: z.int().positive(),
   reason: z.string().trim().min(1),
@@ -584,19 +654,17 @@ export async function notYetGoalAction(
 ): Promise<ActionResult<RuleStepUpActionOutcome>> {
   const checked = notYetGoalSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const { token, goal, revision, reason, idempotencyKey } = checked.data;
+  const { token, goalLink, goal, revision, reason, idempotencyKey } =
+    checked.data;
   return runStepUpAction(async () => {
     await requireStepUpSurfaces();
-    const link = await resolveOrNotFound(token);
+    const link = await resolveGoalTarget(token, goal, goalLink);
     if (!link) return { kind: "not_found" };
     try {
       await call(
         targetWrites.not_yet_goal,
         {
-          namespace: link.namespaceId,
-          space: link.spaceId,
-          goal,
-          request: link.requestId,
+          ...link,
           revision,
           reason,
         },
@@ -604,7 +672,7 @@ export async function notYetGoalAction(
       );
     } catch (error) {
       if (error instanceof WebApiError && isChangedOrGone(error))
-        return changedOutcome(token, [], error);
+        return changedOutcome(token, [], error, goalLink);
       if (
         error instanceof WebApiError &&
         error.status === 422 &&
@@ -616,7 +684,7 @@ export async function notYetGoalAction(
       if (moved) return moved;
       throw error;
     }
-    return rereadAfterDecision(token, []);
+    return rereadAfterDecision(token, [], goalLink);
   }, "web.goalStepUp.declineUnavailable");
 }
 
@@ -656,11 +724,12 @@ export async function reviewGoalEditsAction(
     await requireViewer(await requestAddress());
     await requireStepUpSurfaces();
     const link = await resolveOrNotFound(token);
-    if (!link) return { kind: "not_found" };
+    if (!link?.spaceId) return { kind: "not_found" };
+    const spaceId = link.spaceId;
     try {
       const review = await call(goalEditReview, {
         namespace: link.namespaceId,
-        space: link.spaceId,
+        space: spaceId,
         goal,
         request: link.requestId,
         version,
@@ -743,7 +812,8 @@ export async function approveGoalChangeAction(
         }
         throw error;
       }
-      if (!link) return { kind: "not_found" };
+      if (!link?.spaceId) return { kind: "not_found" };
+      const spaceId = link.spaceId;
       if (requiresStepUp) {
         try {
           await call(
@@ -773,7 +843,7 @@ export async function approveGoalChangeAction(
           targetWrites.approve_goal,
           {
             namespace: link.namespaceId,
-            space: link.spaceId,
+            space: spaceId,
             goal,
             request: link.requestId,
             version,
@@ -823,13 +893,14 @@ export async function declineGoalChangeAction(
   return runStepUpAction(async () => {
     await requireStepUpSurfaces();
     const link = await resolveOrNotFound(token);
-    if (!link) return { kind: "not_found" };
+    if (!link?.spaceId) return { kind: "not_found" };
+    const spaceId = link.spaceId;
     try {
       await call(
         targetWrites.decline_goal,
         {
           namespace: link.namespaceId,
-          space: link.spaceId,
+          space: spaceId,
           goal,
           request: link.requestId,
           version,
@@ -853,4 +924,158 @@ export async function declineGoalChangeAction(
     }
     return rereadAfterDecision(token, []);
   }, "web.goalStepUp.declineUnavailable");
+}
+
+const approveApprovalSchema = z.strictObject({
+  token: z.string().min(1),
+  viewerId: z.string().min(1),
+  version: z.int().positive(),
+  preview: z.string().optional(),
+  stepUpKey: z.uuidv7(),
+  approveKey: z.uuidv7(),
+  password: z.string().min(1).optional(),
+  resumed: z.boolean().optional(),
+});
+
+export async function approveApprovalAction(
+  input: z.input<typeof approveApprovalSchema>,
+): Promise<ActionResult<RuleStepUpActionOutcome>> {
+  const checked = approveApprovalSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { token, version, preview, stepUpKey, approveKey, password, resumed } =
+    checked.data;
+  return runStepUpAction(
+    async (viewerId) => {
+      let link;
+      try {
+        await requireStepUpSurfaces();
+        link = await resolveOrNotFound(token);
+      } catch (error) {
+        if (error instanceof WebApiError && error.kind === "unreachable") {
+          return { kind: "unknown_outcome" };
+        }
+        throw error;
+      }
+      if (!link) return { kind: "not_found" };
+      try {
+        await call(
+          createStepUp,
+          {
+            namespace: link.namespaceId,
+            request: link.requestId,
+            decision: "approve",
+            ...(password ? { password } : {}),
+          },
+          { idempotencyKey: stepUpKey },
+        );
+      } catch (error) {
+        return stepUpRefusal(error, {
+          token,
+          shown: [],
+          password,
+          viewerId,
+          stepUpKey,
+        });
+      }
+      try {
+        const payload = {
+          namespace: link.namespaceId,
+          request: link.requestId,
+          version,
+          ...(preview !== undefined ? { preview } : {}),
+        };
+        const answer = link.spaceId
+          ? await call(
+              requestWrites.approve_request.space,
+              { ...payload, space: link.spaceId },
+              { idempotencyKey: approveKey, channel: "step-up" },
+            )
+          : await call(requestWrites.approve_request.namespace, payload, {
+              idempotencyKey: approveKey,
+              channel: "step-up",
+            });
+        if (answer.outcome === "waiting") {
+          return { kind: resumed ? "not_recorded" : "password" };
+        }
+      } catch (error) {
+        if (error instanceof WebApiError && error.kind === "unreachable")
+          return { kind: "unknown_outcome" };
+        if (
+          error instanceof WebApiError &&
+          error.code === "session.fresh_sign_in_required"
+        ) {
+          const challenge = freshChallengeCookie(error);
+          if (challenge) (await cookies()).set(challenge);
+          return {
+            kind: "sign_in",
+            viewerId,
+            key: newIdempotencyKey(),
+            stage: "decision",
+          };
+        }
+        if (error instanceof WebApiError && isChangedOrGone(error))
+          return changedOutcome(token, [], error);
+        const moved = await sessionRedirect(error);
+        if (moved) return moved;
+        throw error;
+      }
+      return rereadAfterDecision(token, []);
+    },
+    "web.requestStepUp.dialog.approveUnavailable",
+    checked.data.viewerId,
+  );
+}
+
+const declineApprovalSchema = z.strictObject({
+  token: z.string().min(1),
+  version: z.int().positive(),
+  reason: z.string().trim().optional(),
+  idempotencyKey: z.uuidv7(),
+});
+
+export async function declineApprovalAction(
+  input: z.input<typeof declineApprovalSchema>,
+): Promise<ActionResult<RuleStepUpActionOutcome>> {
+  const checked = declineApprovalSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { token, version, reason, idempotencyKey } = checked.data;
+  return runStepUpAction(async () => {
+    await requireStepUpSurfaces();
+    const link = await resolveOrNotFound(token);
+    if (!link) return { kind: "not_found" };
+    try {
+      const payload = {
+        namespace: link.namespaceId,
+        request: link.requestId,
+        version,
+        ...(reason ? { reason } : {}),
+      };
+      if (link.spaceId) {
+        await call(
+          requestWrites.decline_request.space,
+          { ...payload, space: link.spaceId },
+          { idempotencyKey, channel: "step-up" },
+        );
+      } else {
+        await call(requestWrites.decline_request.namespace, payload, {
+          idempotencyKey,
+          channel: "step-up",
+        });
+      }
+    } catch (error) {
+      if (error instanceof WebApiError && isChangedOrGone(error))
+        return changedOutcome(token, [], error);
+      if (
+        error instanceof WebApiError &&
+        error.status === 422 &&
+        error.code === "validation.failed"
+      ) {
+        return { kind: "decline_refused", detail: error.detail };
+      }
+      const moved = await sessionRedirect(error);
+      if (moved) return moved;
+      throw error;
+    }
+    return rereadAfterDecision(token, []);
+  }, "web.requestStepUp.dialog.declineUnavailable");
 }

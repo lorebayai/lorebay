@@ -7,6 +7,7 @@ use uuid::Uuid;
 use super::offers::{accept, offer};
 use super::*;
 use crate::catch_up::*;
+use crate::helpers::leave_space_confirmed;
 use crate::request_reads::RequestReadExt;
 
 #[tokio::test]
@@ -88,8 +89,7 @@ async fn list_feed_groups_goals_passed_on_after_owner_leaves_into_one_space_card
         let (s0, s1, t1) = seen_pair(f);
         open_goal(&s0, &ana, &g1.key, None).await;
         open_goal(&s0, &ana, &g2.key, None).await;
-        let rec = LeaveRecipients::default();
-        leave_space(&s1, &bob, SPACE, &rec, RemovalConfirmation::Confirmed)
+        leave_space_confirmed(&s1, &bob, SPACE, &LeaveRecipients::default())
             .await
             .unwrap();
         index_at(f, "goal.owner_changed", 2, t1).await;

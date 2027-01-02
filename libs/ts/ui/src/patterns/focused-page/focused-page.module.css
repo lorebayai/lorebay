@@ -28,6 +28,10 @@
   --focused-page-width: var(--confirm-dialog-reading-width);
 }
 
+.page[data-width="question"] {
+  --focused-page-width: var(--confirm-dialog-width);
+}
+
 .page[data-appearance="record"] {
   --full-page-action-typography: var(--type-label-md);
   --focused-page-width: 620px;
@@ -975,4 +979,36 @@
 
 .page[data-bare] .actions > :where(a, button, [data-slot="button"]) {
   min-block-size: var(--space-2xl);
+}
+
+.page[data-width="slim"] :is(.bare, .tray) {
+  box-sizing: border-box;
+  inline-size: fit-content;
+  min-inline-size: min(var(--question-sheet-slim-min-width), 100%);
+  max-inline-size: min(var(--question-sheet-slim-max-width), 100%);
+}
+
+@container (width > 640px) {
+  .page[data-width="slim"][data-appearance="sheet"] .layout {
+    grid-template-columns: fit-content(
+      min(var(--question-sheet-slim-max-width), 100%)
+    );
+    justify-content: safe center;
+  }
+
+  .page[data-width="slim"][data-appearance="sheet"] .center {
+    min-inline-size: var(--question-sheet-slim-min-width);
+  }
+
+  .page[data-width="slim"][data-appearance="sheet"] :is(.head, .tray) {
+    justify-self: stretch;
+    inline-size: auto;
+    min-inline-size: 0;
+  }
+}
+
+@container (width <= 640px) {
+  .page[data-width="slim"] :is(.bare, .tray) {
+    inline-size: 100%;
+  }
 }

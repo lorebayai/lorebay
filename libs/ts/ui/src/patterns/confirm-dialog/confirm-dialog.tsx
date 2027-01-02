@@ -16,7 +16,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { ChevronRight, X } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import {
@@ -52,7 +52,6 @@ import {
 } from "../../primitives/disclosure";
 import { Drawer } from "../../primitives/drawer";
 import { Field, FieldLabel } from "../../primitives/field";
-import { IconButton } from "../../primitives/icon-button";
 import { Input } from "../../primitives/input";
 import { Notice } from "../../primitives/notice";
 import { usePhonePreference } from "../../primitives/popover/use-opens-as-sheet";
@@ -108,8 +107,7 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   title: ReactNode;
   description?: ReactNode;
   face?: ReactNode;
-  lossRows?: ReactNode;
-  takeovers?: ReactNode;
+  focusTitleOnChange?: boolean;
   width?: "question" | "reading";
   facts?: readonly ConfirmDialogRow[];
   details?: readonly ConfirmDialogSection[];
@@ -121,8 +119,11 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   thirdAnswer?: ReactNode;
   /** Pinned directly above the footer buttons so warnings and refusals stay in sight while details scroll. */
   notice?: ReactNode;
+  /** Keeps the note in view on desktop and scrolls it with the impacts on phone sheets. */
+  effectsNote?: ReactNode;
   children?: ReactNode;
-  confirmLabel: ReactNode;
+  confirmLabel?: ReactNode;
+  primaryAction?: ReactNode;
   confirmDisabled?: boolean;
   /** Set only while the call is in flight. Passing it, even as false, keeps a disabled confirm button focusable. */
   confirmLoading?: boolean;
@@ -130,7 +131,7 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   confirmLoadingLabel?: string;
   cancelLabel: ReactNode;
   tone?: "default" | "danger";
-  layout?: "sectioned" | "membership-departure";
+  layout?: "sectioned" | "membership-departure" | "impact";
   /** Keeps the sheet open on outside press while children hold typed text. */
   keepOnOutsidePress?: boolean;
   onConfirm?: DialogCloseProps["action"];
@@ -277,7 +278,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     if (details.reason === "outside-press") {
       const holdsDraft =
         Boolean(props.keepOnOutsidePress) ||
-        hasInternalDraftRef.current ||
+        (props.layout !== "impact" && hasInternalDraftRef.current) ||
         (props.variant === "required-reason" && props.reasonFilled);
       if (holdsDraft) {
         details.cancel();
@@ -342,8 +343,6 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     "data-variant": props.variant ?? "with-consequences",
     "data-layout": props.layout,
     "data-changes": props.changes != null || undefined,
-    "data-loss-rows":
-      props.lossRows != null || props.takeovers != null || undefined,
     "data-changes-open": (props.changes != null && viewingDetails) || undefined,
     "data-width": props.width === "reading" ? "reading" : undefined,
     "data-full": full ? "" : undefined,
@@ -403,7 +402,6 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           <ConfirmDialogBody
             {...props}
             sheet
-            showSheetClose={presentation === "sheet"}
             viewingDetails={viewingDetails}
             onViewingDetailsChange={setViewingDetails}
             onDraftChange={onDraftChange}
@@ -470,7 +468,6 @@ function ConfirmDialogBody(
     alertController?: boolean;
     sheet?: boolean;
     stackedActions?: boolean;
-    showSheetClose?: boolean;
     viewingDetails?: boolean;
     onViewingDetailsChange?: (open: boolean) => void;
     onDraftChange?: (hasDraft: boolean) => void;
@@ -497,16 +494,16 @@ function ConfirmDialogBody(
     title,
     description,
     face,
-    lossRows,
-    takeovers,
     facts,
     details,
     changes,
     notice,
     children,
     consequences,
+    effectsNote,
     secondaryAction,
     thirdAnswer,
+    primaryAction,
     tone = "default",
     confirmLabel,
     confirmDisabled,
@@ -525,14 +522,24 @@ function ConfirmDialogBody(
   const resolvedDetailsLabel = t("ui.patterns.confirmDialog.seeChanges");
   const resolvedDetailsTitle = t("ui.patterns.confirmDialog.whatChanges");
   const id = useId();
-  const overflow = useConfirmOverflow(changes != null);
+  const impact = props.layout === "impact";
+  const overflow = useConfirmOverflow(impact || changes != null);
   const detailOverflow = useConfirmOverflow(changes != null);
   const confirmButton = useRef<HTMLButtonElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const detailsTrigger = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const previousTitle = useRef(title);
   const hadDetailsOpen = useRef(false);
   const [typed, setTyped] = useState("");
   const [blurred, setBlurred] = useState(false);
+
+  useEffect(() => {
+    if (props.focusTitleOnChange && previousTitle.current !== title) {
+      titleRef.current?.focus({ preventScroll: true });
+    }
+    previousTitle.current = title;
+  }, [props.focusTitleOnChange, title]);
 
   useEffect(() => {
     onDraftChange?.(typed.length > 0);
@@ -554,6 +561,13 @@ function ConfirmDialogBody(
       : props.variant === "counted-effects"
         ? props.confirmation
         : undefined;
+  const target = confirmation?.confirmationText;
+  const [previousTarget, setPreviousTarget] = useState(target);
+  if (impact && previousTarget !== target) {
+    setPreviousTarget(target);
+    setTyped("");
+    setBlurred(false);
+  }
   const normalize = (value: string): string | null =>
     confirmation?.normalizeValue
       ? confirmation.normalizeValue(value)
@@ -610,13 +624,14 @@ function ConfirmDialogBody(
       {cancelLabel}
     </Close>
   );
-  const confirmAction = (
+  const confirmAction = confirmLabel != null && (
     <Close
       aria-describedby={answerDescription || undefined}
       value="confirm"
       action={onConfirm}
       onClick={(event) => {
-        if (answerDisabled) event.preventDefault();
+        // A double click's second press may land on facts that just changed.
+        if (answerDisabled || event.detail > 1) event.preventDefault();
       }}
       render={
         <Button
@@ -626,7 +641,13 @@ function ConfirmDialogBody(
           loading={confirmLoading}
           loadingLabel={confirmLoadingLabel}
           focusableWhenDisabled={answerDisabled || confirmLoading !== undefined}
-          variant={tone === "danger" ? "danger" : "primary"}
+          variant={
+            impact && blocked
+              ? "secondary"
+              : tone === "danger"
+                ? "danger"
+                : "primary"
+          }
         />
       }
     >
@@ -667,7 +688,11 @@ function ConfirmDialogBody(
   );
   const desktopChanges = changes != null && !props.sheet;
   const desktopOpen = desktopChanges && viewingDetails;
-  const pinConfirmation = props.sheet || desktopChanges;
+  const pinConfirmation = impact || props.sheet || desktopChanges;
+  const scrollEffectsNote = impact && props.sheet;
+  const note = effectsNote != null && (
+    <p className={styles.effectsNote}>{effectsNote}</p>
+  );
   const question = (
     <Title
       aria-labelledby={`${id}-question`}
@@ -677,7 +702,11 @@ function ConfirmDialogBody(
       {!showDetailsView && face != null && (
         <span className={styles.face}>{face}</span>
       )}
-      <span id={`${id}-question`}>
+      <span
+        id={`${id}-question`}
+        ref={titleRef}
+        tabIndex={props.focusTitleOnChange ? -1 : undefined}
+      >
         {showDetailsView ? resolvedDetailsTitle : title}
       </span>
     </Title>
@@ -697,7 +726,7 @@ function ConfirmDialogBody(
           className={styles.inputFrame}
           data-exact={confirmation.exactConfirmation || undefined}
         >
-          {confirmation.inputMode !== "email" && (
+          {!impact && confirmation.inputMode !== "email" && (
             <span className={styles.ghost} aria-hidden="true">
               <span>
                 {confirmation.confirmationText.slice(0, typed.length)}
@@ -763,20 +792,9 @@ function ConfirmDialogBody(
   );
   return (
     <>
-      {props.layout === "membership-departure" && props.showSheetClose ? (
+      {props.layout === "membership-departure" && props.sheet ? (
         <DialogHeader className={styles.departureHeader}>
           {question}
-          <DrawerClose
-            data-drawer-no-drag=""
-            disabled={confirmLoading === true}
-            render={
-              <IconButton
-                icon={X}
-                label={t("ui.patterns.confirmDialog.close")}
-                size="touch"
-              />
-            }
-          />
         </DialogHeader>
       ) : (
         question
@@ -814,12 +832,6 @@ function ConfirmDialogBody(
         )}
         {props.variant === "counted-effects" && renderSections(props.sections)}
         {consequences}
-        {!desktopOpen && (lossRows != null || takeovers != null) && (
-          <div className={styles.lossSummary}>
-            {lossRows}
-            {takeovers}
-          </div>
-        )}
         {desktopChanges && (
           <Disclosure open={desktopOpen} onOpenChange={onViewingDetailsChange}>
             <DisclosureTrigger
@@ -855,6 +867,7 @@ function ConfirmDialogBody(
           </Disclosure>
         )}
         {children}
+        {scrollEffectsNote && note}
       </div>
       {showDetailsView && (
         <DialogFooter
@@ -892,6 +905,7 @@ function ConfirmDialogBody(
           <Icon icon={ChevronRight} className={styles.sheetDetailsChevron} />
         </button>
       )}
+      {!scrollEffectsNote && note}
       {pinConfirmation && confirmationField}
       {notice != null && (
         <div
@@ -908,8 +922,17 @@ function ConfirmDialogBody(
         data-drawer-no-drag=""
         hidden={showDetailsView || undefined}
       >
-        {cancelAction}
-        {confirmAction}
+        {impact && props.sheet ? (
+          <>
+            {primaryAction ?? confirmAction}
+            {cancelAction}
+          </>
+        ) : (
+          <>
+            {cancelAction}
+            {primaryAction ?? confirmAction}
+          </>
+        )}
         {thirdAnswer != null && (
           <span
             className={styles.thirdAnswer}

@@ -1,6 +1,6 @@
 use chrono::TimeDelta;
 use lorebay_http::ApiTime;
-use sea_orm::sea_query::{Expr, OnConflict, Order, Query};
+use sea_orm::sea_query::{Expr, OnConflict, Order, Query, SelectStatement};
 use sea_orm::{ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -18,7 +18,7 @@ use super::space_access::{READ_ROLES, check_space};
 use super::spaces::SpaceIdentity;
 use super::stored::{require_stored_id, stored_id};
 use super::{PersonRequestError, PersonRequestStatus, RequestDecision};
-use crate::entity::{space_goal, space_request_opener, space_step_up};
+use crate::entity::{space_goal, space_person_request, space_request_opener, space_step_up};
 use crate::operation::object_refs;
 use crate::repository::{GoalRepository, PersonRequestRepository};
 use crate::{
@@ -101,6 +101,7 @@ impl CreateStepUpInput<'_> {
 
 #[derive(Clone, Copy, Debug)]
 pub enum StepUpTarget<'a> {
+    Approval,
     Goal,
     GoalChange {
         version: i64,
@@ -116,7 +117,9 @@ impl StepUpTarget<'_> {
     pub fn decision(self) -> &'static str {
         match self {
             Self::Goal => "confirm",
-            Self::GoalChange { .. } | Self::Proposal { .. } => STEP_UP_APPROVE_DECISION,
+            Self::Approval | Self::GoalChange { .. } | Self::Proposal { .. } => {
+                STEP_UP_APPROVE_DECISION
+            }
         }
     }
 }
@@ -132,6 +135,23 @@ pub fn step_up_served(settings: &LibrarySettings) -> bool {
     settings.decision_pages.step_up
 }
 
+pub(super) fn approval_requires_step_up(
+    settings: &LibrarySettings,
+    row: &space_person_request::Model,
+) -> bool {
+    // Host-registered Approval kinds stay web-clickable without a step-up.
+    if row.kind != "approval" || row.host_kind.is_some() {
+        return false;
+    }
+    if row.gate.is_some() {
+        return true;
+    }
+    row.operation
+        .as_deref()
+        .and_then(|name| settings.control_operations.get(name))
+        .is_some_and(|control| !control.step_up_page_only())
+}
+
 pub fn step_up_decisions(
     settings: &LibrarySettings,
     request: &PersonRequest,
@@ -139,11 +159,10 @@ pub fn step_up_decisions(
     if !step_up_served(settings) || request.details.status != PersonRequestStatus::Pending {
         return Vec::new();
     }
-    let has_step_up_page = request
-        .details
-        .decisions
-        .iter()
-        .any(|decision| decision.channel_limit == "step_up_page");
+    let serves_approve = request.details.decisions.iter().any(|decision| {
+        decision.operation == "approve_request"
+            && (decision.requires_step_up || decision.channel_limit == "step_up_page")
+    });
     request
         .details
         .proposals
@@ -154,7 +173,7 @@ pub fn step_up_decisions(
             decision.requires_step_up
                 || decision.operation == "approve_goal"
                 || decision.channel_limit == "step_up_page"
-                || (has_step_up_page && decision.operation == "decline_request")
+                || (serves_approve && decision.operation == "decline_request")
         })
         .cloned()
         .map(|decision| StepUpDecision {
@@ -172,6 +191,15 @@ pub fn check_step_up_target(
 ) -> Result<(), PersonRequestError> {
     if !step_up_served(settings) || request.details.status != PersonRequestStatus::Pending {
         return Err(PersonRequestError::NotFound);
+    }
+    if matches!(target, StepUpTarget::Approval) {
+        return request
+            .details
+            .decisions
+            .iter()
+            .any(|decision| decision.operation == "approve_request" && decision.requires_step_up)
+            .then_some(())
+            .ok_or(PersonRequestError::NotFound);
     }
     if let StepUpTarget::GoalChange { version, edit_hash } = target {
         return check_goal_change_target(request, version, edit_hash);
@@ -480,7 +508,7 @@ async fn insert_step_up(
     let id = primary_key();
     let tenant_id = require_stored_id(&caller.tenant_id)?;
     let (proposal_id, hash) = match target {
-        StepUpTarget::Goal => (None, None),
+        StepUpTarget::Approval | StepUpTarget::Goal => (None, None),
         StepUpTarget::GoalChange { edit_hash, .. } => (None, edit_hash.map(str::to_owned)),
         StepUpTarget::Proposal { proposal, hash } => (Some(proposal), Some(hash.to_owned())),
     };
@@ -551,16 +579,16 @@ pub async fn read_step_up_by_id(
     }))
 }
 
-pub(super) async fn spend_step_up(
+async fn step_up_pick(
     tx: &DatabaseTransaction,
     caller: &Caller,
     target: StepUpFor<'_>,
-) -> Result<bool, PersonRequestError> {
+) -> Result<Option<(chrono::DateTime<chrono::Utc>, SelectStatement)>, PersonRequestError> {
     if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(session_id) = caller.person_sign_in_id.as_deref().and_then(stored_id) else {
-        return Ok(false);
+        return Ok(None);
     };
     let now = live_database_now(tx).await?;
     let mut pick = Query::select();
@@ -577,13 +605,57 @@ pub(super) async fn spend_step_up(
     } else if let Some(goal) = target.goal {
         pick.and_where(space_step_up::Column::GoalId.eq(goal));
     } else {
-        return Ok(false);
+        return Ok(None);
     }
     if let StepUpTarget::Proposal { proposal, hash } = target.target {
         pick.and_where(space_step_up::Column::ProposalId.eq(proposal))
             .and_where(space_step_up::Column::ProposalHash.eq(hash));
     }
-    match target.target {
+    apply_step_up_target_filters(&mut pick, target.target);
+    Ok(Some((now, pick)))
+}
+
+pub(super) async fn has_step_up(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    target: StepUpFor<'_>,
+) -> Result<bool, PersonRequestError> {
+    let Some((_, pick)) = step_up_pick(tx, caller, target).await? else {
+        return Ok(false);
+    };
+    Ok(space_step_up::Entity::find()
+        .filter(space_step_up::Column::Id.in_subquery(pick))
+        .one(tx)
+        .await?
+        .is_some())
+}
+
+pub(super) async fn spend_step_up(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    target: StepUpFor<'_>,
+) -> Result<bool, PersonRequestError> {
+    let Some((now, pick)) = step_up_pick(tx, caller, target).await? else {
+        return Ok(false);
+    };
+    let result = space_step_up::Entity::update_many()
+        .col_expr(
+            space_step_up::Column::SpentAt,
+            Expr::value(now.fixed_offset()),
+        )
+        .filter(space_step_up::Column::Id.in_subquery(pick))
+        .exec(tx)
+        .await?;
+    Ok(result.rows_affected > 0)
+}
+
+fn apply_step_up_target_filters(pick: &mut SelectStatement, target: StepUpTarget<'_>) {
+    match target {
+        StepUpTarget::Approval => {
+            pick.and_where(space_step_up::Column::GoalVersion.is_null())
+                .and_where(space_step_up::Column::ProposalId.is_null())
+                .and_where(space_step_up::Column::ProposalHash.is_null());
+        }
         StepUpTarget::Goal => {
             pick.and_where(space_step_up::Column::GoalVersion.is_null())
                 .and_where(space_step_up::Column::ProposalId.is_null());
@@ -604,15 +676,6 @@ pub(super) async fn spend_step_up(
             pick.and_where(space_step_up::Column::GoalVersion.is_null());
         }
     }
-    let result = space_step_up::Entity::update_many()
-        .col_expr(
-            space_step_up::Column::SpentAt,
-            Expr::value(now.fixed_offset()),
-        )
-        .filter(space_step_up::Column::Id.in_subquery(pick))
-        .exec(tx)
-        .await?;
-    Ok(result.rows_affected > 0)
 }
 
 pub(super) async fn fresh_opener_in(

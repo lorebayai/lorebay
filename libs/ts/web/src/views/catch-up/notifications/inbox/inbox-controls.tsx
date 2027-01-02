@@ -128,7 +128,7 @@ export function InboxControls({
       <DisplayMenu
         presentation={phone ? "sheet" : "popover"}
         iconOnly={phone}
-        triggerIcon={phone ? MoreHorizontal : undefined}
+        triggerIcon={phone ? MoreHorizontal : null}
         filters={menuFilters}
         sorts={{
           value: order,

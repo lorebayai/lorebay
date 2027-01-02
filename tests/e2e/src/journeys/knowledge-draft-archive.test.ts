@@ -64,6 +64,27 @@ test("core/spaces/knowledge: Typed text stays in the editor when its space is ar
   const body = knowledge.write();
   const draft = "Updated refund guidance kept across archive.";
   await body.fill(draft);
+  if (test.needs("surface.uploads") && test.needs("surface.web_uploads")) {
+    const editor = session.page;
+    await expect(
+      editor.getByText("Draft saved", { exact: true }),
+    ).toBeVisible();
+    await editor.getByRole("button", { name: "Editor options" }).click();
+    const [file] = await Promise.all([
+      editor.waitForEvent("filechooser"),
+      editor.getByRole("button", { name: "Attach a file" }).click(),
+    ]);
+    await file.setFiles({
+      name: "Refund example.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Example refund"),
+    });
+    await expect(editor.getByText("Draft saved", { exact: true })).toBeHidden();
+    editor.once("dialog", (dialog) => void dialog.accept());
+    await editor.reload();
+    await editor.getByRole("button", { name: "Go on", exact: true }).click();
+    await expect(body).toHaveValue(draft);
+  }
   await settings.open(org.slug, space.slug);
   await settings.archive();
   if (hasLive) await knowledge.expectArchivedEditBlocked(spaceName);

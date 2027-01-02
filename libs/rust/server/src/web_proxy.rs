@@ -19,7 +19,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use lorebay_http::{
     Config, HttpLimits, HttpRoute, ProblemResponse, REQUEST_ID_HEADER, RequestId,
-    public_client_address, server_internal,
+    public_client_address, record_server_error, server_internal,
 };
 use lorebay_types::Bases;
 use opentelemetry::global;
@@ -180,19 +180,11 @@ async fn dispatch(State(proxy): State<WebProxy>, request: Request, next: Next) -
         return next.run(request).await;
     }
     let started = time::Instant::now();
-    let http_request_id = request
-        .extensions()
-        .get::<RequestId>()
-        .map(|id| id.as_str().to_owned());
     let mut response = match proxy.forward(request).await {
         Ok(response) => response,
         Err(error) => {
             proxy.errors.add(1, &[]);
-            tracing::error!(
-                http_request_id = http_request_id.as_deref(),
-                error = format_args!("{error:#}"),
-                "web process request failed"
-            );
+            record_server_error("web process request", format_args!("{error:#}"));
             ProblemResponse::from(server_internal()).into_response()
         }
     };

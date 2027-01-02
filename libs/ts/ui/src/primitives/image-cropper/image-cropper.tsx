@@ -26,6 +26,7 @@ import {
 import { useFormats } from "../../format";
 import { partClassName } from "../../styles/part-class-name";
 import { Button } from "../button";
+import { DialogFooter } from "../dialog";
 import { IconButton } from "../icon-button";
 import {
   center,
@@ -437,6 +438,7 @@ function ImageCropperEditor({
         className: partClassName(styles.root, className),
         "data-variant": variant,
         "data-size": size,
+        "data-ends-as-dialog": "",
         "data-sticky-actions": stickyActions || undefined,
         children: (
           <>
@@ -541,11 +543,13 @@ function ImageCropperEditor({
                 {imageState === "error" ? text.openFailed : text.saveFailed}
               </p>
             )}
-            <div className={styles.actions}>
-              {size === "phone"
-                ? [saveButton, cancelButton]
-                : [cancelButton, saveButton]}
-            </div>
+            <DialogFooter
+              className={styles.actions}
+              data-sheet={size === "phone" || undefined}
+            >
+              {cancelButton}
+              {saveButton}
+            </DialogFooter>
           </>
         ),
       },

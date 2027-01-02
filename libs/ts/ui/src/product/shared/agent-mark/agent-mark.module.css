@@ -154,22 +154,28 @@
 }
 
 .cornerBadge {
-  --harness-logo-size: 10px;
+  --harness-logo-size: 8px;
 
   position: absolute;
   inset-inline-end: -6px;
-  inset-block-end: -5px;
+  inset-block-end: -6px;
   display: grid;
   place-items: center;
-  inline-size: 16px;
-  block-size: 16px;
+  inline-size: 12px;
+  block-size: 12px;
   border-radius: 5px;
   background: var(--color-surface-raised);
   box-shadow: 0 0 0 var(--space-border) var(--color-outline-subtle);
 }
 
-.mark[data-badge="corner"] {
-  padding-inline-end: 2px;
+.mark:has(.cornerBadge) {
+  padding-inline-end: var(--space-2xs);
+}
+
+.mark[data-size="compact"] .tile {
+  --tile-edge: var(--space-control-sm);
+
+  font-size: min(0.75rem, var(--space-md));
 }
 
 .mark[data-size="lg"] .tile {
@@ -180,10 +186,10 @@
 }
 
 .mark[data-size="lg"] .cornerBadge {
-  --harness-logo-size: 13px;
+  --harness-logo-size: 11px;
 
-  inline-size: 20px;
-  block-size: 20px;
+  inline-size: 16px;
+  block-size: 16px;
 }
 
 .cornerLogo.cornerLogo {

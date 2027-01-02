@@ -20,6 +20,7 @@ last_look
 member
 moment_fact
 moment_fact_scope
+mute
 parked_event
 render_job
 seen_change

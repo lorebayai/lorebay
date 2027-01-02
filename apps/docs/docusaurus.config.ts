@@ -12,6 +12,7 @@ import outsideLinksPlugin, {
 
 const repoDir = path.resolve(__dirname, "../..");
 const docsDir = path.resolve(repoDir, "docs");
+const uiSrcDir = path.resolve(repoDir, "libs/ts/ui/src");
 const outsideLinksOptions: OutsideLinksOptions = {
   docsDir,
   repoDir,
@@ -61,7 +62,21 @@ const config: Config = {
   plugins: [
     () => ({
       name: "docusaurus-esm-generated",
-      configureWebpack() {
+      configureWebpack(config) {
+        const tsRule = config.module?.rules?.find((rule) =>
+          Boolean(
+            rule &&
+            typeof rule === "object" &&
+            "test" in rule &&
+            rule.test instanceof RegExp &&
+            rule.test.test("example.tsx") &&
+            "use" in rule,
+          ),
+        );
+        const tsUse =
+          tsRule && typeof tsRule === "object" && "use" in tsRule
+            ? tsRule.use
+            : undefined;
         return {
           module: {
             rules: [
@@ -69,6 +84,16 @@ const config: Config = {
                 // Docusaurus emits `require.resolveWeak` in `.docusaurus/registry.js`, which Webpack ignores under `"type": "module"`.
                 test: /[\\/]\.docusaurus[\\/].*\.js$/,
                 type: "javascript/auto",
+              },
+              {
+                // `@lorebay/ui` exports raw `.ts`/`.tsx` with extensionless relative imports under `"type": "module"`.
+                test: /\.[jt]sx?$/,
+                include: [uiSrcDir],
+                type: "javascript/auto",
+                resolve: {
+                  fullySpecified: false,
+                },
+                ...(tsUse ? { use: tsUse } : {}),
               },
             ],
           },
@@ -85,6 +110,7 @@ const config: Config = {
           path: "../../docs",
           routeBasePath: "/",
           sidebarPath: "./sidebars.ts",
+          breadcrumbs: false,
           exclude: ["README.md", "AGENTS.md", "CLAUDE.md"],
           editUrl: ({ docPath }) =>
             `https://github.com/lorebayai/lorebay/edit/main/docs/${docPath}`,
@@ -109,6 +135,7 @@ const config: Config = {
         docsRouteBasePath: "/",
         docsDir: "../../docs",
         hashed: true,
+        searchBarShortcutHint: false,
       },
     ],
   ],
@@ -156,7 +183,7 @@ const config: Config = {
           type: "docSidebar",
           sidebarId: "reference",
           position: "left",
-          label: "Reference",
+          label: "For developers",
         },
         {
           type: "search",

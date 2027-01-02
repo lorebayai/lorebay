@@ -49,7 +49,7 @@ impl MigrationTrait for Migration {
     }
 }
 
-fn agent_indexes() -> [IndexCreateStatement; 11] {
+fn agent_indexes() -> [IndexCreateStatement; 12] {
     [
         hand_off_account_index(),
         index(
@@ -57,6 +57,7 @@ fn agent_indexes() -> [IndexCreateStatement; 11] {
             HandOff::Table,
             [HandOff::TenantId, HandOff::AgentSignInId],
         ),
+        agent_sign_in_agent_index(),
         index(
             "agent_sign_in_account_tenant_id_idx",
             AgentSignIn::Table,
@@ -114,6 +115,14 @@ fn hand_off_account_index() -> IndexCreateStatement {
         "hand_off_account_id_idx",
         HandOff::Table,
         [HandOff::AccountId],
+    )
+}
+
+fn agent_sign_in_agent_index() -> IndexCreateStatement {
+    index(
+        "agent_sign_in_agent_tenant_id_agent_id_idx",
+        AgentSignInAgent::Table,
+        [AgentSignInAgent::TenantId, AgentSignInAgent::AgentId],
     )
 }
 
@@ -764,7 +773,6 @@ fn hand_off_kind() -> Cond {
                 .add(Expr::col(HandOff::AgentId).is_null())
                 .add(Expr::col(HandOff::SpaceId).is_null())
                 .add(Expr::col(HandOff::JoinCode).is_null())
-                .add(Expr::col(HandOff::Name).is_null())
                 .add(Expr::col(HandOff::Answer).is_null()),
         )
 }

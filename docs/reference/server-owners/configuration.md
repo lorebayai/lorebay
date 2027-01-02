@@ -256,6 +256,7 @@ alone changes nothing:
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
+| `spaces.advanced.feed_mutes` | `100` | `1` to `500` | Maximum Feed mutes kept per person and namespace. |
 | `spaces.advanced.home_pins` | `100` | `1` to `500` | Maximum pins kept on one person's Home. |
 | `spaces.advanced.home_widgets` | `50` | `6` to `200` | Maximum widgets in a Home or space layout. |
 | `spaces.advanced.home_filter_values` | `50` | `1` to `200` | Maximum filter values offered on Home. |
@@ -342,6 +343,7 @@ retention setting deletes older records at the next cleanup pass.
 | `emails.advanced.retry.jitter` | `20` | `0` to `100` | Random jitter percentage applied either way to email retry waits. |
 | `emails.advanced.quote.text` | `300` | `200` to `2000` | Characters of quoted text kept in an email body. |
 | `emails.advanced.quote.line` | `80` | `20` to `200` | Characters of quoted text kept in an email subject or preview line. |
+| `emails.advanced.quote.large` | `48` | `20` to `200` | Characters of quoted text kept in the large line of an email, cut at the end of a word. |
 | `emails.advanced.codes.tries` | `8` | `2` to `50` | Taken draws before an account's update codes grow longer. |
 | `emails.advanced.codes.crowding` | `1024` | `16` to `65536` | Codes of one length grow when usage reaches one in this many. |
 
@@ -665,14 +667,14 @@ the provider accepted the message, which does not guarantee inbox delivery.
 | `telemetry.log_filter` | `info` | `EnvFilter` directives | Tracing filter directives applied to stdout logs and exported spans. |
 | `telemetry.log_format` | `json` | `json` or `text` | Format used for stdout logs. |
 | `telemetry.otlp_endpoint` | unset | HTTP(S) collector base URL | OTLP/HTTP endpoint for exporting traces and metrics (`unset` disables export). |
-| `telemetry.export_every` | `10s` | `1s` to `3650d` | Interval between OTLP exports of buffered telemetry. |
+| `telemetry.export_every` | `10s` | `1s` to `3650d` | Interval between OTLP exports of buffered telemetry; also how often consumer lag and parked rows are sampled. |
 | `telemetry.trace_sample_ratio` | `1.0` | `0` to `1` | Fraction of root traces sampled for OTLP export. |
 
 ### Release
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `release` | `{}` | Map of surface name to `true` or `false` | Overrides release gates for Core and Host surfaces (unknown surface names warn and start; Core defaults off: `comments`, `personal_spaces`; disabling `tokens` disables token creation, revocation and token list items and pauses existing personal tokens). |
+| `release` | `{}` | Map of surface name to `true` or `false` | Overrides release gates for Core and Host surfaces (unknown surface names warn and start; Core defaults off: `personal_spaces`; disabling `tokens` disables token creation, revocation and token list items and pauses existing personal tokens). |
 
 ### TLS
 
@@ -734,6 +736,12 @@ together, and raise `limits.largest_text_source` too when previews above
 | `output.sprite_frames` | `200` | `1` to `200` | Maximum frames included in a video sprite sheet. |
 | `output.sprite_every` | `1s` | `100ms` to `60s` | Minimum interval between frames in a video sprite sheet. |
 | `output.min_visible_font_pt` | `3` | `1` to `12` | Smallest PDF font size treated as visible text, in points. |
+| `telemetry.environment` | `production` | Nonempty string | Deployment environment reported as `deployment.environment.name` in OTLP exports. |
+| `telemetry.log_filter` | `info` | `EnvFilter` directives | Tracing filter directives applied to stdout logs and exported spans. |
+| `telemetry.log_format` | `json` | `json` or `text` | Format used for stdout logs. |
+| `telemetry.otlp_endpoint` | unset | HTTP(S) collector base URL | OTLP/HTTP endpoint for exporting traces and metrics (`unset` disables export). |
+| `telemetry.export_every` | `10s` | `1s` to `3650d` | Interval between OTLP exports of buffered telemetry. |
+| `telemetry.trace_sample_ratio` | `1.0` | `0` to `1` | Fraction of root traces sampled for OTLP export. |
 
 ## Web
 

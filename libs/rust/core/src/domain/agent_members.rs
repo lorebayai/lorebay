@@ -757,28 +757,9 @@ pub(super) async fn prepare_held_join(
         )));
     }
     if let Some(request_id) = held.request {
-        let observed = PersonRequestRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .read_in_tenant(&caller.tenant_id, &request_id.to_string())
-            .await?
-            .filter(|row| {
-                row.space_id.is_none()
-                    && row.status == "pending"
-                    && row.host_kind.as_deref() == Some(held.kind.as_str())
-                    && row.requester_agent_id == Some(agent)
-            })
-            .ok_or_else(|| {
-                AgentMembershipError::Internal(anyhow::anyhow!(
-                    "held join named invalid request {request_id}"
-                ))
-            })?;
-        let waiter = observed.waits_on.ok_or_else(|| {
-            AgentMembershipError::Internal(anyhow::anyhow!(
-                "held join request {request_id} has no waiter"
-            ))
-        })?;
-        return Ok(Some((held.clone(), waiter, Some(observed))));
+        return observed_held_join(write.transaction(), caller, agent, held, request_id)
+            .await
+            .map(Some);
     }
     let ask = RouteAsk {
         tenant_id: require_stored_id(&caller.tenant_id)?,
@@ -786,8 +767,47 @@ pub(super) async fn prepare_held_join(
         sponsor: require_stored_id(caller.person_id())?,
         space: space_id.map(require_stored_id).transpose()?,
     };
-    let waiter = kind.route(write.transaction(), &ask).await?;
+    let waiter = kind
+        .route(write.transaction(), &ask)
+        .await?
+        .ok_or_else(|| {
+            AgentMembershipError::Internal(anyhow::anyhow!(
+                "Host kind `{}` named no recipient",
+                held.kind
+            ))
+        })?;
     Ok(Some((held.clone(), waiter, None)))
+}
+
+async fn observed_held_join(
+    tx: &sea_orm::DatabaseTransaction,
+    caller: &Caller,
+    agent: Uuid,
+    held: &HeldJoin,
+    request_id: Uuid,
+) -> Result<(HeldJoin, Uuid, Option<space_person_request::Model>), AgentMembershipError> {
+    let observed = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .read_in_tenant(&caller.tenant_id, &request_id.to_string())
+        .await?
+        .filter(|row| {
+            row.space_id.is_none()
+                && row.status == "pending"
+                && row.host_kind.as_deref() == Some(held.kind.as_str())
+                && row.requester_agent_id == Some(agent)
+        })
+        .ok_or_else(|| {
+            AgentMembershipError::Internal(anyhow::anyhow!(
+                "held join named invalid request {request_id}"
+            ))
+        })?;
+    let waiter = observed.waits_on.ok_or_else(|| {
+        AgentMembershipError::Internal(anyhow::anyhow!(
+            "held join request {request_id} has no waiter"
+        ))
+    })?;
+    Ok((held.clone(), waiter, Some(observed)))
 }
 
 pub async fn rename_agent_memberships(
@@ -2124,6 +2144,7 @@ fn build_host_request_model(
         opened_for_join: true,
         target_version: 1,
         blocking: true,
+        words_removed: false,
         if_no_answer_at: None,
         options: None,
         values: None,
@@ -2350,6 +2371,7 @@ fn join_request_model(
         opened_for_join: false,
         target_version: 1,
         blocking: true,
+        words_removed: false,
         if_no_answer_at: None,
         options: None,
         values: None,

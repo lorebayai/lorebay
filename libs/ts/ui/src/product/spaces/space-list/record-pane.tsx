@@ -14,6 +14,7 @@ import {
   type RefObject,
 } from "react";
 import { Button } from "../../../primitives/button";
+import { DrawerClose } from "../../../primitives/drawer";
 import { cx } from "../../../styles/cx";
 import {
   FormSheet,
@@ -167,7 +168,15 @@ export function RecordPane({
         >
           {children}
         </div>
-        {footer && <div className={css.paneFooter}>{footer}</div>}
+        {footer ? (
+          <div className={css.paneFooter}>{footer}</div>
+        ) : (
+          <div className={css.paneFooter}>
+            <DrawerClose render={<Button size="touch" variant="primary" />}>
+              {t("ui.spaceParts.recordPane.done")}
+            </DrawerClose>
+          </div>
+        )}
       </PointerSheet>
     );
   }
@@ -249,22 +258,30 @@ export function orderFooterActions(content: ReactNode, phone: boolean) {
 }
 
 export function Modal({
+  open = true,
+  onOpenChangeComplete,
   title,
   description,
   children,
   action,
   onClose,
   phone,
+  size,
   scrollBody,
+  hideClose,
   question,
 }: {
+  open?: boolean;
+  onOpenChangeComplete?: (open: boolean) => void;
   title: string;
   description?: ReactNode;
   children?: ReactNode;
   action?: ReactNode;
   onClose?: () => void;
   phone: boolean;
+  size?: "form";
   scrollBody?: boolean;
+  hideClose?: boolean;
   /** A question: a serif title, and no close button on the phone's sheet. */
   question?: boolean;
 }) {
@@ -281,30 +298,53 @@ export function Modal({
       {children}
     </div>
   );
-  const footer = action && (
-    <DialogFooter
-      className={css.actions}
-      data-phone-actions={phone || undefined}
-    >
+  const defaultPhoneFooter =
+    phone && !action && onClose ? (
+      <DialogFooter data-sheet="">
+        {scrollBody ? (
+          <DrawerClose render={<Button size="touch" variant="primary" />}>
+            {t("ui.spaceParts.recordPane.done")}
+          </DrawerClose>
+        ) : (
+          <DialogClose render={<Button size="touch" variant="primary" />}>
+            {t("ui.spaceParts.recordPane.done")}
+          </DialogClose>
+        )}
+      </DialogFooter>
+    ) : undefined;
+  const footer = action ? (
+    <DialogFooter data-sheet={phone || undefined}>
       {orderFooterActions(action, phone)}
     </DialogFooter>
+  ) : (
+    defaultPhoneFooter
   );
+  const modalClassName = cx(css.modal, size === "form" && css.formModal);
+  const sheetInset =
+    size === "form" ? "var(--confirm-dialog-sheet-padding)" : "var(--space-md)";
   const insets = phone
     ? {
-        paddingLeft: "max(var(--space-md), env(safe-area-inset-left))",
-        paddingRight: "max(var(--space-md), env(safe-area-inset-right))",
+        paddingLeft: `max(${sheetInset}, env(safe-area-inset-left))`,
+        paddingRight: `max(${sheetInset}, env(safe-area-inset-right))`,
       }
     : undefined;
+  const titleClassName = cx(
+    css.dialogTitle,
+    question && css.questionTitle,
+    hideClose && css.noCloseTitle,
+  );
   if (phone && scrollBody)
     return (
       <FormSheet
+        open={open}
+        onOpenChangeComplete={onOpenChangeComplete}
         title={title}
         description={description}
         onClose={onClose}
-        className={css.modal}
-        titleClassName={cx(css.dialogTitle, question && css.questionTitle)}
+        className={modalClassName}
+        titleClassName={titleClassName}
         closeClassName={css.plainClose}
-        hideClose={question}
+        hideClose={hideClose || question}
         style={insets}
       >
         {body}
@@ -314,27 +354,25 @@ export function Modal({
 
   return (
     <Dialog
-      open
+      open={open}
+      onOpenChangeComplete={onOpenChangeComplete}
       presentation={phone ? "sheet" : "dialog"}
       dismissible={Boolean(onClose)}
-      onOpenChange={(open) => {
-        if (!open) onClose?.();
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose?.();
       }}
     >
       <DialogBackdrop />
       <DialogContent
-        className={css.modal}
+        className={modalClassName}
+        data-question={question || undefined}
         data-scroll-body={scrollBody || undefined}
         initialFocus="content"
         style={insets}
       >
         <DialogHeader>
-          <DialogTitle
-            className={cx(css.dialogTitle, question && css.questionTitle)}
-          >
-            {title}
-          </DialogTitle>
-          {!(question && phone) && (
+          <DialogTitle className={titleClassName}>{title}</DialogTitle>
+          {!hideClose && !(question && phone) && (
             <DialogClose
               className={css.plainClose}
               aria-label={t("ui.spaceParts.recordPane.close")}

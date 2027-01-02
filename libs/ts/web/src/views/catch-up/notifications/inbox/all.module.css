@@ -25,8 +25,37 @@
 
 .activityList.newForYou .day {
   position: static;
-  padding: var(--space-xs) 0;
+  padding: 0;
   border-block-end: 0;
+  font: var(--type-label-md);
+}
+
+.newForYouHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2xs) var(--space-sm);
+  padding-block-end: var(--space-2xs);
+}
+
+.newForYouToggle {
+  font: var(--type-body-sm);
+  white-space: nowrap;
+}
+
+.newForYouLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-md);
+  margin: 0;
+  padding: 0 0 var(--space-md);
+  list-style: none;
+  font: var(--type-body-md);
+}
+
+.newForYouLinks a {
+  padding-block: var(--space-3xs);
 }
 
 .activityList.newForYou .activityRow {
@@ -202,10 +231,6 @@
 
 .activityRow[data-selected] {
   background: var(--color-primary-subtle);
-}
-
-.activityRow[data-selected] .compactTile {
-  --tile-fill: var(--color-surface-raised);
 }
 
 .activityRow[data-unread] .activitySentence {
@@ -472,12 +497,13 @@
 }
 
 .activityList .activityRead {
-  position: absolute;
-  inset-block-start: 50%;
-  inset-inline-end: var(--space-xs);
-  grid-area: auto;
-  translate: 0 -50%;
-  background: var(--color-surface-hover);
+  grid-row: 1 / -1;
+}
+
+.activityList
+  .activityRow:not([data-phone]):has(.activityRead):is(:hover, :focus-within)
+  .activityContext {
+  grid-column-end: time-start;
 }
 
 .activityChevron {

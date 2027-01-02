@@ -2,12 +2,15 @@ use std::cmp::{Reverse, max};
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::iter::once;
 use std::slice::from_ref;
+use std::sync::Arc;
 use std::vec::IntoIter;
 
 use chrono::{DateTime, Utc};
 use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Cond, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement};
+use sea_orm::sea_query::{
+    Cond, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement, SimpleExpr,
+};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     QueryTrait, Select,
@@ -18,6 +21,7 @@ use super::feed::{
     FeedError, FeedFilters, FeedIdentity, FeedKey, FeedPageRequest, LIST_FEED, check_people_filters,
 };
 use super::grouping::LIVE_INSTANCE;
+use super::mutes::ActiveMutes;
 use super::seen_reads::{OPERATION, Reader, Scan};
 use crate::domain::space_access::{
     SpaceAccessError, check_caller_namespace, role_in_space, tenant_space,
@@ -49,6 +53,7 @@ pub(super) struct FeedSpace {
     pub requests: bool,
     pub joined_at: Option<DateTimeWithTimeZone>,
     pub goal: Option<Uuid>,
+    pub mutes: Option<Arc<ActiveMutes>>,
 }
 
 pub(super) async fn check_feed_policy(
@@ -100,51 +105,29 @@ impl FeedAccess<'_> {
         operation: &'static str,
         ids: Option<&HashSet<Uuid>>,
     ) -> Result<Vec<FeedSpace>, FeedError> {
-        let selection = if let Some(reference) = filters.space.as_deref() {
-            space::Column::Id.eq(self.space_id(reference).await?)
-        } else {
-            let mut membership = self.membership_filter()?;
-            if let Some(ids) = ids {
-                Self::member_page(&membership, &ids.iter().copied().collect::<Vec<_>>(), None)
-            } else {
-                if operation == OPERATION
-                    && let Some(cards) = &filters.cards
-                {
-                    let card_spaces = requested_card_query(self.tenant, cards)
-                        .column(D::SpaceId)
-                        .into_query();
-                    membership.and_where(member::Column::SpaceId.in_subquery(card_spaces));
-                }
-                space::Column::Id.in_subquery(membership)
-            }
-        };
-        let condition = Cond::all().add(selection);
+        let condition = Cond::all().add(self.space_selection(filters, operation, ids).await?);
+        let rows = self.space_candidates(operation, condition, None).await?;
+        if filters.space.is_some() {
+            self.require_space_roles(&rows).await?;
+        }
         let mut spaces = Vec::new();
-        for row in self.space_candidates(operation, condition, None).await? {
-            if filters.space.is_some()
-                && role_in_space(
-                    OperationHandle::Read(self.tx, &self.state.settings().catalogs),
-                    self.caller,
-                    &row.0.to_string(),
-                )
-                .await?
-                .is_none()
-            {
-                return Err(FeedError::NotFound);
+        for mut space in self
+            .readable_spaces(rows, filters, operation)
+            .await?
+            .into_iter()
+            .flatten()
+        {
+            if let Some(reference) = filters.goal.as_deref() {
+                space.goal = Some(
+                    self.live_goal(
+                        OperationHandle::Read(self.tx, &self.state.settings().catalogs),
+                        space.identity.id,
+                        reference,
+                    )
+                    .await?,
+                );
             }
-            if let Some(mut space) = self.readable_space(row, filters, operation).await? {
-                if let Some(reference) = filters.goal.as_deref() {
-                    space.goal = Some(
-                        self.live_goal(
-                            OperationHandle::Read(self.tx, &self.state.settings().catalogs),
-                            space.identity.id,
-                            reference,
-                        )
-                        .await?,
-                    );
-                }
-                spaces.push(space);
-            }
+            spaces.push(space);
         }
         if (filters.space.is_some() && spaces.is_empty())
             || ids.is_some_and(|ids| ids.len() != spaces.len())
@@ -153,6 +136,50 @@ impl FeedAccess<'_> {
         }
         check_people_filters(self.tx, self.tenant, &spaces, filters).await?;
         Ok(spaces)
+    }
+
+    async fn space_selection(
+        &self,
+        filters: &FeedFilters,
+        operation: &'static str,
+        ids: Option<&HashSet<Uuid>>,
+    ) -> Result<Expr, FeedError> {
+        if let Some(reference) = filters.space.as_deref() {
+            return Ok(space::Column::Id.eq(self.space_id(reference).await?));
+        }
+        let mut membership = self.membership_filter()?;
+        if let Some(ids) = ids {
+            return Ok(Self::member_page(
+                &membership,
+                &ids.iter().copied().collect::<Vec<_>>(),
+                None,
+            ));
+        }
+        if operation == OPERATION
+            && let Some(cards) = &filters.cards
+        {
+            let card_spaces = requested_card_query(self.tenant, cards)
+                .column(D::SpaceId)
+                .into_query();
+            membership.and_where(member::Column::SpaceId.in_subquery(card_spaces));
+        }
+        Ok(space::Column::Id.in_subquery(membership))
+    }
+
+    async fn require_space_roles(&self, rows: &[SpaceCandidate]) -> Result<(), FeedError> {
+        for row in rows {
+            if role_in_space(
+                OperationHandle::Read(self.tx, &self.state.settings().catalogs),
+                self.caller,
+                &row.0.to_string(),
+            )
+            .await?
+            .is_none()
+            {
+                return Err(FeedError::NotFound);
+            }
+        }
+        Ok(())
     }
 
     pub async fn space_id(&self, reference: &str) -> Result<Uuid, FeedError> {
@@ -230,12 +257,27 @@ impl FeedAccess<'_> {
 
     pub async fn readable_space(
         &self,
-        (id, name, slug, token, joined_at): SpaceCandidate,
+        row: SpaceCandidate,
         filters: &FeedFilters,
         operation: &'static str,
     ) -> Result<Option<FeedSpace>, FeedError> {
-        let space_id = id.to_string();
-        let target = CallTarget::Space(&space_id);
+        Ok(self
+            .readable_spaces(vec![row], filters, operation)
+            .await?
+            .into_iter()
+            .next()
+            .flatten())
+    }
+
+    pub async fn readable_spaces(
+        &self,
+        rows: Vec<SpaceCandidate>,
+        filters: &FeedFilters,
+        operation: &'static str,
+    ) -> Result<Vec<Option<FeedSpace>>, FeedError> {
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
         let includes = |kind: &str| filters.kinds.is_empty() || filters.kinds.contains(kind);
         let operations = [
             Some("get_space"),
@@ -243,15 +285,21 @@ impl FeedAccess<'_> {
             includes("people_and_live_views").then_some("list_members"),
             (includes("knowledge") || includes("answers")).then_some("get_knowledge_history"),
         ];
-        let calls = operations
-            .into_iter()
-            .flatten()
-            .map(|operation| {
-                CallContext::builder()
-                    .caller(self.caller)
-                    .operation(CallOperation::Read(operation))
-                    .target(target)
-                    .build()
+        let space_ids = rows
+            .iter()
+            .map(|(id, ..)| id.to_string())
+            .collect::<Vec<_>>();
+        let calls = space_ids
+            .iter()
+            .flat_map(|space_id| {
+                let target = CallTarget::Space(space_id);
+                operations.into_iter().flatten().map(move |op| {
+                    CallContext::builder()
+                        .caller(self.caller)
+                        .operation(CallOperation::Read(op))
+                        .target(target)
+                        .build()
+                })
             })
             .collect::<Vec<_>>();
         let mut decisions = self
@@ -259,21 +307,23 @@ impl FeedAccess<'_> {
             .allow_caller_policy_batch(self.tx, &calls)
             .await?
             .into_iter();
-        let [visible, read, members, history] = operations.map(|operation| {
-            operation.map(|_| matches!(decisions.next(), Some(Allowance::Allowed)))
-        });
-        if visible != Some(true) || read == Some(false) {
-            return Ok(None);
-        }
-        Ok(Some(FeedSpace {
-            identity: FeedIdentity { id, slug, name },
-            token,
-            members: members == Some(true),
-            history: history == Some(true),
-            requests: !self.shared_channel,
-            joined_at,
-            goal: None,
-        }))
+        Ok(rows
+            .into_iter()
+            .map(|(id, name, slug, token, joined_at)| {
+                let [visible, read, members, history] = operations
+                    .map(|op| op.map(|_| matches!(decisions.next(), Some(Allowance::Allowed))));
+                (visible == Some(true) && read != Some(false)).then_some(FeedSpace {
+                    identity: FeedIdentity { id, slug, name },
+                    token,
+                    members: members == Some(true),
+                    history: history == Some(true),
+                    requests: !self.shared_channel,
+                    joined_at,
+                    goal: None,
+                    mutes: None,
+                })
+            })
+            .collect())
     }
 }
 
@@ -298,8 +348,7 @@ fn membership_join_time(
 pub(super) struct Selection {
     pub total: usize,
     pub requested: Option<HashMap<Uuid, RequestedCard>>,
-    heap: BinaryHeap<(FeedKey, usize)>,
-    spaces: Vec<IntoIter<FeedKey>>,
+    keys: IntoIter<FeedKey>,
 }
 
 #[derive(Clone, Copy)]
@@ -318,29 +367,24 @@ impl Selection {
         filters: &FeedFilters,
         page: &FeedPageRequest,
     ) -> Result<Self, FeedError> {
-        let mut selection = Self {
-            total: 0,
-            requested: requested_cards(access.tx, access.tenant, filters).await?,
-            heap: BinaryHeap::new(),
-            spaces: Vec::new(),
-        };
-        for space in spaces {
-            let (total, keys) = rank_space(
+        let requested = requested_cards(access.tx, access.tenant, filters).await?;
+        let (total, keys) = if spaces.is_empty() {
+            (0, Vec::new())
+        } else {
+            rank_spaces(
                 access,
-                space,
+                spaces,
                 filters,
-                selection.requested.as_ref(),
+                requested.as_ref(),
                 (page.boundary, page.limit + 1, page.total.is_some()),
             )
-            .await?;
-            selection.total += total;
-            let mut keys = keys.into_iter();
-            if let Some(key) = keys.next() {
-                selection.heap.push((key, selection.spaces.len()));
-                selection.spaces.push(keys);
-            }
-        }
-        Ok(selection)
+            .await?
+        };
+        Ok(Self {
+            total,
+            requested,
+            keys: keys.into_iter(),
+        })
     }
 }
 
@@ -348,11 +392,7 @@ impl Iterator for Selection {
     type Item = FeedKey;
 
     fn next(&mut self) -> Option<FeedKey> {
-        let (key, space) = self.heap.pop()?;
-        if let Some(next) = self.spaces[space].next() {
-            self.heap.push((next, space));
-        }
-        Some(key)
+        self.keys.next()
     }
 }
 
@@ -483,14 +523,33 @@ fn card_changes(
     query
 }
 
-async fn rank_space(
+pub(super) fn space_in<Col: ColumnTrait>(column: Col, spaces: &[FeedSpace]) -> SimpleExpr {
+    match spaces {
+        [space] => column.eq(space.identity.id),
+        _ => column.is_in(spaces.iter().map(|space| space.identity.id)),
+    }
+}
+
+pub(super) fn matching_spaces(
+    spaces: &[FeedSpace],
+    ids: impl IntoIterator<Item = Uuid>,
+) -> Vec<FeedSpace> {
+    let ids = ids.into_iter().collect::<HashSet<_>>();
+    spaces
+        .iter()
+        .filter(|space| ids.contains(&space.identity.id))
+        .cloned()
+        .collect()
+}
+
+async fn rank_spaces(
     access: &FeedAccess<'_>,
-    space: &FeedSpace,
+    spaces: &[FeedSpace],
     filters: &FeedFilters,
     requested: Option<&HashMap<Uuid, RequestedCard>>,
     (boundary, limit, skip_total): (Option<FeedKey>, usize, bool),
 ) -> Result<(usize, Vec<FeedKey>), FeedError> {
-    let cards = space_cards(access.tenant, space, filters, requested);
+    let cards = filtered_cards(access.tenant, spaces, filters, requested);
     let mut best = BinaryHeap::new();
     let mut total = 0;
     let mut after = None;
@@ -502,8 +561,9 @@ async fn rank_space(
             access.state.settings().core.feed_batch,
         )
         .await?;
-        let ids = part.iter().map(|(id, _)| *id).collect::<Vec<_>>();
-        let ranked = rank_cards(access, space, &ids, filters).await?;
+        let ids = part.iter().map(|(id, _, _)| *id).collect::<Vec<_>>();
+        let batch_spaces = matching_spaces(spaces, part.iter().map(|(_, space, _)| *space));
+        let ranked = rank_cards(access, &batch_spaces, &ids, filters).await?;
         total += ranked.len();
         for key in ranked
             .into_iter()
@@ -520,12 +580,12 @@ async fn rank_space(
         // Seek starts at the newest card because hidden changes can sit above the cursor boundary.
         if skip_total
             && best.len() == limit
-            && let Some((Reverse((min_ms, _)), (_, last_at))) = best.peek().zip(part.last())
+            && let Some((Reverse((min_ms, _)), (_, _, last_at))) = best.peek().zip(part.last())
             && *min_ms > last_at.timestamp_millis()
         {
             break;
         }
-        after = part.last().copied();
+        after = part.last().map(|&(id, _, last_at)| (id, last_at));
     }
     Ok((
         total,
@@ -536,14 +596,16 @@ async fn rank_space(
     ))
 }
 
-fn space_cards(
+fn filtered_cards(
     tenant: Uuid,
-    space: &FeedSpace,
+    spaces: &[FeedSpace],
     filters: &FeedFilters,
     requested: Option<&HashMap<Uuid, RequestedCard>>,
 ) -> Select<card::Entity> {
-    let mut cards = live_cards(tenant).filter(D::SpaceId.eq(space.identity.id));
-    if let Some(goal) = space.goal {
+    let mut cards = live_cards(tenant).filter(space_in(D::SpaceId, spaces));
+    if let [space] = spaces
+        && let Some(goal) = space.goal
+    {
         cards = cards.filter(
             Cond::any()
                 .add(
@@ -555,13 +617,7 @@ fn space_cards(
         );
     }
     if let Some(ids) = requested {
-        cards = cards.filter(
-            D::Id.is_in(
-                ids.iter()
-                    .filter(|(_, card)| card.space == space.identity.id)
-                    .map(|(&id, _)| id),
-            ),
-        );
+        cards = cards.filter(D::Id.is_in(ids.keys().copied()));
     }
     if let Some(since) = filters.since {
         cards = cards.filter(D::LastAt.gte(since.fixed_offset()));
@@ -579,7 +635,7 @@ async fn seek_cards(
     after: Option<(Uuid, DateTimeWithTimeZone)>,
     tx: &DatabaseTransaction,
     limit: u64,
-) -> Result<Vec<(Uuid, DateTimeWithTimeZone)>, DbErr> {
+) -> Result<Vec<(Uuid, Uuid, DateTimeWithTimeZone)>, DbErr> {
     if let Some((id, at)) = after {
         cards = cards.filter(
             Expr::tuple([Expr::col(D::LastAt), Expr::col(D::Id)])
@@ -588,7 +644,7 @@ async fn seek_cards(
     }
     cards
         .select_only()
-        .columns([D::Id, D::LastAt])
+        .columns([D::Id, D::SpaceId, D::LastAt])
         .order_by_desc(D::LastAt)
         .order_by_desc(D::Id)
         .limit(limit)
@@ -599,15 +655,15 @@ async fn seek_cards(
 
 async fn rank_cards(
     access: &FeedAccess<'_>,
-    space: &FeedSpace,
+    spaces: &[FeedSpace],
     ids: &[Uuid],
     filters: &FeedFilters,
 ) -> Result<Vec<FeedKey>, FeedError> {
-    if ids.is_empty() {
+    if ids.is_empty() || spaces.is_empty() {
         return Ok(Vec::new());
     }
-    let mut query = readable_changes(access.tenant, Some(ids), filters, from_ref(space))
-        .filter(C::SpaceId.eq(space.identity.id))
+    let mut query = readable_changes(access.tenant, Some(ids), filters, spaces)
+        .filter(space_in(C::SpaceId, spaces))
         .select_only()
         .expr_as(resolved_card(), "resolved_id")
         .expr_as(task_key(), "task_key")
@@ -718,7 +774,43 @@ pub(super) fn readable_changes(
     if spaces.iter().all(|space| space.requests) {
         allowed = allowed.add(request_change());
     }
-    query.filter(allowed)
+    let query = query.filter(allowed);
+    if let Some(mutes) = spaces.first().and_then(|space| space.mutes.as_deref())
+        && let Some(condition) = mutes_condition(mutes)
+    {
+        return query.filter(condition);
+    }
+    query
+}
+
+fn mutes_condition(mutes: &ActiveMutes) -> Option<Cond> {
+    if mutes.agents.is_empty() && mutes.goals.is_empty() {
+        return None;
+    }
+    let mut muted = Cond::any();
+    if !mutes.agents.is_empty() {
+        muted = muted.add(
+            C::ActorAgentId
+                .is_not_null()
+                .and(C::ActorAgentId.is_in(mutes.agents.iter().copied())),
+        );
+    }
+    if !mutes.goals.is_empty() {
+        muted = muted.add(
+            C::GoalId
+                .is_not_null()
+                .and(C::GoalId.is_in(mutes.goals.iter().copied())),
+        );
+    }
+    Some(if mutes.waiting_requests.is_empty() {
+        Cond::all().add(muted.not())
+    } else {
+        let waiting = Cond::all()
+            .add(C::Kind.eq("answers"))
+            .add(C::RequestId.is_not_null())
+            .add(C::RequestId.is_in(mutes.waiting_requests.iter().copied()));
+        Cond::any().add(muted.not()).add(waiting)
+    })
 }
 
 impl Reader<'_> {

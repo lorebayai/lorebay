@@ -14,14 +14,14 @@ use lorebay_auth::{
 };
 use lorebay_http::IdempotencyKey;
 use lorebay_server::{AppState, HostRoute, Listener};
-use lorebay_testkit::mark_passkey_session;
+use lorebay_testkit::{assert_problem, mark_passkey_session};
 use lorebay_types::{Secret, Surface, Unsupported};
 use reqwest::{Client, Method, Response, StatusCode};
 use serde_json::Value;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::database_accounts::{assert_problem, create_account, sign_in, start, stop};
+use crate::database_accounts::{create_account, sign_in, start, stop};
 use crate::helpers::Fixture;
 
 const HELD: &str = "session.second_step_required";

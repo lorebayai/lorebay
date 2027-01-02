@@ -5,17 +5,19 @@ use lorebay_core::{
     AskQuestion, Caller, Event, LeaveRecipients, LibraryState, MEMBER_LEFT, MemberRemovalPreview,
     NewSpace, OfferTask, OrgRole, PersonRequestStatus, RemovalConfirmation, SpaceAccessError,
     SpaceAdders, SpaceChanges, SpaceError, SpaceHoldScope, SpaceMemberError, SpaceRole,
-    SpaceVisibility, TenantKind, add_space_member, archive_space, ask_question, change_space,
-    change_space_hold, change_space_member_role_in, create_space_as_owner, get_goal, join_space_in,
+    SpaceVisibility, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
+    TenantKind, add_space_member, ask_question, change_space, change_space_hold,
+    change_space_member_role_in, create_space_as_owner, finish_task, get_goal, join_space_in,
     leave_space, offer_task, read_departure_notice, read_person_request, read_space,
-    remove_space_member_in, set_goal,
+    remove_space_member, remove_space_member_in, set_goal,
 };
 use lorebay_types::Secret;
 use uuid::Uuid;
 
 use super::goals;
 use super::helpers::{
-    Fixture, SPACE, TestCallerResolver, org_member, wait_for_events, with_postgres, with_sqlite,
+    Fixture, SPACE, TestCallerResolver, archive_space_confirmed, leave_space_confirmed,
+    new_task_in_space, org_member, target, wait_for_events, with_postgres, with_sqlite,
 };
 use super::space_hold::hold_for_review;
 
@@ -118,7 +120,7 @@ async fn member_leaves(fixture: &Fixture) -> anyhow::Result<()> {
         &bob,
         SPACE,
         &recipients,
-        RemovalConfirmation::Confirmed,
+        RemovalConfirmation::Confirmed(preview.confirmation),
     )
     .await?;
 
@@ -162,15 +164,9 @@ async fn refusals(fixture: &Fixture) -> anyhow::Result<()> {
     let bob = add_member(fixture, "bob", SpaceRole::Contributor).await;
     let none = LeaveRecipients::default();
 
-    let last = leave_space(
-        state,
-        owner,
-        &space.id,
-        &none,
-        RemovalConfirmation::Confirmed,
-    )
-    .await
-    .unwrap_err();
+    let last = leave_space(state, owner, &space.id, &none, RemovalConfirmation::Preview)
+        .await
+        .unwrap_err();
     assert!(matches!(last, SpaceMemberError::LastOwner));
     assert!(read_space(state, owner, SPACE).await.is_ok());
 
@@ -194,7 +190,7 @@ async fn refusals(fixture: &Fixture) -> anyhow::Result<()> {
     ));
     change_space_hold(state, &owner.tenant_id, scope, None).await?;
 
-    archive_space(state, owner, SPACE, true).await?;
+    archive_space_confirmed(state, owner, SPACE).await?;
     let archived = leave_space(state, &bob, SPACE, &none, RemovalConfirmation::Preview)
         .await
         .unwrap_err();
@@ -216,7 +212,7 @@ async fn shut_notice(fixture: &Fixture) -> anyhow::Result<()> {
     let bob = add_member(fixture, "bob", SpaceRole::Contributor).await;
     let scout = fixture.agent_named(&bob, "scout").await;
     let (state, owner, none) = (&fixture.state, &fixture.person, LeaveRecipients::default());
-    leave_space(state, &bob, SPACE, &none, RemovalConfirmation::Confirmed).await?;
+    leave_space_confirmed(state, &bob, SPACE, &none).await?;
     let id = Uuid::parse_str(&read_space(state, owner, SPACE).await?.id)?;
     let notice = async || {
         let notice = read_departure_notice(state, &scout).await?;
@@ -229,7 +225,7 @@ async fn shut_notice(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(!held.contains("join prompt"), "{held}");
     assert!(!held.contains("can add"), "{held}");
     change_space_hold(state, &owner.tenant_id, scope, None).await?;
-    archive_space(state, owner, SPACE, true).await?;
+    archive_space_confirmed(state, owner, SPACE).await?;
     let archived = notice().await?;
     assert!(!archived.contains("archived"), "{archived}");
     Ok(())
@@ -256,7 +252,7 @@ async fn other_org(fixture: &Fixture) -> anyhow::Result<()> {
         &outsider,
         SPACE,
         &LeaveRecipients::default(),
-        RemovalConfirmation::Confirmed,
+        RemovalConfirmation::Preview,
     )
     .await
     .unwrap_err();
@@ -337,7 +333,7 @@ async fn withdrawn_offer_preview(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(to_asker.requests_withdrawn, 1);
 
     let none = LeaveRecipients::default();
-    leave_space(state, &bob, SPACE, &none, RemovalConfirmation::Confirmed).await?;
+    leave_space_confirmed(state, &bob, SPACE, &none).await?;
     let after = read_person_request(state, &fixture.person, SPACE, &req_id).await?;
     assert_eq!(after.details.status, PersonRequestStatus::Withdrawn);
     let cause = after.details.cause.as_deref();
@@ -353,14 +349,7 @@ async fn lowered_role_holds_when_person_joins_again() {
 
 async fn lowered_rejoin(fixture: &Fixture) -> anyhow::Result<()> {
     let bob = lowered_member(fixture).await?;
-    leave_space(
-        &fixture.state,
-        &bob,
-        SPACE,
-        &LeaveRecipients::default(),
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
+    leave_space_confirmed(&fixture.state, &bob, SPACE, &LeaveRecipients::default()).await?;
     let joined = fixture
         .state
         .run_write(async |write| join_space_in(write, &bob, SPACE).await)
@@ -382,14 +371,7 @@ async fn lowered_role_caps_contributor_adding_back() {
 async fn lowered_addition(fixture: &Fixture) -> anyhow::Result<()> {
     let bob = lowered_member(fixture).await?;
     let carol = add_member(fixture, "carol", SpaceRole::Contributor).await;
-    leave_space(
-        &fixture.state,
-        &bob,
-        SPACE,
-        &LeaveRecipients::default(),
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
+    leave_space_confirmed(&fixture.state, &bob, SPACE, &LeaveRecipients::default()).await?;
     let added =
         add_space_member(&fixture.state, &carol, SPACE, "bob", SpaceRole::Contributor).await?;
     assert_eq!(added.member.role, SpaceRole::Viewer);
@@ -417,19 +399,12 @@ async fn lead_raises_role(fixture: &Fixture) -> anyhow::Result<()> {
                 &fixture.person,
                 SPACE,
                 ("bob", None),
-                (SpaceRole::Contributor, false, &empty),
+                (SpaceRole::Contributor, RemovalConfirmation::Preview, &empty),
             )
             .await
         })
         .await?;
-    leave_space(
-        &fixture.state,
-        &bob,
-        SPACE,
-        &LeaveRecipients::default(),
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
+    leave_space_confirmed(&fixture.state, &bob, SPACE, &LeaveRecipients::default()).await?;
     let joined = fixture
         .state
         .run_write(async |write| join_space_in(write, &bob, SPACE).await)
@@ -460,19 +435,121 @@ async fn lowered_member(fixture: &Fixture) -> anyhow::Result<Caller> {
         .run_write(async |write| change_space(write, &fixture.person, SPACE, changes).await)
         .await?;
     let bob = add_member(fixture, "bob", SpaceRole::Contributor).await;
-    fixture
-        .state
+    super::helpers::change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Viewer,
+    )
+    .await?;
+    Ok(bob)
+}
+
+#[tokio::test]
+async fn member_remove_refuses_grown_work_and_accepts_finished_work() {
+    with_postgres(async |fixture| member_remove_preview_changes(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| member_remove_preview_changes(fixture).await.unwrap()).await;
+}
+
+async fn member_remove_preview_changes(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    assert_grown_work_refused(fixture).await?;
+    assert_finished_work_accepted(fixture).await
+}
+
+async fn assert_grown_work_refused(fixture: &Fixture) -> anyhow::Result<()> {
+    let bob = add_member(fixture, "bob", SpaceRole::Contributor).await;
+    let scout = fixture.agent_named(&bob, "scout").await;
+    fixture.join_agent(&scout, SPACE).await;
+    let state = &fixture.state;
+    let first = new_task_in_space(state, &scout, SPACE, "First task").await;
+    let SpaceMemberError::ConfirmPreview(preview) = remove_space_member(
+        state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        RemovalConfirmation::Preview,
+    )
+    .await
+    .unwrap_err() else {
+        anyhow::bail!("expected removal preview");
+    };
+    let second = new_task_in_space(state, &scout, SPACE, "Second task").await;
+    let SpaceMemberError::PreviewChanged { preview: fresh, .. } = remove_space_member(
+        state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        RemovalConfirmation::Confirmed(preview.confirmation),
+    )
+    .await
+    .unwrap_err() else {
+        anyhow::bail!("expected preview_changed refusal");
+    };
+    assert_eq!(fresh.agents[0].tasks_canceled, 2);
+    assert!(read_space(state, &bob, SPACE).await.is_ok());
+    assert_eq!(fixture.read(&first).await.task.state, TaskState::Working);
+    assert_eq!(fixture.read(&second).await.task.state, TaskState::Working);
+    remove_space_member(
+        state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        RemovalConfirmation::Confirmed(fresh.confirmation),
+    )
+    .await?;
+    assert!(read_space(state, &bob, SPACE).await.is_err());
+    Ok(())
+}
+
+async fn assert_finished_work_accepted(fixture: &Fixture) -> anyhow::Result<()> {
+    let state = &fixture.state;
+    let carol = add_member(fixture, "carol", SpaceRole::Contributor).await;
+    let nova = fixture.agent_named(&carol, "nova").await;
+    fixture.join_agent(&nova, SPACE).await;
+    let work = new_task_in_space(state, &nova, SPACE, "Short task").await;
+    let SpaceMemberError::ConfirmPreview(preview_carol) = remove_space_member(
+        state,
+        &fixture.person,
+        SPACE,
+        "carol",
+        RemovalConfirmation::Preview,
+    )
+    .await
+    .unwrap_err() else {
+        anyhow::bail!("expected carol removal preview");
+    };
+    state
         .run_write(async |write| {
-            let empty = BTreeMap::new();
-            change_space_member_role_in(
+            finish_task(
                 write,
-                &fixture.person,
-                SPACE,
-                ("bob", None),
-                (SpaceRole::Viewer, true, &empty),
+                &nova,
+                target(&work),
+                TaskFinishInput {
+                    spend: None,
+                    title: None,
+                    result: Some(TaskResultInput::try_new(
+                        TaskResultDraft::builder()
+                            .headline(Some("Done".to_owned()))
+                            .build(),
+                    )?),
+                    review: None,
+                    reviewer: None,
+                    ending: TaskEnding::Done,
+                },
             )
             .await
         })
         .await?;
-    Ok(bob)
+    remove_space_member(
+        state,
+        &fixture.person,
+        SPACE,
+        "carol",
+        RemovalConfirmation::Confirmed(preview_carol.confirmation),
+    )
+    .await?;
+    assert!(read_space(state, &carol, SPACE).await.is_err());
+    Ok(())
 }

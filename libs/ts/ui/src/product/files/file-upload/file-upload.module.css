@@ -23,89 +23,80 @@
   background: color-mix(in oklab, var(--color-primary) 6%, transparent);
 }
 
-.row {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs) var(--space-sm);
-  min-inline-size: 0;
-  min-block-size: var(--file-upload-row-height);
-  padding: var(--space-xs) var(--space-sm);
-  overflow: hidden;
-  background: var(--color-surface-raised);
-  border: var(--space-border) solid var(--color-outline-subtle);
-  border-radius: var(--radius-md);
-}
-
-.glyph {
-  display: block;
-  flex: none;
-  inline-size: var(--file-upload-glyph-size);
-  block-size: var(--file-upload-glyph-size);
-  overflow: hidden;
-  border-radius: var(--radius-sm);
-  border: var(--space-border) solid var(--color-outline-subtle);
-  background: var(--color-surface-sunken);
-}
-
-.glyph > * {
-  inline-size: 100%;
-  block-size: 100%;
-}
-
-.glyph [data-kind] {
-  inline-size: 100%;
-  block-size: 100%;
-  aspect-ratio: auto;
-}
-
-.nameWrap {
-  flex: 1 1 10rem;
-  min-inline-size: 0;
-}
-
-.name {
-  display: block;
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  unicode-bidi: plaintext;
-  color: var(--color-on-surface);
-  font: var(--type-label-button);
-}
-
-.status,
-.error {
-  flex: 0 1 auto;
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-  font: var(--type-body-sm);
-}
-
-.status {
-  color: var(--color-on-surface-muted);
-}
-
-.error {
+.error[role="alert"] {
   color: var(--color-danger);
-  font-weight: 500;
 }
 
-.actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2xs);
-  flex: none;
-  margin-inline-start: auto;
+.action {
+  z-index: 2;
+  grid-column: 3;
+  grid-row: 1;
+  min-inline-size: 0;
+  block-size: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-.actions:empty {
-  display: none;
+.extension {
+  display: block;
+  background: var(--color-paper);
+  color: var(--color-on-paper-muted);
+}
+
+.extension path {
+  fill: var(--color-paper);
+  stroke: var(--color-paper-outline);
+}
+
+.extension text {
+  direction: ltr;
+  fill: currentColor;
+  font-family: var(--font-instrument-sans);
+  font-size: 10px;
+}
+
+.sheet[data-side="bottom"] {
+  --phone-sheet-question-title-typography: var(--type-headline-sm);
+
+  padding-inline: max(var(--space-md), env(safe-area-inset-left))
+    max(var(--space-md), env(safe-area-inset-right));
+  padding-block-end: max(var(--space-2xs), env(safe-area-inset-bottom));
+}
+
+.sheet > :has(> :global([data-slot="drawer-title"])) {
+  min-block-size: calc(var(--file-upload-glyph-size) + var(--space-lg));
+  padding-inline: 0;
+}
+
+.sheet :global([data-slot="drawer-title"]) {
+  position: relative;
+  margin-block-start: var(--space-lg);
+  padding-inline-start: calc(var(--file-upload-glyph-size) + var(--space-sm));
+  overflow-wrap: anywhere;
+}
+
+.sheet :global([data-slot="drawer-title"]) > :first-child {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+}
+
+.sheet :global([data-slot="drawer-title"]) + div {
+  margin-block-start: 0;
+}
+
+.sheet .sheetReason {
+  padding-inline-start: calc(var(--file-upload-glyph-size) + var(--space-sm));
+  font: var(--type-body-md);
+}
+
+.sheet .sheetReason.error {
+  color: var(--color-danger);
 }
 
 .track {
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
   position: absolute;
   inset-inline: 0;
   inset-block-end: 0;

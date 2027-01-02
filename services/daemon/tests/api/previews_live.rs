@@ -6,7 +6,7 @@ use crate::agents::agent_files::helpers::prepare;
 use crate::agents::agent_files::records::erase_version;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, create_password_session_for,
-    create_password_session_ok, namespace_space_path, request,
+    create_password_session_ok, remove_space_member_confirmed,
 };
 use crate::preview_grants::{KEY_1, add_viewer, assert_refused_item, issue_ok, renew_ok};
 use crate::previews::{large_image, preview, ready_state, store_inline};
@@ -44,15 +44,7 @@ async fn live_page_refuses_other_paths_and_ended_access() {
             .to_owned();
     assert_path_isolation(&server, &bob, &frame_tok, &rend_tok).await;
     assert_large_svg_404(&server, &agent, &task, &bob).await;
-    let remove = request(
-        &server,
-        &person,
-        Method::DELETE,
-        &format!("{}/members/bob", namespace_space_path(SPACE)),
-        json!({"confirm": true}),
-    )
-    .await;
-    assert_eq!(remove.status(), StatusCode::OK);
+    remove_space_member_confirmed(&server, &person, SPACE, "bob").await;
     assert_ended_frame(&server, &bob, &frame_tok).await;
     add_viewer(&server, &person, "bob").await;
     let case = HintCase::default();

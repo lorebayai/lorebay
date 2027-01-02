@@ -52,6 +52,7 @@ use super::exports::{KEPT_PAST_EXPIRY, export_scopes, tenant_scope};
 use super::key::{KeyKind, format_key};
 use super::knowledge_hash::resolved_proposal_title;
 use super::knowledge_provenance::{KnowledgeProvenance, ProvenanceSource, read_export_provenance};
+use super::metrics::workflow_metrics;
 use super::people::people_with_former;
 use super::person_request_list::{
     RequestAgentNames, TakenBackRequestDecision, approval_values, computed_requests,
@@ -73,6 +74,7 @@ use crate::entity::{
     space_request_hold as request_hold, space_request_relay as request_relay, space_task as task,
 };
 use crate::operation::object_refs;
+use crate::repository::non_capture_file_condition;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, ExportContent, ExportRepository,
     GoalRepository, KnowledgeProposalRepository, KnowledgeVersionRepository,
@@ -233,6 +235,20 @@ impl Schedule<'_> {
     }
 }
 
+enum BuildEnd {
+    Built,
+    Skipped,
+}
+
+impl BuildEnd {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Built => "ok",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
 // A failure or panic ends this build alone.
 async fn build(
     context: &JobContext,
@@ -240,14 +256,32 @@ async fn build(
     streams: &FileStreams,
     row: export::Model,
 ) -> Built {
+    let started = Instant::now();
     let built = AssertUnwindSafe(build_export(context, state, streams, &row));
-    match built.catch_unwind().await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => {
-            tracing::warn!(export_id = %row.id, %error, "could not build export");
+    let result = built.catch_unwind().await;
+    let elapsed = started.elapsed();
+    let duration_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    let outcome = match result {
+        Ok(Ok(end)) => {
+            let outcome = end.as_str();
+            tracing::info!(
+                export_id = %row.id,
+                outcome,
+                duration_ms,
+                "export build finished"
+            );
+            outcome
         }
-        Err(_) => tracing::error!(export_id = %row.id, "export build panicked"),
-    }
+        Ok(Err(error)) => {
+            tracing::warn!(export_id = %row.id, duration_ms, %error, "could not build export");
+            "failed"
+        }
+        Err(_) => {
+            tracing::error!(export_id = %row.id, duration_ms, "export build panicked");
+            "panicked"
+        }
+    };
+    workflow_metrics().export_build(outcome, elapsed);
     (row.id, row.tenant_id)
 }
 
@@ -332,11 +366,13 @@ async fn build_export(
     state: &LibraryState,
     streams: &FileStreams,
     row: &export::Model,
-) -> Result<()> {
+) -> Result<BuildEnd> {
     let source = context
         .step(state.run_server_read(async |handle| export_source(handle, row).await))
         .await?;
-    let Some(source) = source else { return Ok(()) };
+    let Some(source) = source else {
+        return Ok(BuildEnd::Skipped);
+    };
     let attempt = BuildAttempt {
         row,
         recipient: source.recipient,
@@ -350,7 +386,7 @@ async fn build_export(
     };
     let key = match context.step(streams.keys.for_write(&attempt.chain)).await {
         Ok(key) => key,
-        Err(StorageError::ScopeErased(_)) => return Ok(()),
+        Err(StorageError::ScopeErased(_)) => return Ok(BuildEnd::Skipped),
         Err(error) => return Err(error.into()),
     };
     let progress = Progress {
@@ -362,19 +398,19 @@ async fn build_export(
         .step(state.run_write(async |write| reserve_upload(write, &attempt, progress.total).await))
         .await?
     {
-        return Ok(());
+        return Ok(BuildEnd::Skipped);
     }
     if !clear_attempt(context, state, &attempt).await? {
-        return Ok(());
+        return Ok(BuildEnd::Skipped);
     }
     if let Some(size) =
         write_archive(context, (state, streams), &attempt, key, (source, progress)).await?
     {
-        context
+        return context
             .step(state.run_write(async |write| finish_export(write, &attempt, size).await))
-            .await?;
+            .await;
     }
-    Ok(())
+    Ok(BuildEnd::Skipped)
 }
 
 async fn clear_attempt(
@@ -691,7 +727,11 @@ async fn count_entries(
         .sum())
 }
 
-async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: u64) -> Result<()> {
+async fn finish_export(
+    write: &mut Write<'_>,
+    attempt: &BuildAttempt<'_>,
+    size: u64,
+) -> Result<BuildEnd> {
     write.begin_server_operation()?;
     let ready_for = write.state().settings().core.files.export_ready_for;
     let tx = write.transaction();
@@ -699,13 +739,13 @@ async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: 
         Ok(()) => (),
         Err(TenantError::NotFound) => {
             write.finish_without_record();
-            return Ok(());
+            return Ok(BuildEnd::Skipped);
         }
         Err(error) => return Err(error.into()),
     }
     let Some(row) = attempt.lock(tx, Some(attempt.location.as_str())).await? else {
         write.finish_without_record();
-        return Ok(());
+        return Ok(BuildEnd::Skipped);
     };
     let now = live_database_now(tx).await?;
     let repo = ExportRepository::builder().connection(tx).build();
@@ -728,10 +768,11 @@ async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: 
             "Export upload is no longer reserved"
         );
         record_ready(write, &row, attempt.recipient, now + ready_for);
+        Ok(BuildEnd::Built)
     } else {
         revoke_blocked(write, &row, now.fixed_offset()).await?;
+        Ok(BuildEnd::Skipped)
     }
-    Ok(())
 }
 
 async fn revoke_blocked(
@@ -1917,6 +1958,7 @@ async fn read_files(
 fn export_file_versions(tenant: Uuid) -> Select<version::Entity> {
     live_versions()
         .filter(version::Column::TenantId.eq(tenant))
+        .filter(non_capture_file_condition())
         .filter(
             Condition::any()
                 .add(version::Column::TaskId.is_not_null())
@@ -2081,53 +2123,41 @@ fn attach_task_person_refs(
 
 fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
     let markdown = task_markdown(&entry, space_files)?;
-    let ExportTask {
-        db_id,
-        deliverable_scopes,
-        id,
-        link_token,
-        result_ids,
-        task,
-        planner_person,
-        state_changed_person,
-        checkpoints,
-        results,
-        people,
-        ..
-    } = entry;
+    let goal_scope = entry
+        .task
+        .goal
+        .as_ref()
+        .map(|goal| (ScopeKind::Record, goal.id));
+    let scopes = build_task_scopes(
+        entry.db_id,
+        goal_scope,
+        entry.open_question_ids,
+        &entry.result_ids,
+        entry.deliverable_scopes,
+    );
     let mut exported = json!({
-        "task": task,
-        "checkpoints": checkpoints,
-        "results": results,
-        "people": people,
+        "task": entry.task,
+        "checkpoints": entry.checkpoints,
+        "results": entry.results,
+        "people": entry.people,
     });
     strip_short_links(&mut exported);
     strip_task_reason_codes(&mut exported["task"]);
     attach_task_person_refs(
         &mut exported["task"],
-        planner_person.as_ref(),
-        state_changed_person.as_ref(),
+        entry.planner_person.as_ref(),
+        entry.state_changed_person.as_ref(),
     );
     let data = serde_json::to_vec_pretty(&exported)?;
-    let parts = vec!["tasks".to_owned(), task.key.clone()];
-    let mut item = manifest_item(id, task.key, task.title);
-    item.token = Some(link_token);
-    let scopes = once((ScopeKind::Record, db_id))
-        .chain(
-            result_ids
-                .iter()
-                .copied()
-                .map(|id| (ScopeKind::Version, id)),
-        )
-        .chain(deliverable_scopes)
-        .map(ExportContent::from)
-        .collect();
-    let comment_target = (!result_ids.is_empty()).then(|| ExportCommentTarget {
+    let parts = vec!["tasks".to_owned(), entry.task.key.clone()];
+    let mut item = manifest_item(entry.id, entry.task.key, entry.task.title);
+    item.token = Some(entry.link_token);
+    let comment_target = (!entry.result_ids.is_empty()).then(|| ExportCommentTarget {
         kind: CommentRecordKind::Result,
-        db_id,
-        id,
+        db_id: entry.db_id,
+        id: entry.id,
         key: item.key.clone(),
-        version_ids: result_ids,
+        version_ids: entry.result_ids,
     });
     Ok(Entry::Text(Box::new(TextEntry {
         scopes,
@@ -2136,8 +2166,33 @@ fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
         data,
         markdown: Some(markdown),
         comment_target,
-        people,
+        people: entry.people,
     })))
+}
+
+fn build_task_scopes(
+    db_id: Uuid,
+    goal_scope: Option<(ScopeKind, Uuid)>,
+    open_question_ids: Vec<Uuid>,
+    result_ids: &[Uuid],
+    deliverable_scopes: Vec<(ScopeKind, Uuid)>,
+) -> Vec<ExportContent> {
+    once((ScopeKind::Record, db_id))
+        .chain(goal_scope)
+        .chain(
+            open_question_ids
+                .into_iter()
+                .map(|id| (ScopeKind::Record, id)),
+        )
+        .chain(
+            result_ids
+                .iter()
+                .copied()
+                .map(|id| (ScopeKind::Version, id)),
+        )
+        .chain(deliverable_scopes)
+        .map(ExportContent::from)
+        .collect()
 }
 
 fn format_ms(ms: i64) -> String {
@@ -2840,7 +2895,7 @@ fn request_entry(
     request_decisions_data(&mut data, &row, proposals, &taken_back, verdict_reason);
     let parts = vec!["requests".to_owned(), row.id.to_string()];
     Ok(Entry::Text(Box::new(TextEntry {
-        scopes: request_scopes(&row, task_keys, proposals),
+        scopes: request_scopes(&row, task_keys, goals, proposals),
         parts,
         item: manifest_item(row.id, key, title),
         data: serde_json::to_vec_pretty(&data)?,
@@ -2878,12 +2933,18 @@ fn request_decisions_data(
 fn request_scopes(
     row: &request::Model,
     task_keys: &HashMap<Uuid, String>,
+    goals: &HashMap<Uuid, String>,
     proposals: &[KnowledgeRequestProposal],
 ) -> Vec<ExportContent> {
     once((ScopeKind::Record, row.id))
         .chain(
             row.from_task_id
                 .filter(|id| task_keys.contains_key(id))
+                .map(|id| (ScopeKind::Record, id)),
+        )
+        .chain(
+            row.goal_id
+                .filter(|id| goals.contains_key(id))
                 .map(|id| (ScopeKind::Record, id)),
         )
         .chain(

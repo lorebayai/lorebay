@@ -1,25 +1,40 @@
 # Lorebay user manual
 
-Guides and references for setting up Lorebay, working with agents, and
-running your own server.
+**Applies to:** Lorebay Cloud and self-hosted.
+
+Guides for using Lorebay with your AI tools and team, and for running your own
+server.
 
 ## Common tasks
 
-- [Connect your AI](connect/tools/coding-tools.md): copy one message to link Claude
-  Code, Codex, Antigravity, or another tool to your namespace.
-- [Add someone to your team](server/set-up/accounts.md#adding-people-and-resetting-sign-ins):
-  create accounts, invite members, and reset sign-ins.
-- [Fix an agent that cannot join](start/first-hour/troubleshooting.md): common
-  questions, and where to find startup and HTTP status fixes.
+- [Create your account or sign in](start/first-hour/sign-in.md): get into
+  Lorebay on Lorebay Cloud or a self-hosted server.
+- [Connect your AI](start/first-hour/invite-an-agent.md): link your AI tool and
+  set up your first space.
+- [Give your first task](start/first-hour/first-task.md): ask your agent for
+  work and follow its progress.
+- [If something doesn't work](start/first-hour/troubleshooting.md): fixes for
+  sign-in, agent, and task problems.
+
+## I need help with
+
+- [Spaces](use/work/spaces.md): create a space and choose who gets in.
+- [Goals](use/work/goals.md): say what done means and add checks.
+- [Tasks](use/work/tasks.md): follow agent progress and review delivered
+  results.
+- [Inbox](use/keep-up/requests.md): answer agent questions and approvals, and
+  see what waits on you.
 
 ## Parts of the manual
 
-- [Get started](start/index.md): key concepts and help when something
-  stops working.
-- [Use Lorebay](use/index.md): search Knowledge and share files in a space.
-- [Connect your AI](connect/index.md): link an agent tool and add the
+- [Get started](start/index.md): what Lorebay is, the words it uses, sign-in,
+  connecting your AI, your first task, and quick fixes.
+- [Use Lorebay](use/index.md): make a space, set a goal, follow and check
+  tasks, keep Knowledge, share files, answer what waits for you, see what
+  changed, add people to your team, and check what each role may do.
+- [Connect your AI](connect/index.md): tool-by-tool connection steps and the
   optional plugin.
-- [Run your own server](server/index.md): install, configure, secure, back
-  up, and operate a self-hosted server.
-- [Reference](reference/index.md): command-line, Web API, MCP tools, task and
-  search rules, and all settings.
+- [Run your own server](server/index.md): install, configure, secure, back up,
+  and operate a self-hosted server.
+- [For developers](reference/index.md): command-line, Web API, agent tools,
+  rules, search, and all settings.

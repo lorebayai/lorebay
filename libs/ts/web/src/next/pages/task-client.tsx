@@ -5,13 +5,15 @@ import { formats } from "@lorebay/ui/format";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
+  useContext,
   useEffect,
   useEffectEvent,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
 } from "react";
@@ -23,7 +25,12 @@ import type {
   VerdictTaskResult,
 } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
-import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import {
+  isBrowserOffline,
+  newIdempotencyKey,
+  refusalText,
+} from "../../shell/action-result";
+import { FrameOfflineRetry } from "../../shell/offline-retry";
 import { notMeRequestAction } from "../actions/request";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { markTaskOpenedAction } from "../actions/task";
@@ -54,7 +61,11 @@ import type {
   Verdict,
 } from "../../views/spaces/tasks/task-page/use-task";
 import { useSpacePanelKept } from "../layouts/space-panel";
-import { isSameSpacePanelHref, spaceFileHref } from "./files-data";
+import {
+  fileContentUrl,
+  isSameSpacePanelHref,
+  spaceFileHref,
+} from "./files-data";
 import { FocusedRequestClient } from "./focused-request-client";
 import type { FocusedRequestModel } from "./request-projection";
 import {
@@ -80,11 +91,12 @@ import { projectReading } from "./task-reading";
 import { waitingRequestsForReader } from "./task-request";
 import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
 import { buildTilePreview } from "./tile-preview-view";
-import { taskFileContentUrl, useTaskFiles } from "./task-texts";
+import { useTaskFiles } from "./task-texts";
 import { reversalOutcomeId, useDecisionOutcomes } from "./request-held";
 import { useTaskReview, type ScopedVerdictState } from "./use-task-review";
 import { listedUpload, useTaskUploads } from "./use-task-uploads";
 import { usePhone } from "./use-phone";
+import { useRecordComments } from "./use-record-comments";
 import { useReadOnReturn } from "./use-read-on-return";
 import { taskOfferFact } from "./task-offer";
 import { useTaskOffer } from "./task-offer-client";
@@ -95,6 +107,16 @@ import {
 } from "../../views/spaces/tasks/task-page/offer-claim";
 
 const noop = () => {};
+const initiallyOnline = () => false;
+
+function watchConnection(update: () => void) {
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  return () => {
+    window.removeEventListener("online", update);
+    window.removeEventListener("offline", update);
+  };
+}
 
 /** The task after a cancel, until the page's own read is as new. */
 function newestTask(first: TaskDetail, answered: TaskDetail | undefined) {
@@ -151,6 +173,7 @@ export function TaskClient({
     brand: t("brand"),
   });
   const router = useRouter();
+  const search = useSearchParams();
   const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
   const phone = usePhone();
@@ -201,6 +224,14 @@ export function TaskClient({
     [baseTask, first, goalOverride],
   );
   const finished = task.state === "done";
+  const commentsEnabled =
+    isReleased("comments", scene.navigation.released) &&
+    Boolean(reader) &&
+    task.result_version > 0;
+  const savedResultComment =
+    commentsEnabled && !finished && task.state !== "canceled"
+      ? search.get("comment")
+      : null;
   // Opening a finished task reads its results, which New for you and the Tasks list go by.
   // A result can reach the Inbox after the page opened; its hint rereads `first`.
   useEffect(() => {
@@ -252,6 +283,12 @@ export function TaskClient({
       : tab,
     lastTakeBack,
   );
+  const revealCommentResult = useEffectEvent(() => {
+    if (version === 0) pinVersion(task.result_version);
+  });
+  useEffect(() => {
+    if (savedResultComment) revealCommentResult();
+  }, [savedResultComment, task.task_id]);
   const permissions = scene.navigation.permissions;
   const writable =
     !space.closed && (permissions?.has("write_content") ?? false);
@@ -450,10 +487,37 @@ export function TaskClient({
     ? (URL.parse(taskHref, webBase)?.href ?? taskHref)
     : undefined;
   const navigation = scene.navigation;
+  const frameOffline = useContext(FrameOfflineRetry) !== null;
+  const browserOffline = useSyncExternalStore(
+    watchConnection,
+    isBrowserOffline,
+    initiallyOnline,
+  );
+  const resultComments = useRecordComments({
+    enabled: commentsEnabled,
+    load: finished || task.state === "canceled" || version > 0,
+    webBase,
+    namespaceId,
+    spaceId: scene.spaceId,
+    space,
+    viewerId: reader ?? "",
+    recordKind: "result",
+    recordRef: task.task_id,
+    recordId: task.task_id,
+    recordLabel: t("web.tasks.taskPage.commentRecordLabel", {
+      title: `\u2068${task.title}\u2069`,
+    }),
+    recordHref: fullTaskHref ?? "",
+    currentVersion: version > 0 ? version : undefined,
+    readAt: clock.now,
+    timeZone: clock.timeZone,
+    offline: frameOffline || browserOffline,
+    canWriteContent: permissions?.has("write_content") === true,
+  });
   const downloadUrl = (fileId: string, version?: number) => {
     return version === undefined
       ? undefined
-      : { url: taskFileContentUrl(source, fileId, version).href };
+      : { url: fileContentUrl(source, fileId, version).href };
   };
   const requestHref =
     isReleased("focused_view", navigation.released) && fullTaskHref
@@ -564,7 +628,8 @@ export function TaskClient({
     (row) => !listedUpload(row, visibleFileIds),
   );
   const adding =
-    isCurrentVersion && (canAdd || uploadRows.length > 0)
+    isCurrentVersion &&
+    (canAdd || uploadRows.length > 0 || uploads.justAddedIds.size > 0)
       ? {
           onChoose: canAdd
             ? () => {
@@ -577,6 +642,7 @@ export function TaskClient({
               }
             : undefined,
           rows: uploadRows,
+          justAddedIds: uploads.justAddedIds,
           onRetry: canAdd ? uploads.retry : undefined,
           onDismiss: uploads.dismiss,
           onRefresh: refresh,
@@ -832,6 +898,7 @@ export function TaskClient({
         resultParts={shownResult ?? undefined}
         {...scene}
         {...projected}
+        resultComments={resultComments}
         adding={adding}
         navigation={navigation}
         webBase={webBase}

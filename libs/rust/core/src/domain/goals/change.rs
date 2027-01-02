@@ -15,7 +15,7 @@ use super::confirmation::{self, Touched};
 use super::finish::{LockedGoal, lock_ending_goal, lock_goal_with_gate_tasks};
 use super::health;
 use super::input::{
-    PersonLookup, clean, clean_changed, invalid, is_target_sentence, resolve_person,
+    PersonLookup, at_position, clean, clean_changed, invalid, is_target_sentence, resolve_person,
     validate_check, validate_terms,
 };
 use super::pursuit::{latest_row, queue_goal_agent_notices, queue_pursuer_notice};
@@ -358,7 +358,7 @@ pub(super) async fn draft(
     draft_at(tx, row, row.terms_version).await
 }
 
-pub(super) async fn draft_at(
+pub(in crate::domain) async fn draft_at(
     tx: &sea_orm::DatabaseTransaction,
     row: &space_goal::Model,
     version: i64,
@@ -431,7 +431,7 @@ pub(super) async fn change_checks(
     let identities = draft.identities.clone();
     let CheckEdits { edits, remove } = resolve_checks(row, draft, &identities, changes)?;
     let mut added = Vec::new();
-    for (index, change) in edits {
+    for (request_index, (index, change)) in edits.into_iter().enumerate() {
         let number = index
             .and_then(|index| {
                 identities
@@ -447,7 +447,8 @@ pub(super) async fn change_checks(
             (current, change),
             number,
         )
-        .await?;
+        .await
+        .map_err(|error| at_position(error, request_index))?;
         if let Some(index) = index {
             draft.checks[index] = check;
         } else {
@@ -488,14 +489,16 @@ fn resolve_checks(
 ) -> Result<CheckEdits, GoalError> {
     let mut seen = HashSet::new();
     let mut edits = Vec::new();
-    for change in changes.checks {
+    for (request_index, change) in changes.checks.into_iter().enumerate() {
         let index = change
             .check
             .as_deref()
             .map(|reference| check_index(row, draft, identities, reference, "checks.check"))
-            .transpose()?;
+            .transpose()
+            .map_err(|error| at_position(error, request_index))?;
         if let Some(index) = index {
-            check_once(&mut seen, index, identities, draft, "checks.check")?;
+            check_once(&mut seen, index, identities, draft, "checks.check")
+                .map_err(|error| at_position(error, request_index))?;
         }
         edits.push((index, change));
     }

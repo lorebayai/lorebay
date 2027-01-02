@@ -17,7 +17,7 @@ use super::{change, create, target};
 use crate::helpers::{
     Fixture, SPACE, add_test_comment, browser, page, wait_for_events, with_postgres, with_sqlite,
 };
-use crate::person_requests::control_changes::approve;
+use crate::person_requests::control_changes::{approve, step_up_state};
 use crate::person_requests::relays::relay_state;
 use crate::person_requests::writes::{member, person};
 
@@ -592,7 +592,7 @@ async fn approve_rule_erasure(f: &Fixture, version: i64) {
         .await
         .unwrap();
     let person = browser(&f.person);
-    let outcome = approve(&f.state, &person, &asked.request.details.id)
+    let outcome = approve(&step_up_state(f), &person, &asked.request.details.id)
         .await
         .unwrap();
     let ApproveRequestOutcome::Done(decided) = outcome else {

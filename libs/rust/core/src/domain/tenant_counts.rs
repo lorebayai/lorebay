@@ -1,11 +1,15 @@
 use lorebay_storage::{ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{Expr, ExprTrait};
-use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::stored::require_stored_id;
 use super::{TenantError, require_live_tenant};
 use crate::entity::{space, space_agent_file, space_goal, space_knowledge, space_task};
+use crate::repository::current_identity_query;
 use crate::repository::visible_files_query;
 
 /// Counts each unerased record once, including committed file links and restorable Knowledge.
@@ -73,4 +77,19 @@ fn live_record(space: impl ColumnTrait, id: impl ColumnTrait) -> Expr {
     scope_has_tombstone(ScopeKind::Space, space.into_expr())
         .not()
         .and(scope_has_tombstone(ScopeKind::Record, id.into_expr()).not())
+}
+
+/// Lists the IDs, names and current slugs of unerased spaces, including archived spaces.
+pub async fn live_space_names_in(
+    transaction: &DatabaseTransaction,
+    tenant: Uuid,
+) -> Result<Vec<(Uuid, String, String)>, TenantError> {
+    Ok(current_identity_query()
+        .filter(space::Column::TenantId.eq(tenant))
+        .filter(scope_has_tombstone(ScopeKind::Space, space::Column::Id.into_expr()).not())
+        .order_by_asc(space::Column::Name)
+        .order_by_asc(space::Column::Id)
+        .into_tuple()
+        .all(transaction)
+        .await?)
 }

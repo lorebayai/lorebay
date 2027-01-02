@@ -20,16 +20,19 @@ import {
   type ProvenanceSegment,
 } from "@lorebay/ui/provenance-line";
 import { RequestChip } from "@lorebay/ui/request-chip";
+import { AmountFigure } from "@lorebay/ui/stat-figure";
 import { StateChip } from "@lorebay/ui/state-chip";
+import { useFormats } from "@lorebay/ui/format";
 import {
-  ArrowRight,
+  FileText,
   ChevronDown,
   ChevronUp,
   CircleCheck,
   Ellipsis,
 } from "lucide-react";
 import { ApprovalBlock } from "../approval-block";
-import { RequestCardHead } from "./request-card-head";
+import { RequestAsker, RequestCardHead } from "./request-card-head";
+import { RequestEnd, RequestEndMenu } from "./request-end";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { useDraftMoveHold } from "../../../../shell/hold-move";
@@ -98,6 +101,32 @@ const noReasons: Readonly<
   Record<string, DeclineReasons["entries"][number] & { requestId: string }>
 > = {};
 
+const currencies = new Set<string>(Intl.supportedValuesOf("currency"));
+const currencyAmount =
+  /^([A-Z]{3}|[A-Z]{0,3}\p{Sc})?\s*([+\u2212-]?\s*\p{Nd}+(?:[.,'’\u00a0\u202f \u066b\u066c]\p{Nd}+)*)\s*([A-Z]{3}|[A-Z]{0,3}\p{Sc})?$/u;
+
+function isCurrencyAmount(value: string): boolean {
+  const match = currencyAmount.exec(
+    value
+      .trim()
+      .replace(
+        /^[+\u2212-](?=\s*(\p{Sc}|[A-Z]{3}\s))/u,
+        (sign, currency: string) =>
+          currencies.has(currency.trim()) || /\p{Sc}/u.test(currency)
+            ? ""
+            : sign,
+      ),
+  );
+  const before = match?.[1];
+  const after = match?.[3];
+  const currency = before ?? after;
+  return Boolean(
+    currency &&
+    !(before && after) &&
+    (/\p{Sc}$/u.test(currency) || currencies.has(currency)),
+  );
+}
+
 export function RequestDetail({
   request: latestRequest,
   shortcuts,
@@ -147,6 +176,8 @@ export function RequestDetail({
   cardPosition,
   onNextWaiting,
   hasNextWaiting,
+  nextWaitingTitle,
+  nextWaitingLabel,
   phoneMoreTarget,
   inSplit = false,
   restLabel,
@@ -212,6 +243,8 @@ export function RequestDetail({
   };
   onNextWaiting?: () => void;
   hasNextWaiting?: boolean;
+  nextWaitingTitle?: string;
+  nextWaitingLabel?: string;
   phoneMoreTarget?: HTMLElement | null;
   /** Set when shown beside the Inbox list so the group already indicates blocking. */
   inSplit?: boolean;
@@ -228,6 +261,7 @@ export function RequestDetail({
   const paneBodyRef = useRef<HTMLDivElement>(null);
   const cardHeadRef = useRef<HTMLDivElement>(null);
   const t = useTranslations();
+  const fmt = useFormats();
   const { request, revised } = useHeldRequest(latestRequest);
   const Heading = pageHeading ? "h1" : "h2";
   const ownAnswer = {
@@ -236,6 +270,7 @@ export function RequestDetail({
     own: true as const,
   };
   const currentReceipt = notice ?? receipt;
+  const decisionRecorded = Boolean((receipt || outcome) && !held);
   const base = useContext(FrameWebBase);
   const stepUp = needsStepUp(request);
   const proposal =
@@ -273,8 +308,19 @@ export function RequestDetail({
     "reasons",
     noReasons,
   );
-  // A withdrawn or stale request has a notice in place of an outcome.
-  useForgetOnLeave((outcome || notice || closed) && !held ? [keptAs] : []);
+  // A withdrawn or stale request keeps its draft hold until the unsent words are gone.
+  const hasUnsentClosedWords = Boolean(
+    (closed ||
+      outcome?.byReader === false ||
+      outcome?.verb === "Withdrawn" ||
+      outcome?.verb === "Out of date") &&
+    (draft.trim() || declineDraft.text.trim()),
+  );
+  useForgetOnLeave(
+    (outcome || notice || closed) && !held && !hasUnsentClosedWords
+      ? [keptAs]
+      : [],
+  );
   const drop = (key: string) => (c: typeof ownReasons) =>
     Object.fromEntries(Object.entries(c).filter(([k]) => k !== key));
   const reasons: DeclineReasons = declineReasons ?? {
@@ -334,8 +380,6 @@ export function RequestDetail({
   );
   // Clear only once a send from this component was accepted.
   if (draft && answerSent) setDraft("");
-  if (declineDraft.text && outcome && !writesClosed)
-    setDeclineDraft(emptyReason);
   const keptAnswer = Boolean(
     draft.trim() &&
     !answerSent &&
@@ -362,11 +406,10 @@ export function RequestDetail({
     (waiting || Boolean(held)) &&
     (Boolean(held) || isDecisionAllowed("Answered"));
   const keepingDraft =
-    !closed &&
-    (hasDraft ||
-      keptAnswer ||
-      reasons.entries.some((entry) => entry.value.text.trim()) ||
-      (approval && Boolean(declineDraft.text)));
+    hasDraft ||
+    keptAnswer ||
+    reasons.entries.some((entry) => entry.value.text.trim()) ||
+    (approval && Boolean(declineDraft.text.trim()));
   useDraftMoveHold(keepingDraft);
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
@@ -380,21 +423,21 @@ export function RequestDetail({
         ]),
       )
     : undefined;
+  const plainApproval =
+    request.kind === "Approval" &&
+    !request.goalAction &&
+    !request.review &&
+    !request.reviewError &&
+    !request.changes &&
+    !request.removedKnowledge?.length &&
+    !request.ownAgentApproval;
   const isQuestionCard =
-    Boolean(closed) ||
-    (request.kind === "Question" && !stepUp && !currentReceipt);
+    request.kind === "Question" && !stepUp && !currentReceipt;
   const isCard =
-    Boolean(closed) ||
-    (!stepUp &&
-      !currentReceipt &&
-      (request.kind === "Question" ||
-        Boolean(request.goalAction) ||
-        (request.kind === "Approval" &&
-          !request.review &&
-          !request.reviewError &&
-          !request.changes &&
-          !request.removedKnowledge?.length &&
-          !request.ownAgentApproval)));
+    !currentReceipt &&
+    (plainApproval ||
+      isQuestionCard ||
+      (!stepUp && Boolean(request.goalAction)));
   const isEraseFacts = Boolean(
     request.approval &&
     request.target.section === "knowledge" &&
@@ -403,21 +446,27 @@ export function RequestDetail({
       (row) => row.name === request.approval?.values[0]?.name,
     ),
   );
-  const usesApprovalBlock =
-    isCard && request.kind === "Approval" && !isEraseFacts;
-  const isTrueAnswer = Boolean(outcome && outcome.verb === "Answered");
+  const approvalValues = request.approval?.values ?? [];
+  const moneyValues = approvalValues.filter(({ value }) =>
+    isCurrencyAmount(value),
+  );
+  const leadAmount = moneyValues.length === 1 ? moneyValues[0] : undefined;
+  const remainingApprovalValues = approvalValues.filter(
+    (entry) => entry !== leadAmount,
+  );
+  const approvalFile = request.approval?.file;
+  const limit = request.approval?.gateWording;
+  const usesApprovalBlock = plainApproval && !isEraseFacts;
+  const isTrueAnswer = outcome?.verb === "Answered";
   const advance = onNextWaiting;
   const nextLabel =
-    hasNextWaiting === false
-      ? phone
-        ? t("web.requests.requestDetail.backToList")
-        : undefined
-      : t(
-          phone
-            ? "web.requests.requestDetail.nextQuestion"
-            : "web.requests.requestDetail.next",
-        );
-  const showNextButton = Boolean(advance && nextLabel);
+    nextWaitingLabel ??
+    t(
+      hasNextWaiting === false
+        ? "web.requests.requestDetail.backToInbox"
+        : "web.requests.requestDetail.nextRequest",
+    );
+  const showNextButton = Boolean(advance);
   function dismissQuestion() {
     if (actionsSuspended) return;
     onDecision("Dismissed", request.question, true);
@@ -489,46 +538,307 @@ export function RequestDetail({
     waiting &&
     !actionOverride &&
     !readOnlyHint &&
-    isCard &&
-    request.kind === "Approval" &&
-    !request.goalAction &&
-    request.target.section !== "knowledge" &&
-    !request.serverWorded &&
+    isDecisionAllowed("Approved") &&
+    plainApproval &&
     !request.agentJoin &&
-    !request.changes &&
-    !request.removedKnowledge?.length &&
-    !request.ownAgentApproval &&
-    isDecisionAllowed("Approved");
+    !request.serverActed &&
+    moneyValues.length > 0;
   const evidence = useRef<HTMLDivElement>(null);
+  const isEndable = request.kind === "Question" || plainApproval;
+  const endReason =
+    closed?.reason ??
+    (isEndable && !held && !receipt?.action
+      ? outcome?.verb === "Withdrawn"
+        ? "withdrawn"
+        : outcome?.verb === "Out of date"
+          ? "stale"
+          : outcome?.byReader === false &&
+              ["Answered", "Approved", "Declined", "Dismissed"].includes(
+                outcome.verb,
+              )
+            ? "decided"
+            : undefined
+      : undefined);
+  const outcomeTitle =
+    outcome?.verb === "Approved"
+      ? "approved"
+      : outcome?.verb === "Declined"
+        ? "declined"
+        : outcome?.verb === "Answered"
+          ? "answered"
+          : outcome?.verb === "Dismissed"
+            ? "dismissed"
+            : undefined;
+  const ownOutcome =
+    isEndable &&
+    outcomeTitle &&
+    !held &&
+    !notice &&
+    !receipt?.action &&
+    !endReason;
+  const waitingForPickup =
+    actor.type === "agent" &&
+    !request.serverActed &&
+    !request.ownAgentApproval &&
+    !outcome?.pickedUp &&
+    !receipt?.trail?.pickedUp &&
+    outcome?.verb !== "Dismissed";
+  const pickupLine = waitingForPickup && (
+    <p className={css.subdued} dir="auto">
+      {t("web.requests.requestDetail.hearsAtNextCall", { asker: shortAsker })}
+    </p>
+  );
+  const singleLineAttribution = plainApproval || isQuestionCard;
+  const askerSubline =
+    !singleLineAttribution && space
+      ? request.blocking && !inSplit && !receipt && !outcome && !closed
+        ? t("web.requests.requestDetail.blocksSuffix", { space: space.label })
+        : space.label
+      : undefined;
+  const asksLine = singleLineAttribution
+    ? space
+      ? t.rich("web.requests.requestDetail.asksInSpace", {
+          name: isolatedApprovalAsker,
+          space: space.label,
+          place: (chunks) => <bdi className={css.askerSpace}>{chunks}</bdi>,
+        })
+      : t("web.requests.requestDetail.asks", { name: isolatedApprovalAsker })
+    : request.goalAction === "confirm"
+      ? t(
+          outcome || closed
+            ? "web.requests.requestDetail.saidGoalReached"
+            : "web.requests.requestDetail.saysGoalReached",
+          { name: shortAsker },
+        )
+      : request.kind === "Approval" && !request.goalAction
+        ? t(
+            readOnlyHint
+              ? outcome || closed
+                ? "web.requests.requestDetail.askedApprovalReadOnly"
+                : "web.requests.requestDetail.asksApprovalReadOnly"
+              : outcome || closed
+                ? "web.requests.requestDetail.askedApproval"
+                : "web.requests.requestDetail.asksApproval",
+            { name: isolatedApprovalAsker },
+          )
+        : t(
+            outcome || closed
+              ? "web.requests.requestDetail.asked"
+              : "web.requests.requestDetail.asks",
+            { name: shortAsker },
+          );
   const nextButton = showNextButton ? (
     <Button
       variant="primary"
-      size={phone ? "touch" : "md"}
-      leadingIcon={phone ? undefined : ArrowRight}
-      className={phone ? css.nextButtonPhone : css.nextButton}
+      size="touch"
+      className={css.nextButton}
       onClick={advance}
     >
       {nextLabel}
     </Button>
   ) : null;
-  const resolved = currentReceipt ? (
-    !notice && nextButton ? (
-      <div className={css.answeredStack}>
-        <OutcomeLine
-          words={currentReceipt.words}
-          detail={currentReceipt.detail}
-          action={answerMayHaveArrived ? undefined : currentReceipt.action}
-        />
-        {nextButton}
+  const file = approvalFile && (
+    <div className={css.approvalFile}>
+      <Icon icon={FileText} size="sm" />
+      <div className={css.approvalFileText}>
+        <span className={css.approvalFileName} dir="auto">
+          <bdi>{approvalFile.name}</bdi>
+        </span>
+        {approvalFile.sizeBytes !== undefined && (
+          <span className={css.subdued}>
+            {fmt.size(approvalFile.sizeBytes)}
+          </span>
+        )}
       </div>
-    ) : (
+      {approvalFile.downloadHref && (
+        <Link variant="place" href={approvalFile.downloadHref}>
+          {t("web.requests.requestDetail.downloadFile")}
+        </Link>
+      )}
+    </div>
+  );
+  if (endReason || ownOutcome) {
+    const noAccess = endReason === "no-access";
+    const unsentText = draft.trim()
+      ? draft
+      : declineDraft.text.trim()
+        ? declineDraft.text
+        : "";
+    const form = request.kind === "Approval" ? "approval" : "question";
+    const name =
+      endReason === "withdrawn"
+        ? (closed?.asker ?? request.asker)
+        : outcome?.actor;
+    const endVerb = outcomeTitle ?? "answered";
+    const title =
+      endReason === "withdrawn"
+        ? name
+          ? t.rich("web.requests.requestDetail.tookBackRequest", {
+              name,
+              who: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : t("web.requests.requestDetail.linkedWithdrawn")
+        : endReason === "decided" && name
+          ? t.rich("web.requests.requestDetail.decidedElsewhere", {
+              name,
+              verb: endVerb,
+              form,
+              who: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : endReason
+            ? t(
+                noAccess
+                  ? "web.requests.requestDetail.closedNoAccess"
+                  : endReason === "stale"
+                    ? "web.requests.requestDetail.closedStale"
+                    : "web.requests.requestDetail.closedDecided",
+                { form, hasDraft: "no" },
+              )
+            : t("web.requests.requestDetail.outcomeTitle", { verb: endVerb });
+    const when = outcome?.when || receipt?.when || notice?.when;
+    const target = shownTarget(request.target);
+    const targetHref = target && requestTargetHref(base, navigation, target);
+    const spaceHref =
+      request.target.spaceOnly &&
+      allowedRouteHref(base, navigation, space?.href, "space", {
+        spaceId: request.target.spaceId,
+      });
+    const reference =
+      target && targetHref
+        ? { href: targetHref, label: target.title }
+        : space && spaceHref
+          ? { href: spaceHref, label: space.label }
+          : undefined;
+    const referenceMenu =
+      phoneMoreTarget &&
+      !noAccess &&
+      reference &&
+      createPortal(
+        <RequestEndMenu>
+          <MenuItem
+            value={reference.href}
+            render={
+              <Link
+                href={reference.href}
+                onClick={(event) => {
+                  followRouteLink(event, reference.href, navigation.onNavigate);
+                }}
+              />
+            }
+          >
+            <bdi>{reference.label}</bdi>
+          </MenuItem>
+        </RequestEndMenu>,
+        phoneMoreTarget,
+      );
+    const answer =
+      outcome?.answer &&
+      (endVerb === "answered" ||
+        (endVerb === "declined" &&
+          !outcome.message &&
+          outcome.answer !== request.question) ||
+        outcome.byReader === false)
+        ? outcome.answer
+        : undefined;
+    const consequence =
+      outcome?.message ??
+      (ownOutcome
+        ? t("web.requests.requestDetail.outcomeEffect", { verb: endVerb })
+        : undefined);
+    const nextHint = endReason && nextWaitingTitle && (
+      <p className={css.subdued} dir="auto">
+        {t.rich("web.requests.requestDetail.nextWaitingTitle", {
+          title: nextWaitingTitle,
+          name: (chunks) => <bdi>{chunks}</bdi>,
+        })}
+      </p>
+    );
+    return (
+      <RequestEnd
+        title={title}
+        pageHeading={pageHeading}
+        phone={phone}
+        attribution={
+          ownOutcome && (
+            <RequestAsker
+              actor={actor}
+              shortAsker={shortAsker}
+              asksLine={t("web.requests.requestDetail.asked", {
+                name: isolatedApprovalAsker,
+              })}
+            />
+          )
+        }
+        closed={Boolean(endReason)}
+        action={nextButton}
+        keepActionVisible={Boolean(unsentText)}
+        hint={nextHint}
+      >
+        {referenceMenu}
+        {!noAccess && (
+          <>
+            {request.question && (
+              <p className={css.subdued}>
+                <bdi>{request.question}</bdi>
+              </p>
+            )}
+            {endReason ? (
+              <>
+                {when && <LtrValue className={css.subdued}>{when}</LtrValue>}
+                {answer && <bdi>{answer}</bdi>}
+                {(consequence || outcome?.channel) &&
+                  (consequence || outcome?.channel) !== answer && (
+                    <p className={css.subdued} dir="auto">
+                      {consequence || outcome?.channel}
+                    </p>
+                  )}
+              </>
+            ) : (
+              <>
+                <div className={css.endFacts}>
+                  <bdi>{consequence}</bdi>
+                  {when && <LtrValue className={css.subdued}>{when}</LtrValue>}
+                </div>
+                {answer && answer !== consequence && <bdi>{answer}</bdi>}
+                {pickupLine}
+              </>
+            )}
+            {targetHref && !referenceMenu && (
+              <Link
+                variant="place"
+                href={targetHref}
+                onClick={(event) => {
+                  followRouteLink(event, targetHref, navigation.onNavigate);
+                }}
+              >
+                <bdi>{target.title}</bdi>
+              </Link>
+            )}
+            {file}
+          </>
+        )}
+        {endReason && (
+          <UnsentWords
+            words={unsentText}
+            phone={phone}
+            scrollable
+            copyInHeading
+          />
+        )}
+      </RequestEnd>
+    );
+  }
+  const resolved = currentReceipt ? (
+    <div className={css.answeredStack}>
       <OutcomeLine
         words={currentReceipt.words}
         detail={currentReceipt.detail}
         action={answerMayHaveArrived ? undefined : currentReceipt.action}
       />
-    )
-  ) : isTrueAnswer && outcome && phone && request.kind === "Question" ? (
+      {!closed && !notice && pickupLine}
+      {!notice && nextButton}
+    </div>
+  ) : isTrueAnswer && phone && request.kind === "Question" ? (
     nextButton || (held && onUndo) ? (
       <div
         className={css.phoneAnsweredFoot}
@@ -599,6 +909,7 @@ export function RequestDetail({
             : undefined
         }
       />
+      {!held && !closed && pickupLine}
       {nextButton}
     </div>
   ) : undefined;
@@ -777,7 +1088,24 @@ export function RequestDetail({
             restLabel={restLabel}
             phone={phone}
             initialForm={initialDecisionForm}
-            decide={actionsSuspended ? () => undefined : onDecision}
+            decide={(verb, answer, pointer, details) => {
+              if (actionsSuspended) return;
+              const decline = approval && verb === "Declined";
+              onDecision(
+                verb,
+                plainApproval && decline ? (details?.reason ?? "") : answer,
+                pointer,
+                decline
+                  ? {
+                      ...details,
+                      onRecorded: () => {
+                        setDeclineDraft(emptyReason);
+                        details?.onRecorded?.();
+                      },
+                    }
+                  : details,
+              );
+            }}
             navigation={navigation}
             isDecisionAllowed={isDecisionAllowed}
             editorKeys={editorKeys}
@@ -819,7 +1147,7 @@ export function RequestDetail({
   const showOfferNote = Boolean(
     isQuestionCard &&
     !closed &&
-    !(phone && isTrueAnswer && outcome) &&
+    !(phone && isTrueAnswer) &&
     request.optionOnly &&
     request.why,
   );
@@ -843,7 +1171,7 @@ export function RequestDetail({
         request={request}
         space={space}
         navigation={navigation}
-        showKey
+        showKey={!plainApproval || request.target.section !== "goals"}
       />
       <ProvenanceLine segments={provenance} />
       <p className={css.subdued}>
@@ -871,7 +1199,6 @@ export function RequestDetail({
           })}
         </p>
       )}
-      {details}
     </div>
   );
   // A phone shows one group of answers, so the sign-in step joins the change's own.
@@ -891,15 +1218,17 @@ export function RequestDetail({
     actions
   );
   const inlineDesktopQuestionActions = isQuestionCard && !phone;
+  const detailsInBody = plainApproval || isQuestionCard;
   const phoneDetailsTrigger = phone &&
     isCard &&
-    !(isQuestionCard && isTrueAnswer && outcome) && (
+    !(isQuestionCard && isTrueAnswer) && (
       <div className={css.phoneDetailsRow}>
         <Button
           type="button"
           variant="ghost"
           size="sm"
           className={css.detailsPhoneButton}
+          trailingIcon={ChevronDown}
           onClick={() => {
             setPhoneDetailsOpen(true);
           }}
@@ -945,15 +1274,16 @@ export function RequestDetail({
   const footer =
     !inlineDesktopQuestionActions &&
     (!declining || actionOverride || currentReceipt || outcome) &&
-    (error ||
+    ((error && (!phone || !plainApproval)) ||
       blocked ||
-      (!isQuestionCard && detailsDisclosure) ||
+      (!isQuestionCard && !plainApproval && detailsDisclosure) ||
       shownActions ||
-      phoneDetailsTrigger ||
+      (!detailsInBody && phoneDetailsTrigger) ||
       declineRemaining ||
+      details ||
       afterActions) ? (
       <>
-        {error && (
+        {error && (!phone || !plainApproval) && (
           <Notice tone="danger" role="alert">
             {error}
           </Notice>
@@ -968,10 +1298,11 @@ export function RequestDetail({
             )}
           </CapabilityLine>
         )}
-        {!isQuestionCard && detailsDisclosure}
+        {!isQuestionCard && !plainApproval && detailsDisclosure}
+        {!detailsInBody && phoneDetailsTrigger}
         {keptDecline && resolved}
+        {details && <div className={css.hostDetails}>{details}</div>}
         {shownActions}
-        {phoneDetailsTrigger}
         {declineRemaining}
         {afterActions}
       </>
@@ -1010,55 +1341,6 @@ export function RequestDetail({
         </span>
       </>
     ) : undefined;
-  const noAccess = closed?.reason === "no-access";
-  const hasDraftWords = draft.trim() ? "yes" : "no";
-  const closedLine = closed
-    ? closed.reason === "withdrawn"
-      ? t.rich("web.requests.requestDetail.closedWithdrawn", {
-          named: closed.asker ? "yes" : "no",
-          asker: closed.asker ?? "",
-          hasDraft: hasDraftWords,
-          who: (chunks) => <bdi>{chunks}</bdi>,
-        })
-      : closed.reason === "stale"
-        ? t("web.requests.requestDetail.closedStale")
-        : t(
-            closed.reason === "decided"
-              ? "web.requests.requestDetail.closedDecided"
-              : "web.requests.requestDetail.closedNoAccess",
-            { hasDraft: hasDraftWords },
-          )
-    : undefined;
-  const askerSubline = space
-    ? request.blocking && !inSplit && !receipt && !outcome && !closed
-      ? t("web.requests.requestDetail.blocksSuffix", { space: space.label })
-      : space.label
-    : undefined;
-  const asksLine =
-    request.goalAction === "confirm"
-      ? t(
-          outcome || closed
-            ? "web.requests.requestDetail.saidGoalReached"
-            : "web.requests.requestDetail.saysGoalReached",
-          { name: shortAsker },
-        )
-      : request.kind === "Approval" && !request.goalAction
-        ? t(
-            readOnlyHint
-              ? outcome || closed
-                ? "web.requests.requestDetail.askedApprovalReadOnly"
-                : "web.requests.requestDetail.asksApprovalReadOnly"
-              : outcome || closed
-                ? "web.requests.requestDetail.askedApproval"
-                : "web.requests.requestDetail.asksApproval",
-            { name: isolatedApprovalAsker },
-          )
-        : t(
-            outcome || closed
-              ? "web.requests.requestDetail.asked"
-              : "web.requests.requestDetail.asks",
-            { name: shortAsker },
-          );
   return (
     <RequestPane
       topBar={closed ? undefined : topBar}
@@ -1068,8 +1350,12 @@ export function RequestDetail({
           : undefined
       }
       scrollBodyRef={paneBodyRef}
-      unified={isCard && !phone}
-      wideCard={isCard && !isQuestionCard}
+      data-request-resolved={(inSplit && decisionRecorded) || undefined}
+      unified={!phone && (isCard || (inSplit && decisionRecorded))}
+      className={plainApproval ? css.plainApproval : undefined}
+      data-plain-approval={plainApproval || undefined}
+      data-question-sheet={singleLineAttribution || undefined}
+      wideCard={isCard}
       footer={
         // Keep the batch attempt mounted while the retry notice comes and goes.
         closed || (!recovered && !footer) ? undefined : (
@@ -1080,94 +1366,77 @@ export function RequestDetail({
         )
       }
       flow={
-        !closed &&
-        !outcome &&
-        !held &&
-        !currentReceipt &&
-        !actionOverride &&
-        !isCard &&
-        (request.options?.length ?? 0) >= 3
+        (decisionRecorded && phone) ||
+        (!closed &&
+          !outcome &&
+          !held &&
+          !currentReceipt &&
+          !actionOverride &&
+          !isCard &&
+          (request.options?.length ?? 0) >= 3)
       }
     >
       {!closed && back}
-      {isQuestionCard &&
-      !closed &&
-      phone &&
-      isTrueAnswer &&
-      outcome ? null : isCard ? (
+      {isQuestionCard && !closed && phone && isTrueAnswer ? null : isCard ? (
         <div
           ref={cardHeadRef}
           className={isQuestionCard ? css.questionCenter : css.cardHead}
-          data-question-center={isQuestionCard ? "" : undefined}
           data-card-center={hasPinnedQuestion ? "" : undefined}
-          data-closed-card={closed ? "" : undefined}
           data-phone={phone || undefined}
         >
-          {!noAccess && (
-            <RequestCardHead
-              actor={actor}
-              shortAsker={shortAsker}
-              asksLine={asksLine}
-              askerSubline={askerSubline}
-              question={request.question}
-              wrapValues={wrapValues}
-              pageHeading={pageHeading}
-              showPhoneMenu={phone && !closed && !receipt && !outcome}
-              effectiveManagement={effectiveManagement}
-              phoneMoreTarget={phoneMoreTarget}
-            />
+          <RequestCardHead
+            actor={actor}
+            shortAsker={shortAsker}
+            asksLine={asksLine}
+            askerSubline={askerSubline}
+            question={request.question}
+            wrapValues={wrapValues}
+            pageHeading={pageHeading}
+            showPhoneMenu={phone && !receipt && !outcome}
+            effectiveManagement={effectiveManagement}
+            phoneMoreTarget={phoneMoreTarget}
+          />
+          {plainApproval && phone && error && (
+            <Notice tone="danger" role="alert">
+              {error}
+            </Notice>
           )}
-          {closed ? (
-            <>
-              <p
-                className={css.closedLine}
-                role="status"
-                data-pane-heading={noAccess ? "" : undefined}
-                tabIndex={noAccess ? -1 : undefined}
+          {request.movedReason && <Notice>{request.movedReason}</Notice>}
+          {showOfferNote && why}
+          {isQuestionCard && (phoneDetailsTrigger || detailsDisclosure)}
+          {inlineDesktopQuestionActions && (
+            <div className={css.inlineQuestionActions}>
+              {error && (
+                <Notice tone="danger" role="alert">
+                  {error}
+                </Notice>
+              )}
+              {blocked && (
+                <CapabilityLine cause="unsupported" className={css.blocked}>
+                  {t(
+                    isReleased("goal_check_forms", navigation.released) &&
+                      routeIsVisible(navigation, "goal")
+                      ? "web.requests.stepUp.claimedRecordPass"
+                      : "web.requests.stepUp.claimedNotHere",
+                  )}
+                </CapabilityLine>
+              )}
+              {details && <div className={css.hostDetails}>{details}</div>}
+              {shownActions}
+              {afterActions}
+            </div>
+          )}
+          {phone && (
+            <PhoneSheet
+              open={phoneDetailsOpen}
+              onOpenChange={setPhoneDetailsOpen}
+            >
+              <PhoneSheetContent
+                title={t("web.requests.requestDetail.seeDetails")}
               >
-                {closedLine}
-              </p>
-              <UnsentWords words={draft} phone={phone} />
-            </>
-          ) : (
-            <>
-              {request.movedReason && <Notice>{request.movedReason}</Notice>}
-              {showOfferNote && why}
-              {isQuestionCard && detailsDisclosure}
-              {inlineDesktopQuestionActions && (
-                <div className={css.inlineQuestionActions}>
-                  {error && (
-                    <Notice tone="danger" role="alert">
-                      {error}
-                    </Notice>
-                  )}
-                  {blocked && (
-                    <CapabilityLine cause="unsupported" className={css.blocked}>
-                      {t(
-                        isReleased("goal_check_forms", navigation.released) &&
-                          routeIsVisible(navigation, "goal")
-                          ? "web.requests.stepUp.claimedRecordPass"
-                          : "web.requests.stepUp.claimedNotHere",
-                      )}
-                    </CapabilityLine>
-                  )}
-                  {shownActions}
-                  {afterActions}
-                </div>
-              )}
-              {phone && (
-                <PhoneSheet
-                  open={phoneDetailsOpen}
-                  onOpenChange={setPhoneDetailsOpen}
-                >
-                  <PhoneSheetContent
-                    title={t("web.requests.requestDetail.seeDetails")}
-                  >
-                    {secondaryDetails}
-                  </PhoneSheetContent>
-                </PhoneSheet>
-              )}
-            </>
+                {secondaryDetails}
+              </PhoneSheetContent>
+            </PhoneSheet>
           )}
         </div>
       ) : (
@@ -1210,7 +1479,7 @@ export function RequestDetail({
           {request.movedReason && <Notice>{request.movedReason}</Notice>}
         </>
       )}
-      {isQuestionCard && !closed && phone && isTrueAnswer && outcome && (
+      {isQuestionCard && !closed && phone && isTrueAnswer && (
         <div className={css.phoneAnsweredCenter} data-phone-answered-center="">
           <Icon icon={CircleCheck} className={css.phoneAnsweredIcon} />
           <Heading data-pane-heading tabIndex={-1} className={css.question}>
@@ -1418,6 +1687,7 @@ export function RequestDetail({
               navigation={navigation}
               skipPayment={usesApprovalBlock}
               hideResultName={resultMatchesQuestion}
+              settled={decisionRecorded}
               sheet={{ why: isCard ? undefined : why }}
             />
           )}
@@ -1432,48 +1702,36 @@ export function RequestDetail({
               }}
             />
           ))}
-          {usesApprovalBlock ? (
-            <>
-              <ApprovalBlock
-                values={request.approval?.values}
-                amount={request.amount}
-                payee={request.payee}
-                period={request.approvalPeriod}
-                preview={request.approval?.preview}
+          {file}
+          {leadAmount && (
+            <div className={css.leadAmount}>
+              <AmountFigure
+                value={leadAmount.value}
+                purpose={
+                  leadAmount.name.trim().toLowerCase() !== "amount" ? (
+                    <bdi>{leadAmount.name}</bdi>
+                  ) : undefined
+                }
               />
-              {request.approval?.gate && (
-                <p className={css.subdued} dir="auto">
-                  {isolateValues(request.approval.gate, "", true)}
-                </p>
-              )}
-              {showApprovalConsequence && (
-                <p className={css.consequence} dir="auto">
-                  {request.serverActed
-                    ? t.rich("web.requests.requestDetail.afterApproveOnly", {
-                        asker: approvalAsker,
-                        who: (chunks) => <bdi>{chunks}</bdi>,
-                      })
-                    : t.rich("web.requests.requestDetail.afterApprove", {
-                        asker: approvalAsker,
-                        brand: t("brand"),
-                        who: (chunks) => <bdi>{chunks}</bdi>,
-                      })}
-                </p>
-              )}
-            </>
+            </div>
+          )}
+          {usesApprovalBlock ? (
+            <ApprovalBlock
+              values={remainingApprovalValues}
+              className={leadAmount ? css.amountFacts : undefined}
+              amount={leadAmount ? undefined : request.amount}
+              payee={request.payee}
+              period={request.approvalPeriod}
+              preview={request.approval?.preview}
+            />
           ) : (
             request.approval && (
               <>
-                {request.approval.values.length > 0 && (
+                {remainingApprovalValues.length > 0 && (
                   <ApprovalFacts
-                    values={request.approval.values}
-                    compactCounts={request.target.section === "knowledge"}
+                    values={remainingApprovalValues}
+                    compactCounts={isEraseFacts}
                   />
-                )}
-                {request.approval.gate && (
-                  <p className={css.subdued} dir="auto">
-                    {isolateValues(request.approval.gate, "", true)}
-                  </p>
                 )}
                 {!!request.approval.preview?.length && (
                   <ul>
@@ -1486,6 +1744,22 @@ export function RequestDetail({
                 )}
               </>
             )
+          )}
+          {limit && (
+            <p className={css.gateQuote} dir="auto">
+              {t.rich("web.requests.requestDetail.youSaidGate", {
+                v: () => <bdi>{isolateValues(limit, "", true)}</bdi>,
+              })}
+            </p>
+          )}
+          {showApprovalConsequence && (
+            <p className={css.consequence} dir="auto">
+              {t.rich("web.requests.requestDetail.afterApprovePay", {
+                asker: approvalAsker,
+                brand: t("brand"),
+                who: (chunks) => <bdi>{chunks}</bdi>,
+              })}
+            </p>
           )}
           {receipt?.trail && (
             <ol
@@ -1558,6 +1832,7 @@ export function RequestDetail({
               })}
             </p>
           )}
+          {plainApproval && (phoneDetailsTrigger || detailsDisclosure)}
           {!phone && isCard && !isQuestionCard && desktopDetailsOpen && (
             <div ref={desktopDetailsRef} className={css.expandedCardDetails}>
               {secondaryDetails}
@@ -1760,6 +2035,21 @@ export function RequestReference({
   const spaceHref = allowedRouteHref(base, navigation, space?.href, "space", {
     spaceId: target.spaceId,
   });
+  if (!objectKey && shown && space && shown.title === space.label) {
+    const linkHref = href ?? spaceHref;
+    return linkHref ? (
+      <RequestRef
+        space={{ label: space.label, href: linkHref }}
+        onClick={(event) => {
+          followRouteLink(event, linkHref, navigation.onNavigate);
+        }}
+      />
+    ) : (
+      <div className={css.reference}>
+        <bdi>{space.label}</bdi>
+      </div>
+    );
+  }
   if (spaceHref && space && !shown)
     return (
       <RequestRef

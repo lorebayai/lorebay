@@ -4,7 +4,7 @@ import { at } from "../address";
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
-  cliRecord,
+  confirmCli,
   createEntry,
   joinSpace,
   needsWithRefusals,
@@ -57,21 +57,26 @@ async function askToPrint(agent: Agent, space: Space, task: TaskRecord) {
 
 async function failDecline(page: Page, words: string) {
   const path = new URL(page.url()).pathname;
+  let lost = false;
   await page.route(
     (url) => url.pathname === path,
-    (route) =>
-      route.request().method() === "POST"
-        ? route.abort("connectionreset")
-        : route.continue(),
+    (route) => {
+      // Only the decline is lost: the page then asks the server whether it arrived.
+      if (lost || !route.request().postData()?.includes(words))
+        return route.continue();
+      lost = true;
+      return route.abort("connectionreset");
+    },
   );
   const drawer = page.getByRole("dialog");
-  await writeDecline(drawer, words);
-  await drawer
-    .getByRole("button", { name: "Decline approval", exact: true })
-    .click();
+  const reason = await writeDecline(drawer, words);
+  const decline = drawer.getByRole("button", { name: "Decline", exact: true });
+  await decline.click();
   await expect(
-    page.getByRole("button", { name: "Try again", exact: true }),
+    drawer.getByText("Your decision didn’t arrive. Choose again."),
   ).toBeVisible();
+  await expect(reason).toHaveValue(words);
+  await expect(decline).toBeEnabled();
 }
 
 test("web/spaces/spaces: Keep an Add people draft when the space is archived", async ({
@@ -113,7 +118,7 @@ test("web/spaces/spaces: Keep an Add people draft when the space is archived", a
   const add = dialog.getByRole("button", { name: "Add", exact: true });
   await expect(add).toBeEnabled();
 
-  cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
+  await confirmCli(owner, "space", "archive", space.id);
   await expectReadOnlyDraft(name, draft);
   await expect(add).toBeDisabled();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -144,7 +149,7 @@ test("web/spaces/tasks: Keep approval decline reasons on the task and request af
 
   const person = personAt(org, 0);
   const owner = await signIn(org, person);
-  const space = await spaceWith(owner, "Workshop handouts");
+  const space = await spaceWith(owner, `Workshop drafts ${person.username}`);
   const agent = await connect(org, person, "Workshop planner");
   await joinSpace(owner, agent, space, "Workshop planner");
   const task = await startTask(agent, space, "Prepare the workshop");
@@ -161,15 +166,15 @@ test("web/spaces/tasks: Keep approval decline reasons on the task and request af
   await failed.goto(request.url());
   const words = "Wait for the facilitator’s edits.";
   const drawer = request.getByRole("dialog");
-  const [taskReason, requestReason] = await Promise.all([
+  const [taskReason] = await Promise.all([
     writeDecline(owner.page, words),
     writeDecline(drawer, words),
   ]);
   await failDecline(failed, "We also need a larger print size.");
 
-  cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
+  await confirmCli(owner, "space", "archive", space.id);
   await expect(
-    failed.getByRole("button", { name: "Try again", exact: true }),
+    failed.getByRole("button", { name: "Decline", exact: true }),
   ).toHaveCount(0);
   const keptReason = failed.getByText("We also need a larger print size.", {
     exact: true,
@@ -184,10 +189,10 @@ test("web/spaces/tasks: Keep approval decline reasons on the task and request af
     owner.page.getByRole("button", { name: "Decline approval", exact: true }),
   ).toBeDisabled();
   await request.bringToFront();
-  await expectReadOnlyDraft(requestReason, words);
+  await expect(drawer.getByText(words, { exact: true })).toBeVisible();
   await expect(
-    drawer.getByRole("button", { name: "Decline approval", exact: true }),
-  ).toBeDisabled();
+    drawer.getByRole("button", { name: "Decline", exact: true }),
+  ).toHaveCount(0);
 });
 
 test("web/spaces/knowledge: Keep a decline reason when archive withdraws the change", async ({
@@ -245,7 +250,7 @@ test("web/spaces/knowledge: Keep a decline reason when archive withdraws the cha
     writeDecline(focused, words),
   ]);
 
-  cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
+  await confirmCli(owner, "space", "archive", space.id);
   for (const field of fields) await expectReadOnlyDraft(field, words);
   for (const surface of [owner.page, focused]) {
     const dialog = surface.getByRole("dialog", {

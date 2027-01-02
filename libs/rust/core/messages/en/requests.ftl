@@ -31,6 +31,7 @@ request-taken-back-click = { $person } took this answer back. Only { $person } c
 request-taken-back-click-no-page = { $person } took this answer back. Only { $person } can decide it now, in the browser. A yes in chat doesn't count.
 core-server-feature-unsupported-approval-page = Nothing was asked. A person approves only on the web, and this Lorebay server shows no page for it. Don't do it on a yes in chat. Tell { $person } that whoever runs this server has to turn on its web pages first.
 core-server-feature-unsupported-rule-step-up = Rule changes can't be approved here yet. You can still decline this one.
+core-server-feature-unsupported-approval-step-up = This approval can't be approved here yet. You can still decline it.
 core-offer-question = Will you take { $task }?
 core-offer-take = Take it
 core-offer-decline = No thanks
@@ -44,6 +45,7 @@ export-request-reason = Reason: { $reason }
 request-withdrawn-offered-again = { $task } was offered again
 request-withdrawn-offerer-is-next-owner = it would have passed back to { $name }, who offered it
 request-withdrawn-member-removed = { $name } was removed from the space
+request-withdrawn-no-decider = { $name } can't decide it now, and nobody else is named to
 core-validation-failed-offer-self = Offer it to someone else. Your own agent claims it with claim_task.
 core-validation-failed-offer-text = An offer takes only one of its two options.
 core-validation-failed-note-line = note must be a single line.
@@ -153,6 +155,8 @@ request-already-withdrawn =
 request-already-withdrawn-by = Nothing was recorded. { $actor } withdrew { $request } at { $time }.
 request-already-withdrawn-reason = Nothing was recorded. { $request } was withdrawn: { $reason }
 request-approval-rule-step-up = { $request } changes a Rule, so it steps up. Approve it on the step-up page: { $link }
+request-approval-gate-step-up = { $request } is under an Ask before on { $goal }, so it steps up. Approve it on the step-up page: { $link }
+request-approval-control-step-up = { $request } is a change { $agent } asked for, so it steps up. Approve it on the step-up page: { $link }
 request-approval-unapprovable = Nobody can approve { $request } now: this Lorebay server shows no page for it. It can still be declined.
 # What Not me calls a decision, inside another sentence.
 request-decision-noun = { $operation ->
@@ -285,6 +289,7 @@ request-task-state = { $state ->
 }
 # A decider whose name isn't known, inside another sentence.
 request-unnamed-person = { $who ->
+    [agent] an agent
     [former] a former member
    *[person] a person
 }
@@ -367,3 +372,4 @@ request-stale-goal-gate-removed = The gate was removed
 core-validation-failed-hand-off-no-deciders = Nobody else may decide this request.
 core-validation-failed-hand-off-deciders = Choose someone who may decide this request: { $people }.
 core-validation-failed-hand-off-deciders-more = Choose someone who may decide this request: { $people }, and { $count } more.
+request-form-words-removed = Question removed · { $asker } needs to ask again

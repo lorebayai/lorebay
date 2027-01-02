@@ -5,12 +5,12 @@ use std::time::{Duration, SystemTime};
 use lorebay_core::{
     Caller, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm,
     GoalError, GoalHealthValue, GoalHistoryInput, GoalOutline, GoalOutlineContent,
-    GoalOutlineInput, GoalOutlineObject, GoalStandingInput, LibraryState, NewFinding,
+    GoalOutlineInput, GoalOutlineObject, GoalQuery, GoalStandingInput, LibraryState, NewFinding,
     NewGoalBudget, NewPlanItem, NewPlanRevision, PageArgument, PersonRequestTarget, SpendInput,
     TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskSettings, TaskTarget, ack_goal,
     add_finding, add_spend_report, answer_goal, block_goal, change_goal, claim_task, confirm_goal,
-    finish_task, get_goal_history, get_goal_outline, make_goal_standing, revise_plan, set_goal,
-    withdraw_person_request,
+    finish_task, get_goal_history, get_goal_outline, list_goals, make_goal_standing, revise_plan,
+    set_goal, withdraw_person_request,
 };
 use lorebay_http::ApiTime;
 use uuid::Uuid;
@@ -21,7 +21,7 @@ use super::pursuit::{at, clocked, drop_key, pursue, read, release};
 use super::rounds::{round_input, send_round};
 use super::updates::{report, send};
 use super::{databases, input};
-use crate::helpers::{Fixture, Gates, SPACE, target, wait_for_events};
+use crate::helpers::{Fixture, Gates, SPACE, page, target, wait_for_events};
 use crate::request_reads::RequestReadExt;
 use crate::task_claims::StepClock;
 
@@ -163,10 +163,20 @@ async fn standing_closed_chapter_checks_ignore_earlier_period_findings() {
             .unwrap();
         clock.advance(FIRST_DUE);
         tick(&state).await;
-        assert_eq!(
-            read(&state, &f.person, "G-1").await.terms.checks[0].state,
-            "not_checked"
-        );
+        let current = read(&state, &f.person, "G-1").await;
+        let expected_states: Vec<&str> = current
+            .terms
+            .checks
+            .iter()
+            .map(|check| check.state.as_str())
+            .collect();
+        assert_eq!(expected_states, vec!["not_checked"]);
+        let listed = list_goals(&state, &f.person, SPACE, GoalQuery::default(), page())
+            .await
+            .unwrap();
+        let summary = serde_json::to_value(&listed.items[0]).unwrap();
+        assert_eq!(summary["deadline"], serde_json::Value::Null);
+        assert_eq!(summary["check_states"], serde_json::json!(expected_states));
         clock.advance(DAY);
         let outline = get_goal_outline(
             &state,

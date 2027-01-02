@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axum::body::{Body, to_bytes};
+use axum::body::Body;
 use axum::extract::FromRequestParts;
 use axum::http::{Extensions, Method, Request, StatusCode, header};
 use axum::response::Response;
@@ -50,12 +50,13 @@ use uuid::Uuid;
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_VERIFIER, TestDatabase, agent_sign_in, approved_device_code,
     assert_agent_ended, assert_cli_ended, assert_cli_ended_http, assert_commits, auth_json,
-    auth_request, auth_request_with_headers, auth_router, cli_sign_in, count_where,
-    create_browser_session, create_password_account, default_bases, delete_account_record,
-    delete_tenant_record, future_org_id, hold_row, join_agent_setup, password_sign_in, past_org_id,
-    person_id_in, probe_nowait, register_and_authorize, remove_person_record, resolve_agent,
-    response_json, token, token_sid, until, verbatim, verify_token, wait_for_database_lock_waiters,
-    wait_for_events, with_database, with_database_fixture,
+    auth_request, auth_request_with_headers, auth_router, cli_sign_in, cli_sign_in_named,
+    count_where, create_browser_session, create_password_account, default_bases,
+    delete_account_record, delete_tenant_record, future_org_id, hold_row, join_agent_setup,
+    password_sign_in, past_org_id, person_id_in, probe_nowait, register_and_authorize,
+    remove_person_record, resolve_agent, response_json, token, token_sid, until, verbatim,
+    verify_token, wait_for_database_lock_waiters, wait_for_events, with_database,
+    with_database_fixture,
 };
 use super::org_people::make_org;
 use super::tokens::{refresh_oauth_response, run_cleanup};
@@ -718,6 +719,7 @@ async fn deleted_account_username_stays_held() -> Result<()> {
             &parts_a,
         )
         .await?;
+        seed_s1_identity_and_departure(&harness, &auth_a, setup.alice, setup.alice_p).await?;
 
         seed_account_marks(db, &setup).await?;
         verify_s1_before_job(
@@ -780,6 +782,7 @@ async fn seed_account_marks(db: &TestDatabase, setup: &S1Setup) -> Result<()> {
         tx.execute(&row).await?;
     }
     seed_home_rows(&tx, setup).await?;
+    seed_mute_row(&tx, setup).await?;
     seed_hidden_card(&tx, setup).await?;
     seed_connect_tool(&tx, setup).await?;
     db.database.commit_write(tx).await?;
@@ -834,6 +837,33 @@ async fn seed_connect_tool(tx: &DatabaseTransaction, setup: &S1Setup) -> Result<
     ];
     let row = Query::insert()
         .into_table(Alias::new("space_connect_tool"))
+        .columns(columns.map(Alias::new))
+        .values(values.map(Expr::val))?
+        .to_owned();
+    tx.execute(&row).await?;
+    Ok(())
+}
+
+async fn seed_mute_row(tx: &DatabaseTransaction, setup: &S1Setup) -> Result<()> {
+    let now = Utc::now().fixed_offset();
+    let columns = [
+        "id",
+        "tenant_id",
+        "person_id",
+        "account_id",
+        "agent_id",
+        "created_at",
+    ];
+    let values: [sea_orm::Value; 6] = [
+        Uuid::now_v7().into(),
+        setup.org_a.into(),
+        setup.person_a.into(),
+        setup.alice.into(),
+        Uuid::now_v7().into(),
+        now.into(),
+    ];
+    let row = Query::insert()
+        .into_table(Alias::new("mute"))
         .columns(columns.map(Alias::new))
         .values(values.map(Expr::val))?
         .to_owned();
@@ -916,7 +946,7 @@ async fn assert_account_marks_purged(
     let runner =
         lorebay_jobs::JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
     let result = until(LONG_WAIT, || async {
-        for table in ["seen_change", "last_look"] {
+        for table in ["seen_change", "last_look", "mute"] {
             let query = Query::select()
                 .expr(Expr::val(1))
                 .from(Alias::new(table))
@@ -1281,10 +1311,6 @@ struct S1Setup {
     session_refresh: String,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one deletion fixture with retained named identity and surviving initial admin"
-)]
 async fn setup_s1_state(
     harness: &AuthHarness,
     (auth_a, auth_c): (&AuthState, &AuthState),
@@ -1296,7 +1322,6 @@ async fn setup_s1_state(
     let alice = harness.account_id_from_records(&alice_p.to_string())?;
     let bob = harness.account_id_from_records(&bob_p)?;
     assert!(org_a < org_b && org_b < alice_p && alice_p < org_c);
-
     let alice_cli_a = cli_sign_in(auth_a, "alice").await?;
     let (_, alice_agent) = agent_sign_in(auth_a, token(&alice_cli_a)?, "s1-agent").await?;
     let alice_person = super::tokens::token_caller(auth_a, token(&alice_cli_a)?, "org-a").await?;
@@ -1306,46 +1331,9 @@ async fn setup_s1_state(
         &format!("agent-setup-{}", alice_person.person_id),
     )
     .await?;
-    let _ = register_and_authorize(auth_a, token(&alice_cli_a)?, "s1-pending").await?;
-    let browser = create_browser_session(auth_a, "alice").await?;
-    let _ = approved_device_code(auth_a, token(&browser)?, None).await?;
-    let alice_ended_cli = sign_out_new_cli(auth_a, "alice").await?;
-    let _ = cli_sign_in(auth_c, "alice").await?;
-    let bob_cli = cli_sign_in(auth_a, "bob").await?;
-    let bob_person = super::tokens::token_caller(auth_a, token(&bob_cli)?, "org-a").await?;
-    // Bootstrap the first org admin; the users-file setup exposes no role input.
-    let tx = harness.state.database.begin_write().await?;
-    tx.execute(
-        &Query::update()
-            .table(Alias::new("account_person"))
-            .value(Alias::new("role"), "admin")
-            .and_where(
-                Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(&bob_person.person_id)?),
-            )
-            .to_owned(),
-    )
-    .await?;
-    harness.state.database.commit_write(tx).await?;
-
+    let (alice_ended_cli_token, bob_cli_token) =
+        seed_s1_auxiliary_sign_ins(harness, auth_a, auth_c, &alice_cli_a).await?;
     let (session_id, session_refresh) = setup_s1_session(auth_a).await?;
-
-    harness
-        .seed_identity(alice, TEST_ISSUER, TEST_SUBJECT, None)
-        .await?;
-    harness.store.set_fail_delete(true);
-    change_profile(
-        &harness.state,
-        alice,
-        ProfileChange::builder()
-            .name("Alice Renamed".to_owned())
-            .build(),
-    )
-    .await?;
-    let mut personal = harness.with_personal_spaces(auth_a)?;
-    personal.org_tenant = OrgTenant::default();
-    personal.org_tenant.set(alice_p.to_string())?;
-    let alice_browser = create_browser_session(&personal, "alice").await?;
-    seed_departure(&personal, "alice", token(&alice_browser)?, "Personal dep").await?;
     Ok(S1Setup::builder()
         .alice(alice)
         .alice_p(alice_p)
@@ -1367,11 +1355,54 @@ async fn setup_s1_state(
         .alice_sign_in_id(token_sid(&alice_agent)?.to_string())
         .alice_cli_token(token(&alice_cli_a)?)
         .alice_cli_refresh(refresh(&alice_cli_a)?)
-        .alice_ended_cli_token(token(&alice_ended_cli)?)
-        .bob_cli_token(token(&bob_cli)?)
+        .alice_ended_cli_token(alice_ended_cli_token)
+        .bob_cli_token(bob_cli_token)
         .session_id(session_id)
         .session_refresh(session_refresh)
         .build())
+}
+
+async fn seed_s1_auxiliary_sign_ins(
+    harness: &AuthHarness,
+    auth_a: &AuthState,
+    auth_c: &AuthState,
+    alice_cli_a: &Value,
+) -> Result<(String, String)> {
+    let _ = register_and_authorize(auth_a, token(alice_cli_a)?, "s1-pending").await?;
+    let browser = create_browser_session(auth_a, "alice").await?;
+    let _ = approved_device_code(auth_a, token(&browser)?, None).await?;
+    let alice_ended_cli = sign_out_new_cli(auth_a, "alice").await?;
+    let _ = cli_sign_in(auth_c, "alice").await?;
+    let bob_cli = cli_sign_in(auth_a, "bob").await?;
+    let bob_person = super::tokens::token_caller(auth_a, token(&bob_cli)?, "org-a").await?;
+    // Bootstrap the first org admin; the users-file setup exposes no role input.
+    super::named_agents::seed_org_admin(harness, &bob_person.person_id).await?;
+    Ok((
+        token(&alice_ended_cli)?.to_owned(),
+        token(&bob_cli)?.to_owned(),
+    ))
+}
+
+async fn seed_s1_identity_and_departure(
+    harness: &AuthHarness,
+    auth_a: &AuthState,
+    alice: Uuid,
+    alice_p: Uuid,
+) -> Result<()> {
+    harness
+        .seed_identity(alice, TEST_ISSUER, TEST_SUBJECT, None)
+        .await?;
+    harness.store.set_fail_delete(true);
+    let change = ProfileChange::builder()
+        .name("Alice Renamed".to_owned())
+        .build();
+    change_profile(&harness.state, alice, change).await?;
+    let mut personal = harness.with_personal_spaces(auth_a)?;
+    personal.org_tenant = OrgTenant::default();
+    personal.org_tenant.set(alice_p.to_string())?;
+    let alice_browser = create_browser_session(&personal, "alice").await?;
+    seed_departure(&personal, "alice", token(&alice_browser)?, "Personal dep").await?;
+    Ok(())
 }
 
 async fn sign_out_new_cli(auth: &AuthState, username: &str) -> Result<Value> {
@@ -2669,26 +2700,27 @@ async fn fresh_alice_session(state: &AuthState, key: &str) -> Result<String> {
 async fn cli_delete_account_hands_off_a_step_up_link() -> Result<()> {
     with_database(async |db| {
         let (_, state) = cli_deletion_harness(db, true).await?;
-        let cli = cli_sign_in(&state, "alice").await?;
         let browser = create_browser_session(&state, "alice").await?;
-        let response = empty_delete_account(&state, token(&cli)?).await?;
-        assert_eq!(response.status(), StatusCode::ACCEPTED);
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-        let bytes = to_bytes(response.into_body(), 64 * 1024).await?;
-        let body: Value = serde_json::from_slice(&bytes)?;
-        assert_eq!(body["outcome"], "waiting");
-        let link = body["short_link"].as_str().context("short_link")?;
-        let prefix = format!("{}/u/", state.library.settings().web_base);
-        let tok = link.strip_prefix(&prefix).context("step-up link prefix")?;
-        let read = auth_json(
-            &state,
-            (Method::GET, &format!("/namespaces/org-a/links/{tok}")),
-            Value::Null,
-            Some(token(&cli)?),
-            StatusCode::OK,
-        )
-        .await?;
-        assert_eq!(read["kind"], "step_up_hand_off");
+        for name in [Some("work-laptop"), None] {
+            let cli = cli_sign_in_named(&state, "alice", name).await?;
+            let response = empty_delete_account(&state, token(&cli)?).await?;
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            let body = response_json(response, StatusCode::ACCEPTED).await?;
+            assert_eq!(body["outcome"], "waiting");
+            let link = body["short_link"].as_str().context("short_link")?;
+            let prefix = format!("{}/u/", state.library.settings().web_base);
+            let tok = link.strip_prefix(&prefix).context("step-up link prefix")?;
+            let read = auth_json(
+                &state,
+                (Method::GET, &format!("/namespaces/org-a/links/{tok}")),
+                Value::Null,
+                Some(token(&browser)?),
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(read["kind"], "step_up_hand_off");
+            assert_eq!(read["name"], json!(name));
+        }
         let preview = auth_json(
             &state,
             (Method::DELETE, "/me/account"),
@@ -2829,9 +2861,18 @@ async fn confirmed_deletion_refuses_the_cli_link_read() -> Result<()> {
 #[tokio::test]
 async fn delete_account_preview_includes_org_agent_vendor() -> Result<()> {
     with_database(async |db| {
-        let (_, state) = cli_deletion_harness(db, true).await?;
+        let (h, state) = cli_deletion_harness(db, false).await?;
+        let state = h.with_personal_step_up(&state)?;
         let cli = cli_sign_in(&state, "alice").await?;
         let browser = create_browser_session(&state, "alice").await?;
+        let personal = h.personal_tenant("alice").await?;
+        let personal_owner = org_person_caller(&state, token(&browser)?, &personal.slug).await?;
+        let notes = create_space_as_owner(
+            &state.library,
+            &personal_owner,
+            NewSpace::new("Private notes".into(), None)?,
+        )
+        .await?;
         let owner = super::tokens::token_caller(&state, token(&cli)?, "org-a").await?;
         let prompt = super::named_agents::team_prompt(&state, &cli).await?;
         let tool = super::named_agents::connection(&state, token(&cli)?, "Claude Code").await?;
@@ -2846,9 +2887,16 @@ async fn delete_account_preview_includes_org_agent_vendor() -> Result<()> {
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await?;
-        let org = preview["preview"]
-            .as_array()
-            .context("preview array")?
+        let preview = preview["preview"].as_array().context("preview array")?;
+        let personal = preview
+            .iter()
+            .find(|item| item["kind"] == "namespace")
+            .context("personal namespace preview")?;
+        assert_eq!(
+            personal["space_names"],
+            json!([{ "id": notes.id, "slug": notes.slug, "name": notes.name }])
+        );
+        let org = preview
             .iter()
             .find(|item| item["kind"] == "org")
             .context("org preview item")?;

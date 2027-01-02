@@ -1,8 +1,8 @@
+use crate::helpers;
 use lorebay_core::{
     DeclineTaskInput, LeaveRecipients, LibraryState, NotMeTaskInput, NotMeTaskOutcome, OfferTask,
-    PersonDetails, RemovalConfirmation, TaskDeclineReason, TaskReviewState, TaskState,
-    change_person, claim_task, decline_task, leave_space, list_arrivals, not_me_task, offer_task,
-    remove_agent,
+    PersonDetails, TaskDeclineReason, TaskReviewState, TaskState, change_person, claim_task,
+    decline_task, list_arrivals, not_me_task, offer_task, remove_agent,
 };
 
 use super::super::super::helpers::wait_for_events;
@@ -249,15 +249,9 @@ async fn reopen_after_reviewer_leaves(fixture: &Fixture) {
     void_decision(&state, &sam, request_id, &accepted.verdict.id).await;
     let decision = &returned.verdict.id;
     let offered = preview(&state, &fixture.person, id, decision).await;
-    leave_space(
-        &state,
-        &sam,
-        SPACE,
-        &LeaveRecipients::default(),
-        RemovalConfirmation::Confirmed,
-    )
-    .await
-    .unwrap();
+    helpers::leave_space_confirmed(&state, &sam, SPACE, &LeaveRecipients::default())
+        .await
+        .unwrap();
 
     take_back(&state, &fixture.person, id, decision, Some(offered))
         .await
@@ -640,7 +634,7 @@ pub(super) async fn assert_standalone_states(
     assert_notice(state, maker, &accepted.key, "acceptance of").await;
 }
 
-async fn verdict_task_id(fixture: &Fixture, decision: &str) -> Uuid {
+pub(super) async fn accepted_event(fixture: &Fixture, decision: &str) -> lorebay_core::Event {
     let matches = |event: &lorebay_core::Event| {
         event.kind == "task.accepted"
             && event
@@ -652,13 +646,14 @@ async fn verdict_task_id(fixture: &Fixture, decision: &str) -> Uuid {
     let events = wait_for_events(&fixture.database, 1, matches)
         .await
         .unwrap();
-    events
-        .iter()
-        .find(|event| matches(event))
-        .unwrap()
+    events.into_iter().find(|event| matches(event)).unwrap()
+}
+
+pub(super) async fn verdict_task_id(fixture: &Fixture, decision: &str) -> Uuid {
+    accepted_event(fixture, decision)
+        .await
         .refs
         .record
-        .as_ref()
         .unwrap()
         .id
 }

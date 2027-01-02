@@ -4,8 +4,8 @@ use serde_json::Value;
 
 use lorebay_core::{
     AgentFileName, AgentFileRole, AgentFileSummary, AgentFileText, LinkAddress, LinkAudience,
-    LinkRole, LinkText, NewAgentFile, NewAgentFileLink, NewAgentFileStore, decode_task_id,
-    parse_link_status_at,
+    LinkRole, LinkText, NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewLinkCapture,
+    decode_task_id, parse_link_status_at,
 };
 
 use super::Arguments;
@@ -37,7 +37,7 @@ impl Arguments {
 
     /// The file a start declares; `counted` is the size of the content it came with.
     pub fn new_file(&self, counted: Option<u64>) -> Result<NewAgentFileStore, ToolError> {
-        let mut required = vec!["task_id", "name", "description"];
+        let mut required = vec!["task_id", "name"];
         if counted.is_none() {
             required.push("size");
         }
@@ -54,8 +54,12 @@ impl Arguments {
         };
         let name = AgentFileName::try_from(self.string("name")?)
             .map_err(|error| ToolError::agent_file_text("name", error))?;
-        let description = AgentFileSummary::try_from(self.string("description")?)
+        let description = self
+            .optional_string("description")
+            .map(AgentFileSummary::try_from)
+            .transpose()
             .map_err(|error| ToolError::agent_file_text("description", error))?;
+        let capture = self.optional_bool("capture")?.unwrap_or(false);
         let file = NewAgentFile::builder()
             .role(role)
             .text(
@@ -66,6 +70,7 @@ impl Arguments {
             )
             .file_name(name)
             .summary(description)
+            .capture(capture)
             .build();
         let size = match counted {
             Some(size) => size,
@@ -105,6 +110,7 @@ impl Arguments {
             .transpose()
             .map_err(|error| ToolError::agent_file_text("status_at", error))?;
         let audience = self.link_audience()?;
+        let capture = self.link_capture()?;
         Ok(NewAgentFileLink::builder()
             .address(address)
             .source(source)
@@ -116,7 +122,52 @@ impl Arguments {
             .status(status)
             .status_at(status_at)
             .audience(audience)
+            .capture(capture)
             .build())
+    }
+
+    fn link_capture(&self) -> Result<Option<NewLinkCapture>, ToolError> {
+        let Some(value) = self.values.get("capture") else {
+            return Ok(None);
+        };
+        let Some(object) = value.as_object() else {
+            return Err(ToolError::validation_field(
+                "capture",
+                "invalid",
+                "`capture` must be an object.",
+            ));
+        };
+        let file_id = object
+            .get("file_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                ToolError::validation_field(
+                    "capture.file_id",
+                    "required",
+                    "`capture.file_id` is required.",
+                )
+            })?
+            .to_owned();
+        let taken_at_raw = object
+            .get("taken_at")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                ToolError::validation_field(
+                    "capture.taken_at",
+                    "required",
+                    "`capture.taken_at` is required.",
+                )
+            })?;
+        let taken_at = parse_link_status_at(taken_at_raw)
+            .map_err(|error| ToolError::agent_file_text("capture.taken_at", error))?;
+        Ok(Some(
+            NewLinkCapture::builder()
+                .file_id(file_id)
+                .taken_at(taken_at)
+                .build(),
+        ))
     }
 
     fn optional_link_text(&self, field: &'static str) -> Result<Option<LinkText>, ToolError> {
@@ -236,6 +287,7 @@ const START_FIELDS: &[&str] = &[
     "size",
     "role",
     "text",
+    "capture",
     "content",
     "encoding",
 ];

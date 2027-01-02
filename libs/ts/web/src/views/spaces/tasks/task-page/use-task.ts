@@ -4,9 +4,11 @@ import { personFirstName } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import {
+  allowedRouteHref,
   routeIsVisible,
   viewStateKey,
 } from "../../../../shell/route-navigation";
+import { FrameWebBase } from "../../../../shell/app-frame";
 
 import {
   scrollResultComments,
@@ -21,6 +23,7 @@ import type {
 } from "@lorebay/ui/result-reader";
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -662,18 +665,6 @@ export function useTask(
     props.taskId,
     version,
   );
-  const [detailsOpen, setDetailsShown] = useState(
-    props.initialDetails ?? false,
-  );
-  const initialDetailsKey = props.initialDetails
-    ? (props.focusVerdictId ?? "initial")
-    : undefined;
-  const [seenInitialDetailsKey, setSeenInitialDetailsKey] =
-    useState(initialDetailsKey);
-  if (initialDetailsKey !== seenInitialDetailsKey) {
-    setSeenInitialDetailsKey(initialDetailsKey);
-    if (initialDetailsKey !== undefined) setDetailsShown(true);
-  }
   const [reviewOpen, setReviewOpen] = useState(props.dialog != null);
   const [reviewKey, setReviewKey] = useState(0);
   const [pickedMode, setPickedMode] = useState<{
@@ -709,6 +700,26 @@ export function useTask(
         }
       : sourceComments);
   const phone = props.device === "phone";
+  const linkedCanceledComment =
+    phone && base.kind === "canceled"
+      ? sourceComments?.linkedCommentId
+      : undefined;
+  const initialDetailsKey = props.initialDetails
+    ? (props.focusVerdictId ?? "initial")
+    : linkedCanceledComment;
+  const [detailsOpen, setDetailsShown] = useState(
+    initialDetailsKey !== undefined,
+  );
+  const [seenInitialDetailsKey, setSeenInitialDetailsKey] =
+    useState(initialDetailsKey);
+  if (initialDetailsKey !== seenInitialDetailsKey) {
+    setSeenInitialDetailsKey(initialDetailsKey);
+    if (initialDetailsKey !== undefined) setDetailsShown(true);
+  }
+  const { onDetailsOpenChange } = props;
+  useLayoutEffect(() => {
+    onDetailsOpenChange?.(detailsOpen);
+  }, [detailsOpen, onDetailsOpenChange]);
   useLayoutEffect(() => {
     if (!sourceComments || tab !== "result") return;
     if (handledCommentJump.current === commentJump) return;
@@ -937,6 +948,7 @@ export function useTask(
     terms.payee === approval.payee &&
     terms.period === approval.period &&
     terms.gate === (approval.gate ?? "");
+  const frameBase = useContext(FrameWebBase);
   const canFocusPayment =
     !!focus &&
     !!currentFocus &&
@@ -947,6 +959,20 @@ export function useTask(
     !paymentAccepted &&
     !scopedAnswer &&
     focusState?.state === "pending";
+  const approvalHandoff =
+    !paymentAccepted &&
+    !scopedAnswer &&
+    !canFocusPayment &&
+    approvalFor("approve_request", true) &&
+    isReleased("step_up", props.navigation.released)
+      ? allowedRouteHref(
+          props.webBase ?? frameBase,
+          props.navigation,
+          approval?.stepUpHref,
+          ["request_link", "goal_link", "step_up_link"],
+          { spaceId: props.spaceId },
+        )
+      : undefined;
   const decidedFocus =
     focusMatches &&
     focusState?.state === "decided" &&
@@ -997,6 +1023,7 @@ export function useTask(
       canDirectApprove,
       canDirectDecline,
       canFocusPayment,
+      approvalHandoff,
     );
   if (focusKey !== undefined && request && focusKey !== paymentKey)
     setFocusKey(undefined);
@@ -1531,7 +1558,6 @@ export function useTask(
 
   function showDetails(open: boolean) {
     setDetailsShown(open);
-    props.onDetailsOpenChange?.(open);
   }
 
   function setDetailsOpen(open: boolean) {
@@ -1662,6 +1688,7 @@ export function useTask(
       });
     },
     approvalKey,
+    approvalHandoff,
     canApprovePayment,
     canDeclinePayment,
     decidePayment(operation: TaskApproval["operation"], reason?: string) {

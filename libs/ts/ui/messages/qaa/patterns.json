@@ -12,5 +12,8 @@
   "unsentWords": {
     "notSent": "[qaa] Not sent from this page",
     "dismiss": "[qaa] Dismiss"
+  },
+  "steps": {
+    "progress": "[Step number {step, number} out of {total, number}]"
   }
 }

@@ -19,6 +19,7 @@
 
 .content {
   --figure-surface: var(--dialog-background-color);
+  --dialog-viewport-height: min(100dvh, var(--visual-viewport-height, 100dvh));
 
   display: flex;
   flex-direction: column;
@@ -26,8 +27,7 @@
   width: var(--dialog-width);
   max-width: calc(100% - 2 * var(--space-gutter-phone));
   max-height: calc(
-    min(100dvh, var(--visual-viewport-height, 100dvh)) - 2 *
-      var(--space-gutter-phone)
+    var(--dialog-viewport-height) - 2 * var(--space-gutter-phone)
   );
   overflow: auto;
   overscroll-behavior: contain;
@@ -176,6 +176,10 @@
   flex-direction: column;
 }
 
+.footer[data-sheet]:not([data-measuring]) {
+  flex-direction: column;
+}
+
 .footer[data-stacked] > * {
   inline-size: 100%;
 }
@@ -213,25 +217,16 @@
 /* stylelint-disable-next-line media-feature-name-value-allowed-list -- Dialog height aligns with the approved 600px question breakpoint. */
 @media (width >= 600px) {
   .content[data-presentation="dialog"] {
-    max-height: calc(
-      min(100dvh, var(--visual-viewport-height, 100dvh)) - 2 * var(--space-2xl)
-    );
+    max-height: calc(var(--dialog-viewport-height) - 2 * var(--space-2xl));
   }
 }
 
 .content[data-presentation="sheet"] .close[data-icon-only] {
-  --dialog-close-offset: max(
-    calc(
-      var(--space-sm) - (var(--icon-button-size) - var(--space-icon-sm)) / 2
-    ),
-    var(--dialog-safe-inline-end)
-  );
+  display: none;
+}
 
-  inset-block-start: calc(
-    var(--space-xs) + var(--phone-sheet-grip-height) + var(--space-md) +
-      (1lh - var(--icon-button-size)) / 2
-  );
-  inset-inline-end: var(--dialog-close-offset);
+.content[data-presentation="sheet"] .title {
+  padding-inline-end: 0;
 }
 
 .description[data-overflowing] {
@@ -251,15 +246,6 @@
     width: var(--space-target-touch);
     height: var(--space-target-touch);
     transform: translate(-50%, -50%);
-  }
-
-  .content[data-presentation="sheet"] .close[data-icon-only]::before {
-    inset-inline: auto
-      max(
-        calc((var(--icon-button-size) - var(--space-target-touch)) / 2),
-        calc(var(--dialog-safe-inline-end) - var(--dialog-close-offset))
-      );
-    transform: translateY(-50%);
   }
 
   .trigger {
@@ -311,7 +297,7 @@
   --dialog-section-block: var(--space-md);
 
   max-block-size: calc(
-    min(100dvh, var(--visual-viewport-height, 100dvh)) -
+    var(--dialog-viewport-height) -
       max(var(--space-sm), env(safe-area-inset-top))
   );
   padding-block-start: var(--space-xs);
@@ -326,7 +312,7 @@
 
   inline-size: 100%;
   max-inline-size: 100%;
-  block-size: min(100dvh, var(--visual-viewport-height, 100dvh));
+  block-size: var(--dialog-viewport-height);
   max-block-size: 100dvh;
   border-radius: 0;
   padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
@@ -367,19 +353,6 @@
   > .close[data-icon-only] {
   position: relative;
   inset: auto;
-}
-
-@media (pointer: coarse) {
-  .content:is(
-      [data-layout="divided"],
-      [data-layout="full"]
-    )[data-presentation="sheet"]
-    .header
-    > .close[data-icon-only]::before {
-    inset-inline: auto;
-    left: 50%;
-    transform: translate(-50%, -50%);
-  }
 }
 
 .content:is([data-layout="divided"], [data-layout="full"]) > .body {
@@ -451,7 +424,7 @@
 
 .content[data-layout="form"][data-presentation="sheet"] {
   max-block-size: calc(
-    min(100dvh, var(--visual-viewport-height, 100dvh)) -
+    var(--dialog-viewport-height) -
       max(var(--space-xl), env(safe-area-inset-top))
   );
 }
@@ -468,11 +441,6 @@
 
 .content[data-layout="form"] .close[data-icon-only] {
   position: static;
-}
-
-.content[data-layout="form"][data-presentation="sheet"] .close[data-icon-only] {
-  min-inline-size: var(--space-target-touch);
-  min-block-size: var(--space-target-touch);
 }
 
 /* The padding keeps focus rings unclipped; the margin keeps fields level with the actions. */
@@ -522,16 +490,10 @@
   color: var(--button-secondary-text-color);
 }
 
-/* stylelint-disable-next-line media-feature-name-value-allowed-list -- Touch footer height aligns with the approved 600px question breakpoint. */
-@media (width < 600px) {
-  .footer[data-actions] :is(button, a) {
-    min-block-size: var(--space-2xl);
-  }
-}
-
-.content[data-presentation="sheet"] .footer[data-actions] :is(button, a),
-.footer[data-sheet][data-actions] :is(button, a) {
-  min-block-size: var(--space-2xl);
+.footer[data-actions]:not([data-row], [data-measuring]) :is(button, a) {
+  inline-size: 100%;
+  min-block-size: var(--button-answer-height);
+  border-radius: var(--button-answer-rounded);
 }
 
 /* Long labels or large text can crowd a dialog: nothing shrinks and it scrolls as one. */

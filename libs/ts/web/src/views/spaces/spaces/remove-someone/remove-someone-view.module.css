@@ -12,3 +12,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.previewActions {
+  display: grid;
+  /* A rem minimum stacks the buttons once large text leaves no room for two. */
+  grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
+  gap: var(--space-xs);
+}

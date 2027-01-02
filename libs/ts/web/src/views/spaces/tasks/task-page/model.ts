@@ -257,6 +257,7 @@ export interface Ask {
     goalHref: string;
     gate?: string;
     effect?: string;
+    stepUpHref?: string;
   };
   prompt?: { text: string; button: string; hint: string };
 }

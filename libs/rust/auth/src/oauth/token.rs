@@ -2,8 +2,9 @@ use axum::extract::State;
 use axum::extract::rejection::FormRejection;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::{Form, Json};
+use axum::{Extension, Form, Json};
 use lorebay_core::Tenant;
+use lorebay_http::RequestId;
 use lorebay_types::{Bases, Secret};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -17,6 +18,7 @@ use crate::domain::oauth_token::{
 use crate::domain::person_sign_in::Tokens;
 use crate::domain::resource::resource_target;
 use crate::domain::{authorization_server_metadata, names_document};
+use crate::telemetry::{AuthFlow, record_oauth_result};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -106,14 +108,30 @@ impl TokenRequest {
 
 pub(super) async fn token(
     State(state): State<AuthState>,
+    request_id: Option<Extension<RequestId>>,
     headers: HeaderMap,
     body: Result<Form<TokenRequest>, FormRejection>,
 ) -> Result<Response, OAuthError> {
     let Form(request) =
         body.map_err(|_| OAuthError::InvalidTokenRequest(StatusCode::BAD_REQUEST))?;
-    request.refuse_credentials(&headers)?;
+    let flow = if request.grant_type == super::DEVICE_CODE_GRANT {
+        AuthFlow::DeviceCode
+    } else {
+        AuthFlow::OAuthToken
+    };
+    let result = exchange_tokens(&state, &headers, request).await;
+    record_oauth_result(flow, &result, request_id.as_ref().map(|Extension(id)| id));
+    result
+}
+
+async fn exchange_tokens(
+    state: &AuthState,
+    headers: &HeaderMap,
+    request: TokenRequest,
+) -> Result<Response, OAuthError> {
+    request.refuse_credentials(headers)?;
     let grant = request.validate(&state.bases)?;
-    let tokens = grant_tokens(&state, &state.database, grant).await?;
+    let tokens = grant_tokens(state, &state.database, grant).await?;
     Ok((no_store_headers(), Json(TokenResponse::from(tokens))).into_response())
 }
 

@@ -49,7 +49,7 @@ export const Consequences: Story = {
       title="Leave Rowanfield?"
       description="Admin · joined Mar 3"
       confirmLabel="Leave org"
-      cancelLabel="Stay in Rowanfield"
+      cancelLabel="Cancel"
       pendingLabel="Leaving"
       onConfirm={() => undefined}
       defaultOpen
@@ -79,7 +79,7 @@ function TypedStory({ failOnce = false }: { failOnce?: boolean }) {
         title="Delete Rowanfield for good?"
         description="This happens now and cannot be undone."
         confirmLabel="Delete Rowanfield and its data"
-        cancelLabel="Keep Rowanfield"
+        cancelLabel="Cancel"
         confirmationText="rowanfield"
         pendingLabel="Deleting"
         defaultOpen
@@ -123,7 +123,7 @@ export const OpenOnPhone: Story = {
       title="Leave Pinecrest?"
       description="You lose access to Pinecrest now. What you made there stays, shown as a former member's."
       confirmLabel="Leave Pinecrest"
-      cancelLabel="Stay in Pinecrest"
+      cancelLabel="Cancel"
       pendingLabel="Leaving"
       defaultOpen
       onConfirm={() => undefined}

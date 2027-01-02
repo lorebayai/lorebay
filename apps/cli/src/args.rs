@@ -159,6 +159,17 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, help = "Replace an existing file of the same name")]
         replace: bool,
     },
+    /// Record or update an external link on a task you hold.
+    Link {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Task key, ID, address or short link")]
+        task: String,
+        #[arg(help = "External http or https URL")]
+        url: String,
+        #[command(flatten)]
+        options: FileLinkOptions,
+    },
     /// List one page of a space's files by task, check or entry, or one task's files.
     List {
         #[arg(long, help = SPACE_HELP)]
@@ -222,6 +233,17 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
     },
+    /// Store a file on a task.
+    Upload {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Task key, ID, address or short link")]
+        task: String,
+        #[arg(help = "Path to the file to upload")]
+        path: PathBuf,
+        #[command(flatten)]
+        options: FileUploadOptions,
+    },
     /// Take back your report on a link.
     WithdrawReport {
         #[arg(long, help = "Space containing the file")]
@@ -229,6 +251,56 @@ pub(crate) enum AgentFileCommand {
         #[arg(help = "File key, ID, text reference, address or short link")]
         file: String,
     },
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct FileLinkOptions {
+    #[arg(long, help = "Title of the linked resource")]
+    #[builder(default = None)]
+    pub title: Option<String>,
+    #[arg(long, help = "Short description of the link")]
+    #[builder(default = None)]
+    pub summary: Option<String>,
+    #[arg(long, help = "Where the link lives, such as Google Drive or GitHub")]
+    #[builder(default = None)]
+    pub source: Option<String>,
+    #[arg(long, help = "Kind of source, such as doc, issue or PR")]
+    #[builder(default = None)]
+    pub source_kind: Option<String>,
+    #[arg(long, value_enum, help = "How the link relates to the task")]
+    #[builder(default = None)]
+    pub role: Option<LinkRole>,
+    #[arg(long, help = "Version label or 'live'")]
+    #[builder(default = None)]
+    pub version: Option<String>,
+    #[arg(long, help = "Current status of the linked item")]
+    #[builder(default = None)]
+    pub status: Option<String>,
+    #[arg(long, help = "RFC 3339 time when status was observed")]
+    #[builder(default = None)]
+    pub status_at: Option<String>,
+    #[arg(long, value_enum, help = "Who can open the link")]
+    #[builder(default = None)]
+    pub audience: Option<LinkAudience>,
+    #[arg(
+        long = "person",
+        value_name = "PERSON",
+        requires = "audience",
+        help = "Person with access when --audience is people (repeatable)"
+    )]
+    #[builder(default = Vec::new())]
+    pub person: Vec<String>,
+    #[arg(
+        long,
+        requires = "taken_at",
+        help = "Local file to store as an evidence copy"
+    )]
+    #[builder(default = None)]
+    pub copy: Option<PathBuf>,
+    #[arg(long, requires = "copy", help = "RFC 3339 time the --copy was taken")]
+    #[builder(default = None)]
+    pub taken_at: Option<String>,
 }
 
 #[derive(Args, Clone, Debug, TypedBuilder)]
@@ -244,6 +316,73 @@ pub(crate) struct FileSearchOptions {
     pub limit: Option<u64>,
     #[command(flatten)]
     pub page: Page,
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct FileUploadOptions {
+    #[arg(long, help = "Short description of the file (optional for images)")]
+    #[builder(default = None)]
+    pub description: Option<String>,
+    #[arg(long, value_enum, help = "How the file relates to the task")]
+    #[builder(default = None)]
+    pub role: Option<AgentFileRole>,
+    #[arg(long, help = "Extracted text or transcription for the file")]
+    #[builder(default = None)]
+    pub text: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub(crate) enum AgentFileRole {
+    Requested,
+    Supporting,
+}
+
+impl AgentFileRole {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Requested => "requested",
+            Self::Supporting => "supporting",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub(crate) enum LinkAudience {
+    Org,
+    People,
+    Restricted,
+    Space,
+    Unknown,
+}
+
+impl LinkAudience {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Org => "org",
+            Self::People => "people",
+            Self::Restricted => "restricted",
+            Self::Space => "space",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub(crate) enum LinkRole {
+    Evidence,
+    Produced,
+    Used,
+}
+
+impl LinkRole {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Evidence => "evidence",
+            Self::Produced => "produced",
+            Self::Used => "used",
+        }
+    }
 }
 
 #[derive(Clone, Debug, ValueEnum)]
@@ -284,8 +423,22 @@ pub(crate) enum AuditCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum FeedCommand {
+    /// Mute an agent or a goal in your Feed, Activity, unseen counts and digest.
+    AddMute {
+        #[arg(help = "Agent name or ID, or goal key or ID in --space")]
+        target: String,
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+    },
     /// Read the newest changes in your spaces.
     List(Box<FeedList>),
+    /// List your muted agents and goals, newest first.
+    Mutes(Page),
+    /// Unmute a previously muted agent or goal.
+    RemoveMute {
+        #[arg(help = "Mute ID from `lorebay feed mutes`")]
+        mute: String,
+    },
 }
 
 #[derive(Args, Clone, Debug, TypedBuilder)]
@@ -307,6 +460,9 @@ pub(crate) struct FeedList {
     pub before: Option<String>,
     #[arg(long, help = "Card ID at --before, from the next-page command")]
     pub before_card: Option<String>,
+    #[arg(long, help = "Include changes from muted agents and goals")]
+    #[builder(default = false)]
+    pub include_muted: bool,
 }
 
 #[derive(Clone, Debug, Subcommand)]
@@ -900,7 +1056,7 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: AgentCommand,
     },
-    /// List, show and download task files.
+    /// Upload, link, list, show and download task files.
     #[command(name = "file")]
     AgentFile {
         #[command(subcommand)]
@@ -1529,6 +1685,12 @@ pub(crate) enum MemberCommand {
         role: Role,
         #[arg(long, help = "Confirm making a person a Viewer without prompting")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview when making a member a Viewer"
+        )]
+        confirmation: Option<String>,
     },
     /// List one page of people and their agents.
     List {
@@ -1545,6 +1707,12 @@ pub(crate) enum MemberCommand {
         username: String,
         #[arg(long, help = "Confirm removal without prompting")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
     },
 }
 
@@ -1933,6 +2101,12 @@ pub(crate) enum SpaceCommand {
         space: String,
         #[arg(long, help = "Confirm the archive without a prompt")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
     },
     /// Change a space's name, About line or settings.
     #[command(group(ArgGroup::new("space_changes").required(true).multiple(true).args(["name","about","agent_ok","agent_role","visibility","joining_role","adders"])))]
@@ -2015,6 +2189,12 @@ pub(crate) enum SpaceCommand {
         requests: Option<String>,
         #[arg(long, help = "Confirm after printing the preview")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
     },
     /// List one page of spaces you can find.
     List {

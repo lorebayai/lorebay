@@ -1570,31 +1570,23 @@ async fn mount_space_member_writes(proxy: &Proxy) {
 
 async fn mount_member_delete_mocks(server: &FakeServer, member_path: &str) {
     use wiremock::matchers::body_json;
-    for (confirm, times, status, resp) in [
-        (
-            false,
-            Some(1),
-            422,
-            json!({"code": "validation.failed", "preview": []}),
-        ),
-        (true, Some(1), 200, json!({"outcome": "done"})),
-        (
-            false,
-            Some(1),
-            404,
-            json!({"code": "not_found.generic", "status": 404, "exit_code": 4, "detail": "Not found."}),
-        ),
-        (true, None, 200, json!({"outcome": "done"})),
-    ] {
-        let mock = Mock::given(method("DELETE"))
-            .and(path(member_path))
-            .and(body_json(json!({"confirm": confirm})))
-            .respond_with(ResponseTemplate::new(status).set_body_json(resp));
-        match times {
-            Some(n) => mock.up_to_n_times(n).mount(&server.server).await,
-            None => mock.mount(&server.server).await,
-        }
-    }
+    Mock::given(method("DELETE"))
+        .and(path(member_path))
+        .and(body_json(json!({"confirm": false})))
+        .respond_with(ResponseTemplate::new(422).set_body_json(
+            json!({"code": "validation.failed", "preview": [], "confirmation": "confirm-token"}),
+        ))
+        .up_to_n_times(1)
+        .mount(&server.server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(member_path))
+        .and(body_json(
+            json!({"confirm": true, "confirmation": "confirm-token"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
+        .mount(&server.server)
+        .await;
 }
 
 async fn assert_keyed_space_write(proxy: &Proxy, arguments: &[&str]) {
@@ -1621,19 +1613,40 @@ async fn assert_lost_member_removal_replay(proxy: &Proxy) {
         "team/retry-team",
     ];
     let before = proxy.requests.lock().await.len();
+    let preview = proxy.server.run(&output_args("json", &arguments)).await;
+    assert_eq!(preview.status.code(), Some(2));
+    let problem: Value = serde_json::from_slice(&preview.stderr).unwrap();
+    let confirmation = problem["confirmation"].as_str().unwrap().to_owned();
+    let confirm_arguments = [
+        "member",
+        "remove",
+        "--yes",
+        "--confirmation",
+        confirmation.as_str(),
+        "user-two",
+        "--space",
+        "team/retry-team",
+    ];
     proxy.fault.store(LOSE_MEMBER_REMOVE, Ordering::SeqCst);
-    let lost = proxy.server.run(&output_args("json", &arguments)).await;
+    let lost = proxy
+        .server
+        .run(&output_args("json", &confirm_arguments))
+        .await;
     assert_eq!(lost.status.code(), Some(8));
     assert_eq!(pending_writes(proxy).len(), 1);
-    assert_success(&proxy.server.run(&output_args("json", &arguments)).await);
+    assert_success(
+        &proxy
+            .server
+            .run(&output_args("json", &confirm_arguments))
+            .await,
+    );
     let requests = proxy.requests.lock().await;
-    assert_eq!(requests.len(), before + 4);
+    assert_eq!(requests.len(), before + 3);
     assert_eq!(requests[before]["key"], "");
     assert_eq!(requests[before]["status"], 422);
-    assert_eq!(requests[before + 2]["status"], 404);
-    assert_eq!(requests[before + 1]["key"], requests[before + 3]["key"]);
-    assert_eq!(requests[before + 3]["status"], 200);
-    for (offset, confirm) in [(0, false), (1, true), (2, false), (3, true)] {
+    assert_eq!(requests[before + 1]["key"], requests[before + 2]["key"]);
+    assert_eq!(requests[before + 2]["status"], 200);
+    for (offset, confirm) in [(0, false), (1, true), (2, true)] {
         let req_body: Value =
             serde_json::from_str(requests[before + offset]["body"].as_str().unwrap()).unwrap();
         assert_eq!(req_body["confirm"], confirm);

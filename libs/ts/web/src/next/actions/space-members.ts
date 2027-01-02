@@ -10,6 +10,7 @@ import {
   parseSpaceMemberPreview,
   removeMember,
   spaceRole,
+  type ShownPreview,
   type SpaceMemberPreview,
   type SpaceMemberWrite,
 } from "../../api/space-members";
@@ -22,7 +23,12 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
-import { isConfirmPreviewError, parseConfirmPreview } from "./confirm-preview";
+import {
+  isConfirmPreviewError,
+  isPreviewChangedError,
+  parseConfirmPreview,
+  previewConfirmation,
+} from "./confirm-preview";
 
 const usernameSegment = z
   .string()
@@ -49,6 +55,7 @@ const changeSchema = z.strictObject({
   sponsor: z.uuid().optional(),
   role: spaceRole,
   confirm: z.boolean().optional(),
+  confirmation: z.string().optional(),
   idempotencyKey: z.uuidv7(),
 });
 
@@ -58,6 +65,7 @@ const leaveSchema = z.strictObject({
   goals: z.record(z.string(), z.string()).optional(),
   requests: z.string().optional(),
   confirm: z.literal(true).optional(),
+  confirmation: z.string().optional(),
   idempotencyKey: z.uuidv7(),
 });
 
@@ -66,18 +74,18 @@ const removeSchema = z.strictObject({
   space: liveSlug,
   member: usernameSegment,
   confirm: z.literal(true).optional(),
+  confirmation: z.string().optional(),
   idempotencyKey: z.uuidv7(),
 });
 
+type PreviewAnswer = { kind: "preview" } & SpaceMemberPreview & ShownPreview;
+
 export type MemberChangeAnswer =
-  | ({ kind: "changed" } & SpaceMemberWrite)
-  | ({ kind: "preview" } & SpaceMemberPreview);
+  ({ kind: "changed" } & SpaceMemberWrite) | PreviewAnswer;
 
-export type MemberRemovalAnswer =
-  { kind: "removed" } | ({ kind: "preview" } & SpaceMemberPreview);
+export type MemberRemovalAnswer = { kind: "removed" } | PreviewAnswer;
 
-export type LeaveSpaceAnswer =
-  { kind: "left" } | ({ kind: "preview" } & SpaceMemberPreview);
+export type LeaveSpaceAnswer = { kind: "left" } | PreviewAnswer;
 
 const unavailableMessage = {
   detail: "Lorebay couldn’t get the result of this change. Try again.",
@@ -116,8 +124,16 @@ function formatActionFailure(result: {
   };
 }
 
-function parseMemberPreview(preview: unknown): SpaceMemberPreview {
-  return parseConfirmPreview(preview, parseSpaceMemberPreview);
+/** Rethrows anything but the first preview or a confirmed step's newer one. */
+function previewAnswer(error: unknown, confirm?: boolean): PreviewAnswer {
+  const changed = Boolean(confirm) && isPreviewChangedError(error);
+  if (!changed && (confirm || !isConfirmPreviewError(error))) throw error;
+  return {
+    kind: "preview",
+    ...parseConfirmPreview(error.preview, parseSpaceMemberPreview),
+    confirmation: previewConfirmation(error),
+    changed,
+  };
 }
 
 export async function addMemberAction(
@@ -145,13 +161,7 @@ export async function changeMemberAction(
       const answer = await call(changeMember, payload, { idempotencyKey });
       return { kind: "changed", ...answer };
     } catch (error) {
-      if (payload.confirm || !isConfirmPreviewError(error)) {
-        throw error;
-      }
-      return {
-        kind: "preview",
-        ...parseMemberPreview(error.preview),
-      };
+      return previewAnswer(error, payload.confirm);
     }
   }, unavailableMessage);
   return result.ok ? result : formatActionFailure(result);
@@ -172,6 +182,9 @@ export async function leaveSpaceAction(
           namespace: payload.namespace,
           space: payload.space,
           confirm: payload.confirm ?? false,
+          ...(payload.confirmation
+            ? { confirmation: payload.confirmation }
+            : {}),
           ...(payload.goals ? { goals: payload.goals } : {}),
           ...(payload.requests ? { requests: payload.requests } : {}),
         },
@@ -179,13 +192,7 @@ export async function leaveSpaceAction(
       );
       return { kind: "left" };
     } catch (error) {
-      if (payload.confirm || !isConfirmPreviewError(error)) {
-        throw error;
-      }
-      return {
-        kind: "preview",
-        ...parseMemberPreview(error.preview),
-      };
+      return previewAnswer(error, payload.confirm);
     }
   }, unavailableMessage);
   return result.ok ? result : formatActionFailure(result);
@@ -207,18 +214,15 @@ export async function removeMemberAction(
           space: payload.space,
           member: payload.member,
           confirm: payload.confirm ?? false,
+          ...(payload.confirmation
+            ? { confirmation: payload.confirmation }
+            : {}),
         },
         { idempotencyKey },
       );
       return { kind: "removed" };
     } catch (error) {
-      if (payload.confirm || !isConfirmPreviewError(error)) {
-        throw error;
-      }
-      return {
-        kind: "preview",
-        ...parseMemberPreview(error.preview),
-      };
+      return previewAnswer(error, payload.confirm);
     }
   }, unavailableMessage);
   return result.ok ? result : formatActionFailure(result);

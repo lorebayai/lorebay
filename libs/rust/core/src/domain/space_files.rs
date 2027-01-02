@@ -19,11 +19,12 @@ use super::agent_names::{agent_name, agent_names_for_caller};
 use super::attached_addresses::{AttachedAddress, attached_file_at};
 use super::file_gone::{erased_values_with_by, gone_code, gone_line, tombstone_rank};
 use super::file_scan::classify_file_kind;
+use super::goals::{GoalError, GoalText, current_checks};
 use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key, parse_key};
 use super::knowledge::resolved_display_name;
 use super::knowledge_proposals::{KnowledgeProposalActor, KnowledgeProposalVendor};
-use super::live::{ReadRecord, readable_records};
+use super::live::{ReadRecord, readable_live_goals, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::{PeopleFlags, names_and_former, people_with_former};
 use super::request_decide::live_database_now;
@@ -193,6 +194,16 @@ pub struct FileAttachment {
     pub attached_at: lorebay_http::ApiTime,
 }
 
+#[derive(Clone, Debug, Serialize, utoipa::ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct EvidenceFor {
+    pub goal: AttachmentGoal,
+    pub check: AttachmentCheck,
+    pub wording: GoalText,
+    pub state: String,
+    pub state_line: String,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentFileDetail {
@@ -202,6 +213,9 @@ pub struct AgentFileDetail {
     pub task: Option<FileTaskIdentity>,
     pub attached_to: Option<FileAttachment>,
     pub versions: Vec<FileVersion>,
+    #[builder(default = Vec::new())]
+    #[serde(skip)]
+    pub evidence_for: Vec<EvidenceFor>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -456,8 +470,14 @@ pub async fn read_space_file(
             "get_file",
             CallTarget::Space(at.space),
             async |handle| {
+                let tx = handle.transaction();
                 let file = space_file_at(handle, caller, at).await?;
-                read_file_detail(state, handle.transaction(), caller, &file, version).await
+                let (mut detail, text) =
+                    read_file_detail(state, tx, caller, &file, version).await?;
+                if let FileDetailBody::Live(live) = &mut detail {
+                    live.evidence_for = load_evidence_for(state, tx, caller, &file, live).await?;
+                }
+                Ok::<_, AgentFileError>((detail, text))
             },
         )
         .await?;
@@ -501,26 +521,30 @@ pub(super) async fn space_file_at(
         .ok_or(AgentFileError::NotFound)
 }
 
-pub(super) async fn file_detail(
+pub(super) async fn file_detail_with_capture(
     state: &LibraryState,
     tx: &DatabaseTransaction,
     caller: &Caller,
     file: space_agent_file::Model,
     version: Option<&space_agent_file_version::Model>,
-) -> Result<AgentFileDetail, AgentFileError> {
+) -> Result<(AgentFileDetail, Option<space_agent_file_version::Model>), AgentFileError> {
     let identity = space_identity(
         OperationHandle::Read(tx, &state.settings().catalogs),
         &file.space_id.to_string(),
     )
     .await?;
     if let Some(goal_id) = file.goal_id {
-        return check_file_detail(state, tx, caller, (file, version, identity, goal_id)).await;
+        let detail =
+            check_file_detail(state, tx, caller, (file, version, identity, goal_id)).await?;
+        return Ok((detail, None));
     }
     if file.knowledge_id.is_some() {
         let (attachment, people) =
             super::knowledge_files::load_knowledge_attachment(tx, caller, &file, version).await?;
-        return attached_file_detail((state, tx), (file, version, identity), (attachment, people))
-            .await;
+        let detail =
+            attached_file_detail((state, tx), (file, version, identity), (attachment, people))
+                .await?;
+        return Ok((detail, None));
     }
     let task_id = file.task_id.ok_or(AgentFileError::NotFound)?;
     let task = TaskRepository::builder()
@@ -548,15 +572,20 @@ pub(super) async fn file_detail(
     )?;
     turned_down.mark(id, &mut summary.file);
     reports.mark(id, &mut summary.file);
+    let capture_version = reports.capture_version(id).cloned();
     summary.file.agent_mark = mark;
     mark_former(&mut summary.file, &former);
-    Ok(AgentFileDetail {
-        file: summary,
-        space: identity,
-        task: Some(FileTaskIdentity::from_model(task, state.settings())),
-        attached_to: None,
-        versions,
-    })
+    Ok((
+        AgentFileDetail {
+            file: summary,
+            space: identity,
+            task: Some(FileTaskIdentity::from_model(task, state.settings())),
+            attached_to: None,
+            versions,
+            evidence_for: Vec::new(),
+        },
+        capture_version,
+    ))
 }
 
 async fn check_file_detail(
@@ -599,6 +628,7 @@ async fn attached_file_detail(
         task: None,
         attached_to: Some(attached_to),
         versions,
+        evidence_for: Vec::new(),
     })
 }
 
@@ -2227,6 +2257,120 @@ impl FileVisibility {
                 .version(file.id)
                 .is_some_and(|version| version.completed_at.is_some()))
             && self.tombstone(file).is_none()
+    }
+}
+
+async fn load_evidence_for(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    file: &space_agent_file::Model,
+    live: &AgentFileDetail,
+) -> Result<Vec<EvidenceFor>, AgentFileError> {
+    let version_ids = if file.link_address.is_some() {
+        file.link_capture_version_id
+            .filter(|_| {
+                live.file
+                    .file
+                    .link
+                    .as_ref()
+                    .and_then(|link| link.capture.as_ref())
+                    .is_some()
+            })
+            .into_iter()
+            .collect()
+    } else {
+        AgentFileVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .ids_for_file(file.tenant_id, file.id)
+            .await?
+    };
+    let pairs = GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .evidence_checks_for(file.tenant_id, file.id, &version_ids)
+        .await?;
+    if pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut by_goal: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+    for (goal_id, check_id) in pairs {
+        by_goal.entry(goal_id).or_default().insert(check_id);
+    }
+    let goal_ids: Vec<Uuid> = by_goal.keys().copied().collect();
+    let goals = load_readable_goals(state, tx, caller, file, &goal_ids).await?;
+    build_evidence_entries((state, tx, caller), &live.space.name, goals, &by_goal).await
+}
+
+async fn load_readable_goals(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    file: &space_agent_file::Model,
+    goal_ids: &[Uuid],
+) -> Result<Vec<space_goal::Model>, AgentFileError> {
+    let repo = GoalRepository::builder()
+        .token_space(caller.token_space())
+        .connection(tx)
+        .build();
+    let mut goals = Vec::new();
+    for chunk in unique_uuids(goal_ids).chunks(RESULT_BATCH) {
+        goals.extend(repo.by_ids(chunk).await?);
+    }
+    goals.retain(|goal| goal.tenant_id == file.tenant_id && goal.space_id == file.space_id);
+    if goals.is_empty() {
+        return Ok(Vec::new());
+    }
+    let allowed =
+        readable_live_goals(state.caller_policy(), tx, Some(caller), goals.iter()).await?;
+    goals.retain(|goal| allowed.contains(&goal.id));
+    goals.sort_by_key(|goal| goal.number);
+    Ok(goals)
+}
+
+async fn build_evidence_entries(
+    (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
+    space_name: &str,
+    goals: Vec<space_goal::Model>,
+    by_goal: &HashMap<Uuid, HashSet<Uuid>>,
+) -> Result<Vec<EvidenceFor>, AgentFileError> {
+    let mut entries = Vec::new();
+    // Board::load is single-goal; current_checks loads one goal at a time to match get_goal.
+    for goal in goals {
+        let Some(check_ids) = by_goal.get(&goal.id) else {
+            continue;
+        };
+        let (title, mut checks) = current_checks((tx, state, caller), &goal, space_name)
+            .await
+            .map_err(map_goal_error)?;
+        checks.retain(|(_, check)| check_ids.contains(&check.id));
+        checks.sort_by_key(|(number, _)| *number);
+        let goal_ref = AttachmentGoal {
+            id: goal.id,
+            key: format_key(KeyKind::Goal, goal.number),
+            title,
+        };
+        for (_, check) in checks {
+            entries.push(EvidenceFor {
+                goal: goal_ref.clone(),
+                check: AttachmentCheck {
+                    id: check.id,
+                    key: check.key,
+                },
+                wording: check.wording,
+                state: check.state,
+                state_line: check.state_line,
+            });
+        }
+    }
+    Ok(entries)
+}
+
+fn map_goal_error(error: GoalError) -> AgentFileError {
+    match error {
+        GoalError::Database(err) => AgentFileError::Database(err),
+        other => AgentFileError::Internal(other.into()),
     }
 }
 

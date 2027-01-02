@@ -153,6 +153,7 @@ export function DecisionEvidence({
   sheet,
   skipPayment,
   hideResultName,
+  settled,
 }: {
   request: Request;
   navigation: RouteNavigation;
@@ -162,6 +163,7 @@ export function DecisionEvidence({
   skipPayment?: boolean;
   /** True when the request heading already prints the result's name. */
   hideResultName?: boolean;
+  settled?: boolean;
 }) {
   const t = useTranslations();
   const { number } = useFormats();
@@ -327,21 +329,25 @@ export function DecisionEvidence({
       (request.submittedVersion === undefined
         ? href.replace(/#.*$/u, "") + "#result"
         : requestHref({ ...request, target: { ...target, href } }));
-    const hasVisibleBody = Boolean(
-      !hideResultName ||
-      result.preview ||
-      result.checks ||
-      result.fact ||
-      resultHref,
-    );
-    if (!hasVisibleBody) return sheet?.why;
-    return banded(
+    const hasEvidence = Boolean(result.preview || result.checks || result.fact);
+    if (hideResultName && !hasEvidence && !resultHref) return sheet?.why;
+    const linkOnly = settled && hideResultName && !hasEvidence;
+    const card = (
       <ResultCard
         {...result}
         hideName={hideResultName}
         href={resultHref}
         onNavigate={navigation.onNavigate}
-      />,
+        linkOnly={linkOnly}
+      />
+    );
+    return linkOnly ? (
+      <>
+        {card}
+        {sheet?.why}
+      </>
+    ) : (
+      banded(card)
     );
   }
   return sheet?.why;
@@ -466,16 +472,16 @@ function decisionsFor(
     };
   if (request.kind === "Approval") {
     const values =
-      request.amount && request.payee
+      !request.approval && request.amount && request.payee
         ? t("web.requests.decisionView.amountToPayee", {
             amount: request.amount,
             payee: `\u2068${request.payee}\u2069`,
           })
-        : request.payee
+        : !request.approval && request.payee
           ? t("web.requests.decisionView.toPayee", {
               payee: `\u2068${request.payee}\u2069`,
             })
-          : (request.amount ?? "");
+          : (!request.approval && request.amount) || "";
     const yes = paymentWords?.approve ?? t("web.requests.decisionView.approve");
     return {
       yes,
@@ -487,7 +493,11 @@ function decisionsFor(
         {
           label:
             paymentWords?.decline ??
-            t("web.requests.decisionView.declineEllipsis"),
+            t(
+              request.approval
+                ? "web.requests.decisionView.decline"
+                : "web.requests.decisionView.declineEllipsis",
+            ),
           verb: "Declined",
           form: paymentWords?.reason ?? {
             label: t("web.requests.decisionView.whyDecline"),
@@ -495,8 +505,8 @@ function decisionsFor(
             options: [],
             placeholder: t("web.requests.decisionView.goesBackTo", { asker }),
             submit: t(
-              request.amount
-                ? "web.requests.decisionView.declinePayment"
+              request.approval
+                ? "web.requests.decisionView.decline"
                 : "web.requests.decisionView.declineApproval",
             ),
           },
@@ -652,8 +662,10 @@ export function hasDecisionActions({
   base?: string;
 }) {
   const href = stepUpHandoffHref(base, request, navigation);
-  if (takenOver(request, href)) return Boolean(href);
-  if (request.goalAction === "provide") return isDecisionAllowed("Provided");
+  if (takenOver(request, href) && !request.stepUpScope) return Boolean(href);
+  if (request.goalAction === "provide")
+    return Boolean(href) || isDecisionAllowed("Provided");
+  if (href) return true;
   const decisions = decisionsFor(t, request, presentation === "proposal");
   if (!decisions)
     return (
@@ -662,7 +674,7 @@ export function hasDecisionActions({
       isDecisionAllowed("Declined")
     );
   return (
-    isDecisionAllowed(decisions.verb) ||
+    (!needsStepUp(request) && isDecisionAllowed(decisions.verb)) ||
     decisions.others.some((other) => isDecisionAllowed(other.verb))
   );
 }

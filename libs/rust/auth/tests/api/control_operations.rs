@@ -1,26 +1,34 @@
 use std::collections::HashSet;
+use std::future::ready;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
 use lorebay_auth::{AuthState, delete_account};
 use lorebay_core::{
-    ActorChannel, AgentIdentity, ApproveRequestOutcome, AskControlOperation, Caller, CallerError,
-    DecisionBound, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonRequestContent,
-    PersonRequestError, PersonRequestSource, PersonRequestStatus, RemovalConfirmation,
-    RequestApproval, SpaceRole, SpaceVisibility, TaskState, TaskTitle, TenantKind,
-    WaitingRequestFilters, WriteOperation, add_space_member, approve_request_in_namespace,
-    ask_control_operation, create_space_as_owner, create_task, list_waiting_requests,
-    read_person_request_by_id, read_task, remove_space_member, submit_person_request,
+    ActorChannel, AgentIdentity, AllowAll, ApproveRequestOutcome, AskControlOperation,
+    AskHostRequest, Caller, CallerError, CreateStepUpInput, DecisionBound, HostRequestKind,
+    HostRequestWords, KindDecision, KindDecisionAsk, KindOperation, NewKnowledgeEntry, NewSpace,
+    PageOptions, PersonDetails, PersonRequestContent, PersonRequestError, PersonRequestSource,
+    PersonRequestStatus, Refusal, RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceRole,
+    SpaceVisibility, StepUpTarget, TaskState, TaskTitle, TenantKind, WaitingRequestFilters, Write,
+    WriteOperation, add_space_member, approve_request_in_namespace, ask_control_operation,
+    ask_request, create_space_as_owner, create_step_up, create_task, list_waiting_requests,
+    read_person_request_by_id, read_task, submit_person_request,
 };
 use lorebay_http::PageSizes;
+use lorebay_messages::message;
 use lorebay_types::{Released, Surface};
+use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::account_deletion::seed_goal;
 use super::helpers::{
-    AuthHarness, TestDatabase, auth_json, change_space_member_role, cli_sign_in, resolve_agent,
-    token, with_database,
+    AuthHarness, TestDatabase, auth_json, change_space_member_role, cli_sign_in, messages,
+    resolve_agent, token, with_database,
 };
 use super::named_agents::{
     agent_org, connection, seed_joined_agent, seed_org_admin, set_org_person_role, team_prompt,
@@ -38,6 +46,8 @@ async fn approve_request_withdraws_when_connected_agents_sponsor_is_being_delete
             json!({"agent":id,"sponsor":"bob"}),
         )
         .await?;
+        let person = browser(person);
+        step_up_approval(&auth, &person, &request).await?;
         delete_account(&auth, sponsor).await?;
         let result = approve(&auth, &person, &request).await?;
         assert!(matches!(result, ApproveRequestOutcome::Withdrawn(_)));
@@ -66,6 +76,7 @@ async fn sponsored_with(
     people: &[&str],
 ) -> Result<(AuthHarness, AuthState, Caller, Caller, Uuid, String)> {
     let (harness, auth, parts) = agent_org(db, people).await?;
+    let auth = harness.with_step_up(&auth)?;
     let alice = cli_sign_in(&auth, "alice").await?;
     let bob = cli_sign_in(&auth, "bob").await?;
     let owner = token_caller(&auth, token(&bob)?, "org-a").await?;
@@ -98,6 +109,9 @@ async fn sponsored_with(
 
 fn browser(mut caller: Caller) -> Caller {
     caller.channel = Some(ActorChannel::Web);
+    if caller.person_sign_in_id.is_none() {
+        caller.person_sign_in_id = Some(Uuid::now_v7().to_string());
+    }
     caller
 }
 
@@ -124,18 +138,41 @@ async fn approve(auth: &AuthState, person: &Caller, id: &str) -> Result<ApproveR
 }
 
 /// Approves as a page that read `preview` earlier would.
+async fn step_up_approval(auth: &AuthState, person: &Caller, id: &str) -> Result<()> {
+    let request_id = Uuid::parse_str(id)?;
+    auth.library
+        .run_write(async |write| {
+            create_step_up(
+                write,
+                person,
+                CreateStepUpInput::builder()
+                    .request_id(request_id)
+                    .goal_id(None)
+                    .target(StepUpTarget::Approval)
+                    .build(),
+            )
+            .await
+        })
+        .await?;
+    Ok(())
+}
+
 async fn approve_as_read(
     auth: &AuthState,
     person: &Caller,
     (id, preview): (&str, Option<String>),
 ) -> Result<ApproveRequestOutcome> {
+    let person = browser(person.clone());
+    if auth.library.settings().decision_pages.step_up && Uuid::parse_str(id).is_ok() {
+        let _ = step_up_approval(auth, &person, id).await;
+    }
     let input = RequestApproval {
         preview,
         ..RequestApproval::default()
     };
     Ok(auth
         .library
-        .run_write(async |write| approve_request_in_namespace(write, person, id, input).await)
+        .run_write(async |write| approve_request_in_namespace(write, &person, id, input).await)
         .await?)
 }
 
@@ -232,8 +269,8 @@ async fn read_request_keeps_disconnect_work_lines_from_asking_agent() -> Result<
 async fn read_request_drops_disconnect_work_lines_when_approver_leaves_space() -> Result<()> {
     with_database(async |db| {
         let (auth, owner, [person, _], space, request) = disconnecting_worker(db).await?;
-        let confirmed = RemovalConfirmation::Confirmed;
-        remove_space_member(&auth.library, &owner, &space, "alice", confirmed).await?;
+        super::helpers::remove_space_member_confirmed(&auth.library, &owner, &space, "alice")
+            .await?;
         assert!(!names_work(&auth, &person, &request).await?);
         Ok(())
     })
@@ -244,7 +281,8 @@ async fn read_request_drops_disconnect_work_lines_when_approver_leaves_space() -
 async fn disconnecting_worker(
     db: &TestDatabase,
 ) -> Result<(AuthState, Caller, [Caller; 2], String, String)> {
-    let (_harness, auth, parts) = agent_org(db, &["alice", "bob"]).await?;
+    let (harness, auth, parts) = agent_org(db, &["alice", "bob"]).await?;
+    let auth = harness.with_step_up(&auth)?;
     let alice = cli_sign_in(&auth, "alice").await?;
     let bob = cli_sign_in(&auth, "bob").await?;
     let owner = token_caller(&auth, token(&bob)?, "org-a").await?;
@@ -318,6 +356,8 @@ async fn change_person_role_is_refused_while_account_is_deleted() -> Result<()> 
         let target = token_caller(&auth, token(&bob)?, "org-a").await?;
         let arguments = json!({"person":target.person_id, "role":"admin"});
         let request = ask(&auth, &agent, "change_person", arguments.clone()).await?;
+        let person = browser(person);
+        step_up_approval(&auth, &person, &request).await?;
         delete_account(&auth, account).await?;
         let error = ask(&auth, &agent, "change_person", arguments)
             .await
@@ -578,6 +618,96 @@ async fn approve_request_is_refused_when_role_it_sets_changed_since_read() -> Re
     .await
 }
 
+struct TestOutsideKind;
+
+impl HostRequestKind for TestOutsideKind {
+    fn name(&self) -> &'static str {
+        "test.outside"
+    }
+
+    fn form(&self) -> RequestForm {
+        RequestForm::Approval
+    }
+
+    fn decisions(&self) -> Vec<KindDecision> {
+        vec![KindDecision {
+            operation: KindOperation::Approve,
+            label: message!(messages, "test-approve"),
+            required_parts: Vec::new(),
+        }]
+    }
+
+    fn route<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        ask: &'a RouteAsk,
+    ) -> BoxFuture<'a, Result<Option<Uuid>>> {
+        ready(Ok(Some(ask.sponsor))).boxed()
+    }
+
+    fn check<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, Result<Option<Refusal>>> {
+        ready(Ok(None)).boxed()
+    }
+
+    fn effect<'a>(
+        &'a self,
+        _write: &'a mut Write<'_>,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        ready(Ok(())).boxed()
+    }
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_removal_passes_an_outside_request_not_read() -> Result<()>
+{
+    with_database(async |db| {
+        let (harness, auth, person, agent, _, _) = sponsored(db).await?;
+        let kinds = RequestKinds::from(vec![Arc::new(TestOutsideKind) as Arc<dyn HostRequestKind>]);
+        let auth = harness.with_policy_and_kinds(&auth, Arc::new(AllowAll), kinds)?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let request = ask(
+            &auth,
+            &agent,
+            "remove_person",
+            json!({"person": target.person_id}),
+        )
+        .await?;
+        let preview = read_preview(&auth, &person, &request).await;
+        assert!(preview.is_some());
+        let outside = AskHostRequest {
+            kind: "test.outside".into(),
+            space: None,
+            to: target.person_id.clone(),
+            target: None,
+            words: HostRequestWords::Approval {
+                action: "Allow outside action".into(),
+                values: Vec::new(),
+                meanwhile: None,
+            },
+            task_id: None,
+            blocking: None,
+        };
+        auth.library
+            .run_write(async |write| ask_request(write, &agent, outside).await)
+            .await?;
+        let error = approve_as_read(&auth, &person, (&request, preview))
+            .await
+            .unwrap_err();
+        let refusal = error
+            .downcast_ref::<PersonRequestError>()
+            .context("refusal")?;
+        assert_eq!(refusal.code(), "request.preview_changed");
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 async fn approve_request_changes_original_person_when_stranger_takes_username() -> Result<()> {
     with_database(async |db| {
@@ -690,6 +820,8 @@ async fn approve_request_removes_person_and_ends_their_work() -> Result<()> {
             json!({"person": target.person_id, "name":"Robert"}),
         )
         .await?;
+        step_up_approval(&auth, &person, &repeated).await?;
+        step_up_approval(&auth, &person, &change).await?;
         assert!(matches!(
             approve(&auth, &person, &removal).await?,
             ApproveRequestOutcome::Done(_)

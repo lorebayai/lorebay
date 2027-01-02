@@ -1,14 +1,16 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
 
-use lorebay_storage::covering_tombstones;
+use chrono::{DateTime, FixedOffset};
+use lorebay_storage::{Scope, covering_tombstones};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use serde::Serialize;
 use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_file_stores::{file_scopes, unknown_file};
+use super::agent_file_links::LinkCapture;
+use super::agent_file_stores::{file_scopes, unknown_file, version_scopes};
 use super::agent_files::{agent_file_refs, check_attachment_access, file_person_names};
 use super::agent_names::agent_names_for_caller;
 use super::file_scan::classify_file_kind;
@@ -20,11 +22,14 @@ use super::space_files::{FileVisibility, file_history, file_summary, mark_former
 use super::stored::{require_stored_id, stored_time, wire_time};
 use super::turned_down::TurnedDown;
 use super::{AgentFile, AgentFileError, FileAt, FileTaskIdentity, SpaceFileSummary, SpaceIdentity};
-use crate::entity::{space_agent_file as agent_file, space_task};
+use crate::entity::{
+    space_agent_file as agent_file, space_agent_file_version as version, space_task,
+};
 use crate::events::tombstone_read_error;
 use crate::operation::{OperationAccess, OperationHandle};
 use crate::repository::{
-    AgentArrivalRepository, AgentFileReportRepository, AgentFileRepository, TaskRepository,
+    AgentArrivalRepository, AgentFileReportRepository, AgentFileRepository,
+    AgentFileVersionRepository, TaskRepository,
 };
 use crate::{CallTarget, Caller, LibraryState, Refs, Write, WriteOperation};
 
@@ -48,10 +53,12 @@ pub struct LinkReportOutcome {
     pub task: Option<FileTaskIdentity>,
 }
 
-/// Active broken-link reports loaded in one batch per tenant.
+/// Active broken-link reports and live evidence copies loaded in one batch per tenant.
 #[derive(Default)]
 pub(super) struct LinkReports {
     by_file: HashMap<Uuid, Vec<LinkReport>>,
+    captures: HashMap<Uuid, LinkCapture>,
+    capture_versions: HashMap<Uuid, version::Model>,
 }
 
 impl LinkReports {
@@ -59,54 +66,186 @@ impl LinkReports {
         tx: &impl ConnectionTrait,
         files: &[agent_file::Model],
     ) -> Result<Self, DbErr> {
-        let mut by_tenant: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
-        for file in files {
-            if file.link_address.is_some() {
-                by_tenant.entry(file.tenant_id).or_default().push(file.id);
-            }
-        }
-        if by_tenant.is_empty() {
-            return Ok(Self::default());
-        }
-        let repo = AgentFileReportRepository::builder().connection(tx).build();
-        let mut by_file: HashMap<Uuid, Vec<LinkReport>> = HashMap::new();
-        for (tenant_id, ids) in by_tenant {
-            let rows = repo.for_files(tenant_id, &ids).await?;
-            if rows.is_empty() {
-                continue;
-            }
-            let people_ids: Vec<String> = rows
-                .iter()
-                .map(|row| row.person_id.to_string())
-                .collect::<HashSet<_>>()
-                .into_iter()
-                .collect();
-            let (names, former) = names_and_former(tx, &tenant_id.to_string(), &people_ids).await?;
-            for row in rows {
-                let person_id = row.person_id.to_string();
-                let name = names
-                    .get(&person_id)
-                    .cloned()
-                    .unwrap_or_else(|| "a former member".to_owned());
-                let is_former = former.contains(&person_id);
-                by_file.entry(row.file_id).or_default().push(
-                    LinkReport::builder()
-                        .person_id(person_id)
-                        .name(name)
-                        .former(is_former)
-                        .reported_at(wire_time(row.created_at))
-                        .build(),
-                );
-            }
-        }
-        Ok(Self { by_file })
+        let by_file = load_reports_by_file(tx, files).await?;
+        let (captures, capture_versions) = load_captures_by_file(tx, files).await?;
+        Ok(Self {
+            by_file,
+            captures,
+            capture_versions,
+        })
     }
 
     pub(super) fn mark(&self, file_id: Uuid, file: &mut AgentFile) {
-        if let (Some(link), Some(reports)) = (&mut file.link, self.by_file.get(&file_id)) {
+        let Some(link) = &mut file.link else {
+            return;
+        };
+        if let Some(reports) = self.by_file.get(&file_id) {
             link.reports.clone_from(reports);
         }
+        if let Some(capture) = self.captures.get(&file_id) {
+            link.capture = Some(capture.clone());
+        }
     }
+
+    pub(super) fn capture_version(&self, file_id: Uuid) -> Option<&version::Model> {
+        self.capture_versions.get(&file_id)
+    }
+}
+
+async fn load_reports_by_file(
+    tx: &impl ConnectionTrait,
+    files: &[agent_file::Model],
+) -> Result<HashMap<Uuid, Vec<LinkReport>>, DbErr> {
+    let mut by_tenant: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+    for file in files {
+        if file.link_address.is_some() {
+            by_tenant.entry(file.tenant_id).or_default().push(file.id);
+        }
+    }
+    if by_tenant.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let repo = AgentFileReportRepository::builder().connection(tx).build();
+    let mut by_file: HashMap<Uuid, Vec<LinkReport>> = HashMap::new();
+    for (tenant_id, ids) in by_tenant {
+        let rows = repo.for_files(tenant_id, &ids).await?;
+        if rows.is_empty() {
+            continue;
+        }
+        let people_ids: Vec<String> = rows
+            .iter()
+            .map(|row| row.person_id.to_string())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let (names, former) = names_and_former(tx, &tenant_id.to_string(), &people_ids).await?;
+        for row in rows {
+            let person_id = row.person_id.to_string();
+            let name = names
+                .get(&person_id)
+                .cloned()
+                .unwrap_or_else(|| "a former member".to_owned());
+            let is_former = former.contains(&person_id);
+            by_file.entry(row.file_id).or_default().push(
+                LinkReport::builder()
+                    .person_id(person_id)
+                    .name(name)
+                    .former(is_former)
+                    .reported_at(wire_time(row.created_at))
+                    .build(),
+            );
+        }
+    }
+    Ok(by_file)
+}
+
+type CaptureEntry = (Uuid, Uuid, DateTime<FixedOffset>);
+
+async fn load_captures_by_file(
+    tx: &impl ConnectionTrait,
+    files: &[agent_file::Model],
+) -> Result<(HashMap<Uuid, LinkCapture>, HashMap<Uuid, version::Model>), DbErr> {
+    let mut by_tenant: BTreeMap<Uuid, Vec<CaptureEntry>> = BTreeMap::new();
+    for file in files {
+        if file.link_address.is_some()
+            && let (Some(version_id), Some(taken_at)) =
+                (file.link_capture_version_id, file.link_capture_at)
+        {
+            by_tenant
+                .entry(file.tenant_id)
+                .or_default()
+                .push((file.id, version_id, taken_at));
+        }
+    }
+    if by_tenant.is_empty() {
+        return Ok((HashMap::new(), HashMap::new()));
+    }
+    let mut captures = HashMap::new();
+    let mut capture_versions = HashMap::new();
+    for (tenant_id, entries) in by_tenant {
+        collect_tenant_captures(
+            tx,
+            tenant_id,
+            &entries,
+            &mut captures,
+            &mut capture_versions,
+        )
+        .await?;
+    }
+    Ok((captures, capture_versions))
+}
+
+async fn collect_tenant_captures(
+    tx: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    entries: &[CaptureEntry],
+    captures: &mut HashMap<Uuid, LinkCapture>,
+    capture_versions: &mut HashMap<Uuid, version::Model>,
+) -> Result<(), DbErr> {
+    let version_ids: Vec<Uuid> = entries.iter().map(|(_, vid, _)| *vid).collect();
+    let versions = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .live_in_tenant(tenant_id, &version_ids)
+        .await?;
+    if versions.is_empty() {
+        return Ok(());
+    }
+    let covered = FileVisibility::load_covered(
+        tx,
+        versions
+            .iter()
+            .flat_map(version_scopes)
+            .collect::<HashSet<_>>(),
+    )
+    .await?;
+    let parent_ids: Vec<Uuid> = versions.iter().map(|row| row.file_id).collect();
+    let parents: HashMap<Uuid, agent_file::Model> = AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .in_tenant(tenant_id, &parent_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    let versions_by_id: HashMap<Uuid, version::Model> =
+        versions.into_iter().map(|row| (row.id, row)).collect();
+    for &(link_id, ver_id, taken_at) in entries {
+        if let Some((capture, version)) =
+            build_capture_entry(&versions_by_id, &parents, &covered, (ver_id, taken_at))
+        {
+            captures.insert(link_id, capture);
+            capture_versions.insert(link_id, version);
+        }
+    }
+    Ok(())
+}
+
+fn build_capture_entry(
+    versions_by_id: &HashMap<Uuid, version::Model>,
+    parents: &HashMap<Uuid, agent_file::Model>,
+    covered: &HashMap<Scope, (&'static str, DateTime<FixedOffset>)>,
+    (ver_id, taken_at): (Uuid, DateTime<FixedOffset>),
+) -> Option<(LinkCapture, version::Model)> {
+    let version = versions_by_id.get(&ver_id)?;
+    let parent = parents.get(&version.file_id)?;
+    if FileVisibility::tombstone_at(parent, Some(version), covered).is_some() {
+        return None;
+    }
+    let name = parent.file_name.clone()?;
+    let number = version
+        .version_number
+        .and_then(|n| u64::try_from(n).ok())
+        .filter(|n| *n > 0)?;
+    let capture = LinkCapture::builder()
+        .file_id(parent.id.to_string())
+        .key(format_key(KeyKind::File, parent.number))
+        .name(name.clone())
+        .kind(classify_file_kind(&name).to_owned())
+        .version(number)
+        .taken_at(wire_time(taken_at))
+        .build();
+    Some((capture, version.clone()))
 }
 
 /// Records that the calling person cannot open a link record.

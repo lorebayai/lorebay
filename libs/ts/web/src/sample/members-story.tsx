@@ -579,6 +579,14 @@ function MembersScenario({
         }
       : undefined;
   const removal =
+    (state === "last-owner"
+      ? {
+          agents: [],
+          goals: [],
+          refusal: englishTranslator("web.spaceManage.leave.ownerFirstDetail"),
+          refusalCode: "space.last_owner",
+        }
+      : undefined) ??
     countRemoval ??
     (changing && dialog && "id" in dialog
       ? memberRemoval(
@@ -749,11 +757,13 @@ function MembersScenario({
         ? `${person.name} was removed from ${space.name} by ${receivingLead.name}`
         : reason;
     const departedAt = Date.now();
-    const goalTransfers = removal.goals.flatMap(({ id }) => {
+    // The sheet sends only picks; the rest goes where it showed.
+    const requestRecipient = recipients.requests ?? removal.requests?.defaultId;
+    const goalTransfers = removal.goals.flatMap(({ id, defaultId }) => {
       if (!defaultOwner) return [];
       const alternate = rows.find(
         (row) =>
-          row.id === recipients[id] &&
+          row.id === (recipients[id] ?? defaultId) &&
           row.id !== defaultOwner.id &&
           row.id !== person.id &&
           row.role !== "Viewer" &&
@@ -793,9 +803,7 @@ function MembersScenario({
       if (departing.role === "Owner" && !owner) return prior;
       const canPick =
         change.kind !== "viewer" &&
-        removal.requests?.recipients?.some(
-          ({ id }) => id === recipients.requests,
-        );
+        removal.requests?.recipients?.some(({ id }) => id === requestRecipient);
       const updated = retireAgentWork(
         current,
         departing,
@@ -813,7 +821,7 @@ function MembersScenario({
       const chosen = canPick
         ? current.rows.find(
             ({ id, role, left }) =>
-              id === recipients.requests &&
+              id === requestRecipient &&
               id !== departing.id &&
               !left &&
               role !== "Viewer" &&
@@ -2221,8 +2229,14 @@ export function OrgMembersStory({
                 }),
               );
       const sponsoredAgents = state === "no-agent-tiles" ? [] : sponsored;
+      const signedInRemovalAdmin =
+        id === "elena" &&
+        actorId === id &&
+        (state === "many-effects" || state === "removal-standard");
       const sampleRole =
-        state === "role-saved" && id === "priya" ? "Admin" : role;
+        signedInRemovalAdmin || (state === "role-saved" && id === "priya")
+          ? "Admin"
+          : role;
       const coreRoleId =
         (override ?? sampleRole) === "Admin" ? "admin" : "member";
       return [
@@ -2238,7 +2252,7 @@ export function OrgMembersStory({
           left: removed ? false : null,
           agents: sponsored.length,
           sponsoredAgents,
-          photo: null,
+          photo: who.photo ?? null,
         },
       ];
     },
@@ -2356,9 +2370,12 @@ export function OrgMembersStory({
             }))
         : undefined;
     return {
-      access: transfersPriyaWork
-        ? `${row.name} loses access to ${namespace.name} now; their work stays as a former member’s.`
-        : undefined,
+      access:
+        row.id === viewerId
+          ? `You lose access to ${namespace.name} now; your work stays as a former member’s.`
+          : transfersPriyaWork
+            ? `${row.name} loses access to ${namespace.name} now; their work stays as a former member’s.`
+            : undefined,
       spaceOwners,
       privateSpaceOwners: spaceOwners && { spaces: 1, yours: 1 },
       agents: row.sponsoredAgents.map((agent) => ({
@@ -2737,7 +2754,7 @@ export function OrgMembersStory({
             preview: (target) => {
               const row = targetRecord(target);
               return Promise.resolve(
-                canManage && row
+                (canManage || target.personId === viewerId) && row
                   ? removalImpact(row)
                   : {
                       refusal: "This member is no longer available to remove.",
@@ -2745,7 +2762,10 @@ export function OrgMembersStory({
               );
             },
             confirm: (target) => {
-              if (!canManage || !targetRecord(target))
+              if (
+                (!canManage && target.personId !== viewerId) ||
+                !targetRecord(target)
+              )
                 return Promise.resolve({
                   refusal: "This member is no longer available to remove.",
                 });

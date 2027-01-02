@@ -33,6 +33,7 @@ import {
   type InboxOperation,
   type InboxRequest,
   type NotMe,
+  type RelayedDecisionItem,
 } from "../../api/requests";
 import { matchRoute, routePath } from "../../routes";
 import { isAgentJoinRequest } from "../../tables/request-name";
@@ -242,13 +243,17 @@ function addressedRecord(
   tab: InboxFilters["tab"],
   address?: string,
   linked?: InboxRequest,
+  linkedRelayed?: RelayedDecisionItem,
 ): SelectedRecord | undefined {
   if (!address) return;
   const source =
-    windowItems(data, tab).find(
-      (item) =>
-        "row" in item && (item.row.id === address || item.row.key === address),
-    ) ?? (linked?.id === address ? { row: linked } : undefined);
+    windowItems(data, tab).find((item) =>
+      "row" in item
+        ? item.row.id === address || item.row.key === address
+        : "relayed" in item && item.relayed.id === address,
+    ) ??
+    (linked?.id === address ? { row: linked } : undefined) ??
+    (linkedRelayed?.id === address ? { relayed: linkedRelayed } : undefined);
   if (source)
     return {
       source,
@@ -257,7 +262,8 @@ function addressedRecord(
         section:
           tab === "all"
             ? "all"
-            : "row" in source && source.row.state !== "open"
+            : "relayed" in source ||
+                ("row" in source && source.row.state !== "open")
               ? "resolved"
               : "queue",
       },
@@ -539,6 +545,16 @@ function isDecision(intent: InboxIntent) {
   );
 }
 
+function isRequestDecision(intent: InboxIntent) {
+  return (
+    intent.kind === "decision" &&
+    !intent.undo &&
+    (intent.operation === "answer_request" ||
+      intent.operation === "approve_request" ||
+      intent.operation === "decline_request")
+  );
+}
+
 function decisionTargets(intent: InboxIntent, row: string) {
   if (intent.kind === "not-me") {
     const target = intent.target;
@@ -734,6 +750,8 @@ export function InboxClient({
   permissions,
   webBase,
   addressed,
+  notMe,
+  linkedRelayed,
   linked,
   linkedClosed,
   actions,
@@ -755,6 +773,9 @@ export function InboxClient({
   permissions: ReadonlySet<string>;
   webBase: string;
   addressed?: string;
+  /** The relayed answer the address asks to take back, as its email's Not me does. */
+  notMe?: string;
+  linkedRelayed?: RelayedDecisionItem;
   linked?: InboxRequest;
   linkedClosed?: "stale" | "withdrawn";
   inboxBanner?: ReactNode;
@@ -794,7 +815,13 @@ export function InboxClient({
     matches: true,
   });
   const [selection, select] = useState(() =>
-    addressedRecord(data, filters.tab, addressed, linked),
+    addressedRecord(
+      data,
+      filters.tab,
+      addressed ?? notMe,
+      linked,
+      linkedRelayed,
+    ),
   );
   const [leftClosedAddress, setLeftClosedAddress] = useState<string>();
   const [focus, setFocus] = useState<FocusState>();
@@ -897,7 +924,7 @@ export function InboxClient({
     lostSelectedSpace &&
     selected &&
     "row" in selected &&
-    selected.row.kind === "question" &&
+    (selected.row.kind === "question" || selected.row.kind === "approval") &&
     (selected.row.state === "open" || isClosedCard) &&
     (closedCard?.id !== selected.row.id || closedCard.reason !== "no-access")
   ) {
@@ -953,6 +980,40 @@ export function InboxClient({
     setFocusAttempt((before) => before + 1);
   }
   const detail = stale ? undefined : cachedDetail;
+  const linkedAnswer =
+    detail?.kind === "relayed" && detail.item.id === notMe
+      ? detail.item
+      : undefined;
+  const linkedTakeBack =
+    linkedAnswer?.not_me?.state === "available"
+      ? {
+          subject: {
+            namespaceId: scope.namespaceId,
+            id: linkedAnswer.id,
+            spaceId: linkedAnswer.space.id,
+          },
+          binding: reversalBinding(linkedAnswer.not_me),
+          // A held take-back is sent at once, so it waits for a press here.
+          held:
+            linkedAnswer.not_me.operation === "not_me_request" &&
+            linkedAnswer.not_me.mode === "hold",
+        }
+      : undefined;
+  const [closedQuestion, setClosedQuestion] = useState<string>();
+  const heldQuestion =
+    linkedTakeBack?.held && linkedTakeBack.subject.id !== closedQuestion
+      ? linkedTakeBack
+      : undefined;
+  const previewed = useRef<string>(undefined);
+  const previewLinkedTakeBack = useEffectEvent(() => {
+    if (!linkedTakeBack || linkedTakeBack.held) return;
+    if (previewed.current === linkedTakeBack.subject.id) return;
+    previewed.current = linkedTakeBack.subject.id;
+    void takeBackFromLink(linkedTakeBack);
+  });
+  useEffect(() => {
+    previewLinkedTakeBack();
+  }, [detail]);
 
   function publishWindow(next: typeof windowState) {
     latest.current = next;
@@ -988,6 +1049,14 @@ export function InboxClient({
   }
   const evictRecord = useEffectEvent(evictRow);
 
+  function replaceRequestAddress(id?: string) {
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("request", id);
+    else url.searchParams.delete("request");
+    if (url.href !== window.location.href)
+      window.history.replaceState(null, "", url);
+  }
+
   function pinClosed(
     item: InboxItem,
     reason: ClosedQuestion["reason"],
@@ -1004,6 +1073,7 @@ export function InboxClient({
       },
       source: item,
     });
+    if (reason !== "no-access") replaceRequestAddress(id);
     setClosedCard(closedCardFor(id, reason, asker));
     if (reason === "no-access") {
       for (const entry of acceptedWrites.current)
@@ -1042,7 +1112,12 @@ export function InboxClient({
   }, [closedCard?.id, closedCard?.reason]);
 
   useEffect(() => {
-    if (!currentWindow || !selected || lostSelectedSpace || isClosedCard)
+    if (
+      !currentWindow ||
+      !selected ||
+      lostSelectedSpace ||
+      (isClosedCard && closedCard.reason !== "decided")
+    )
       return;
     let active = true;
     const generation = focusSequence.current;
@@ -1052,7 +1127,8 @@ export function InboxClient({
         : selected;
     const startedOpen =
       "row" in openedItem &&
-      openedItem.row.kind === "question" &&
+      (openedItem.row.kind === "question" ||
+        openedItem.row.kind === "approval") &&
       openedItem.row.state === "open";
     void networkResult(() => focusInbox(scope, readFocus(selected))).then(
       (result) => {
@@ -1061,6 +1137,7 @@ export function InboxClient({
           setFocusError(undefined);
           const now = Date.now();
           if (
+            !isClosedCard &&
             startedOpen &&
             result.value.kind === "request" &&
             result.value.row.id === itemId(selected)
@@ -1070,23 +1147,21 @@ export function InboxClient({
               (entry) =>
                 entry.pending &&
                 entry.row === rowId &&
-                entry.intent.kind === "decision" &&
-                !entry.intent.undo &&
-                (entry.intent.operation === "answer_request" ||
-                  entry.intent.operation === "decline_request"),
+                isRequestDecision(entry.intent),
             );
             if (
               result.value.row.state === "withdrawn" ||
+              result.value.row.state === "stale" ||
               (result.value.row.state === "resolved" &&
                 !pendingOwnAnswer &&
                 !answeredHere.current.has(rowId) &&
                 !heldNotes.lost.has(rowId))
             ) {
               pinClosedCard(
-                selected,
-                result.value.row.state === "withdrawn"
-                  ? "withdrawn"
-                  : "decided",
+                { row: result.value.row },
+                result.value.row.state === "resolved"
+                  ? "decided"
+                  : result.value.row.state,
                 result.value.row.asker.name,
               );
               return;
@@ -1109,6 +1184,7 @@ export function InboxClient({
               }));
           }
         } else {
+          if (isClosedCard) return;
           setFocus(undefined);
           const missing =
             result.code.startsWith("not_found.") ||
@@ -1133,7 +1209,11 @@ export function InboxClient({
             closeRequest(selected.row.id);
             return;
           }
-          if ("row" in selected && selected.row.kind === "question") {
+          if (
+            "row" in selected &&
+            (selected.row.kind === "question" ||
+              selected.row.kind === "approval")
+          ) {
             const reason = closedQuestionReason(result.code);
             if (reason) {
               pinClosedCard(selected, reason, selected.row.asker.name);
@@ -1165,6 +1245,7 @@ export function InboxClient({
     current,
     lostSelectedSpace,
     isClosedCard,
+    closedCard?.reason,
     heldNotes.lost,
     selection,
     selectedId,
@@ -1732,6 +1813,25 @@ export function InboxClient({
     void loadPage(latest.current.data.cursor, setOlder, appendPage);
   }
 
+  async function loadNextWaiting() {
+    const known = new Set(
+      latest.current.data.waiting?.items.map(({ id }) => id),
+    );
+    let cursor = latest.current.data.cursor;
+    while (cursor?.tab === "waiting") {
+      const page = await loadPage(cursor, setOlder, appendPage);
+      if (!page) return;
+      const row = page.waiting?.items.find(
+        (item) =>
+          !(item.hold?.kind === "pick" && item.hold.state === "held") &&
+          !known.has(item.id),
+      );
+      if (row) return row.id;
+      cursor = page.cursor;
+    }
+    return null;
+  }
+
   function loadNewWork() {
     const cursor = latest.current.data.newWorkCursor;
     void loadPage(
@@ -1888,7 +1988,7 @@ export function InboxClient({
           intent.kind === "decision" &&
           !intent.undo &&
           openRow?.id === row &&
-          openRow.kind === "question"
+          (openRow.kind === "question" || openRow.kind === "approval")
             ? closedQuestionReason(response.code)
             : undefined;
         if (reason && openRow && selectedRef.current) {
@@ -1926,16 +2026,34 @@ export function InboxClient({
           void refresh(latest.current.filters);
         return false;
       }
+      const receipt = response === "accepted" ? undefined : response?.value;
+      if (
+        isRequestDecision(intent) &&
+        (response === "accepted" ||
+          (receipt?.kind === "write" && receipt.value.outcome === "done"))
+      ) {
+        answeredHere.current.add(row);
+        setClosedCard((before) =>
+          before?.id === row && before.reason === "decided"
+            ? undefined
+            : before,
+        );
+      }
       acceptedWrites.current.delete(accepted);
       setFailedWrites((previous) =>
         previous.filter((item) => item.accepted !== accepted),
       );
       finishApprovalResume(key);
-      const receipt = response === "accepted" ? undefined : response?.value;
       if (response) accepted.respond(receipt);
       if (!response || (decision && (!receipt || receipt.kind === "write"))) {
         const focused = selectedRef.current;
-        if (response && focused && itemId(focused) === row) rerunFocus();
+        if (response && focused && itemId(focused) === row) {
+          // An accepted Undo leaves the choices as they were; clearing the record loses a quick press.
+          if (intent.kind === "decision" && intent.undo) {
+            focusSequence.current++;
+            setFocusAttempt((before) => before + 1);
+          } else rerunFocus();
+        }
         void refresh(latest.current.filters);
       }
       return Boolean(response);
@@ -2336,8 +2454,6 @@ export function InboxClient({
     await accept(intent, subject.id, (result) => {
       if (result && result.kind !== "write") return;
       if (
-        intent.operation === "answer_request" ||
-        intent.operation === "decline_request" ||
         intent.operation === "approve_knowledge" ||
         intent.operation === "decline_knowledge" ||
         intent.operation === "dismiss_knowledge"
@@ -2386,6 +2502,8 @@ export function InboxClient({
           : {
               verb,
               answer: hold?.kind === "pick" ? hold.option.label : answer,
+              when: activityTime(locale, Date.now(), 0, displayTimeZone).clock,
+              byReader: true,
             };
       if (hold?.kind === "pick") {
         const until = deadlineOf(hold);
@@ -2471,7 +2589,10 @@ export function InboxClient({
             refused: false,
           });
           details?.onRecorded?.();
-        } else applied = terminal;
+        } else {
+          if (intent.operation === "decline_request") details?.onRecorded?.();
+          applied = terminal;
+        }
       }
     });
     return applied;
@@ -2548,6 +2669,22 @@ export function InboxClient({
         }
       },
     );
+  }
+
+  // Only the view's own buttons run in its queue, which reports a thrown send.
+  async function takeBackFromLink({
+    subject,
+    binding,
+  }: NonNullable<typeof linkedTakeBack>) {
+    try {
+      return await reversal(subject, binding, false);
+    } catch {
+      recordError(subject.id, {
+        kind: "key",
+        key: "web.catchUp.inbox.saveFailedRetry",
+      });
+      return false;
+    }
   }
 
   function reversal(
@@ -2719,8 +2856,14 @@ export function InboxClient({
       focusedRequest?.row.id === raw.id ? focusedRequest : undefined,
       reader,
       displayTimeZone,
+      webBase,
     );
-  const outcomeOf = (row: InboxRequest) => resolutionOutcome(t, row, reader);
+  const outcomeOf = (row: InboxRequest) =>
+    resolutionOutcome(t, row, reader, {
+      locale,
+      now: time,
+      timeZone: displayTimeZone,
+    });
   const actualRow = (raw: InboxRequest) =>
     focusedRequest?.row.id === raw.id ? focusedRequest.row : raw;
   const outcomes: Record<string, Outcome | undefined> = {};
@@ -3057,6 +3200,13 @@ export function InboxClient({
     unread.add(focusedActivity.id);
   if (focusedRequest && focusedRequest.row.state !== "open")
     outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
+  else if (
+    isClosedCard &&
+    selected &&
+    "row" in selected &&
+    selected.row.state !== "open"
+  )
+    outcomes[selected.row.id] = outcomeOf(selected.row);
   const receiptTrails = Object.fromEntries(
     [
       ...rows.flatMap((item) => ("row" in item ? [item.row] : [])),
@@ -3207,7 +3357,42 @@ export function InboxClient({
             />
           ),
         }
-      : undefined;
+      : heldQuestion
+        ? {
+            id: heldQuestion.subject.id,
+            content: (
+              <TakeBackDialog
+                effects={[]}
+                phone={phone}
+                pending={sendingPreview}
+                confirmDisabled={
+                  errorRows[heldQuestion.subject.id]?.intent === "not-me"
+                }
+                outcome={
+                  heldNotes.outcome(heldQuestion.subject.id) ??
+                  (!sendingPreview && shownErrors[heldQuestion.subject.id]
+                    ? {
+                        kind: "refused",
+                        message: shownErrors[heldQuestion.subject.id],
+                      }
+                    : undefined)
+                }
+                onConfirm={() => {
+                  setSendingPreview(true);
+                  void takeBackFromLink(heldQuestion).then((sent) => {
+                    setSendingPreview(false);
+                    if (sent !== false)
+                      setClosedQuestion(heldQuestion.subject.id);
+                  });
+                }}
+                onClose={() => {
+                  setClosedQuestion(heldQuestion.subject.id);
+                  clearRefusal(heldQuestion.subject.id);
+                }}
+              />
+            ),
+          }
+        : undefined;
   const writeRetries = failedWrites
     .filter(
       ({ accepted }) =>
@@ -3357,6 +3542,7 @@ export function InboxClient({
       )}
       inboxBanner={combinedBanner}
       linkedClosed={showLinkedNotice ? linkedClosed : undefined}
+      linkedClosedId={showLinkedNotice ? addressed : undefined}
       hasBanner={hasOpenBanner}
       joinWaitsOn={joinWaitsOn}
       emptyCardIsOffer={offer}
@@ -3440,6 +3626,11 @@ export function InboxClient({
       actors={orgActors}
       org={orgActor}
       provenance={focusedRow ? { [focusedRow.id]: focusedProvenance } : empty}
+      inboxPaneDetails={
+        focusedRequest?.paneDetails
+          ? { [focusedRequest.row.id]: focusedRequest.paneDetails }
+          : empty
+      }
       readTime={(minutes) =>
         activityTime(locale, time, minutes, displayTimeZone)
       }
@@ -3456,7 +3647,13 @@ export function InboxClient({
       receipt={shownReceipt}
       closed={closedCard}
       canReadSpace={canReadSpace}
+      onLeaveLinkedClosed={() => {
+        setLeftClosedAddress(addressed);
+        replaceRequestAddress();
+      }}
       onCloseClosed={(id) => {
+        if (new URL(window.location.href).searchParams.get("request") === id)
+          replaceRequestAddress();
         setClosedCard((before) => (before?.id === id ? undefined : before));
         select((before) => (before?.position.id === id ? undefined : before));
         if (selectedRef.current && itemId(selectedRef.current) === id)
@@ -3530,7 +3727,7 @@ export function InboxClient({
       takenBack={takenBackSet}
       decisions={decisions}
       shortcutsEnabled={frame.singleKeyShortcuts}
-      initiallyOpen={Boolean(addressed && selection)}
+      initiallyOpen={Boolean((addressed ?? notMe) && selection)}
       initiallyResolved={query.resolvedFilter === "relayed"}
       older={older}
       onTabChange={(tab) => {
@@ -3563,10 +3760,19 @@ export function InboxClient({
       }}
       viewerId={scope.viewer}
       onSelect={(next) => {
-        const source = rows.find((item) => itemId(item) === next.id);
+        const source =
+          windowItems(latest.current.data, latest.current.filters.tab).find(
+            (item) => itemId(item) === next.id,
+          ) ?? rows.find((item) => itemId(item) === next.id);
         if (!source) return;
         if (showLinkedNotice) setLeftClosedAddress(addressed);
         select({ position: next, source });
+        replaceRequestAddress(
+          "row" in source &&
+            (source.row.kind === "question" || source.row.kind === "approval")
+            ? source.row.id
+            : undefined,
+        );
         // A record that closed with a message may be picked again.
         if (selectedId !== next.id || receipt?.closed) setReceipt(undefined);
         if (selectedId !== next.id) {
@@ -3585,12 +3791,17 @@ export function InboxClient({
       onUndoTakeBack={async (subject, binding) => {
         await reversal(subject, binding, true);
       }}
-      onLeaveOutcome={() => {
+      onLeaveOutcome={(id) => {
+        if (new URL(window.location.href).searchParams.get("request") === id)
+          replaceRequestAddress();
         setReceipt(undefined);
       }}
       onReadChange={mark}
       onMarkAllRead={mark}
       onLoadOlder={loadOlder}
+      onLoadNextWaiting={
+        current.cursor?.tab === "waiting" ? loadNextWaiting : undefined
+      }
       newWorkOlder={
         windowState.matches && (current.newWorkCursor || newOlder === "done")
           ? newOlder

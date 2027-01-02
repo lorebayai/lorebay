@@ -23,6 +23,7 @@ import {
 import {
   cloneElement,
   startTransition,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -108,6 +109,7 @@ import {
 } from "../layouts/moved-address";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import {
+  attachmentKey,
   customFolderPathSegments,
   draftChanges,
   ontoSavedFiles,
@@ -124,6 +126,7 @@ import {
   type RemoveTarget,
 } from "../../views/spaces/knowledge/editor/entry-draft";
 import {
+  EditorWaitingBand,
   EntryConfirmation,
   EntryEditorActions,
   EntryEditorPage,
@@ -169,14 +172,21 @@ import {
   ReviewView,
   type ReviewSelection,
 } from "../../views/spaces/knowledge/review/review-view";
-import { hasCommentEditDraft } from "../../views/spaces/comments/comment-drafts";
+import {
+  KeptDraftOwner,
+  readKeptDraft,
+  useForgetKeptDraft,
+  useKeptDraft,
+} from "../../shell/kept-draft";
 import {
   approveProposalAction,
+  checkDraftVersionAction,
   declineProposalAction,
   dismissProposalAction,
   eraseEntryAction,
   eraseProposalAction,
   eraseVersionAction,
+  type EraseKnowledgePreview,
   withdrawProposalAction,
   editEntryAction,
   moveEntryAction,
@@ -187,6 +197,7 @@ import {
   reviewDateKnowledgeAction,
   upToDateKnowledgeAction,
   writeEntryAction,
+  type DraftVersionCheck,
   type KnowledgeActionAnswer,
   type KnowledgeConflict,
   type LandedEntry,
@@ -257,6 +268,42 @@ type EraseTarget =
       requestKey?: string;
     };
 
+type EraseReview = {
+  target: EraseTarget;
+  scopeKey: string;
+  key: string;
+  preview?: EraseKnowledgePreview | null;
+  generation: number;
+  changed?: boolean;
+  nameMismatch?: boolean;
+};
+
+function sendErase(
+  target: EraseTarget,
+  scope: {
+    namespace: string;
+    space: string;
+    reader: string;
+    idempotencyKey: string;
+  },
+  fields:
+    { confirm: false } | { confirm: true; name: string; confirmation?: string },
+) {
+  const input = { ...scope, ...fields };
+  switch (target.kind) {
+    case "entry":
+      return eraseEntryAction({ ...input, entry: target.entryId });
+    case "version":
+      return eraseVersionAction({
+        ...input,
+        entry: target.entryId,
+        version: target.version,
+      });
+    case "proposal":
+      return eraseProposalAction({ ...input, proposal: target.proposalUuid });
+  }
+}
+
 const emptyDraft: Draft = {
   folder: "",
   name: "",
@@ -264,6 +311,120 @@ const emptyDraft: Draft = {
   body: "",
   rule: false,
 };
+
+type KeptEntryDraft = {
+  name?: string;
+  summary?: string;
+  body?: string;
+  folder?: string;
+  folderPath?: string[];
+  rule?: boolean;
+  reviewBy?: string;
+  removedFileKeys?: string[];
+  replacedRemoved?: { id: string; path?: string };
+  baseVersion: number;
+};
+
+function toKeptEntryDraft(
+  draft: Draft,
+  base: Draft,
+  baseVersion: number,
+  creating: boolean,
+  replacedRemoved?: { id: string; path?: string },
+): KeptEntryDraft {
+  const folderDiffers =
+    draft.folder !== base.folder ||
+    !sameFolderPaths(draft.folderPath, base.folderPath);
+  const keepFolder =
+    folderDiffers || (creating && Boolean(draft.folder.trim()));
+  const currentKeys = new Set((draft.attachments ?? []).map(attachmentKey));
+  const removedFileKeys = (base.attachments ?? [])
+    .map(attachmentKey)
+    .filter((key) => !currentKeys.has(key));
+  return {
+    ...(draft.name.trim() !== base.name.trim() ? { name: draft.name } : {}),
+    ...(draft.summary.trim() !== base.summary.trim()
+      ? { summary: draft.summary }
+      : {}),
+    ...(draft.body !== base.body ? { body: draft.body } : {}),
+    ...(keepFolder
+      ? {
+          folder: draft.folder,
+          ...(draft.folderPath ? { folderPath: [...draft.folderPath] } : {}),
+        }
+      : {}),
+    ...(Boolean(draft.rule) !== Boolean(base.rule)
+      ? { rule: Boolean(draft.rule) }
+      : {}),
+    ...(draft.reviewBy !== base.reviewBy && draft.reviewBy !== undefined
+      ? { reviewBy: draft.reviewBy }
+      : {}),
+    ...(removedFileKeys.length > 0 ? { removedFileKeys } : {}),
+    ...(creating && replacedRemoved
+      ? {
+          replacedRemoved: {
+            id: replacedRemoved.id,
+            ...(replacedRemoved.path !== undefined
+              ? { path: replacedRemoved.path }
+              : {}),
+          },
+        }
+      : {}),
+    baseVersion,
+  };
+}
+
+function applyKeptEntryDraft(base: Draft, stored: KeptEntryDraft): Draft {
+  const removedSet = new Set(stored.removedFileKeys ?? []);
+  const attachments =
+    removedSet.size > 0 && base.attachments
+      ? base.attachments.filter((file) => !removedSet.has(attachmentKey(file)))
+      : base.attachments;
+  return {
+    ...base,
+    ...(stored.name !== undefined ? { name: stored.name } : {}),
+    ...(stored.summary !== undefined ? { summary: stored.summary } : {}),
+    ...(stored.body !== undefined ? { body: stored.body } : {}),
+    ...(stored.folder !== undefined
+      ? { folder: stored.folder, folderPath: stored.folderPath }
+      : {}),
+    ...(stored.rule !== undefined ? { rule: stored.rule } : {}),
+    ...(stored.reviewBy !== undefined ? { reviewBy: stored.reviewBy } : {}),
+    attachments,
+  };
+}
+
+function keptFromSession(session: EditorSession): KeptEntryDraft | undefined {
+  if (session.proposal) return undefined;
+  const draft = { ...session.draft, attachmentFile: undefined };
+  if (!hasDraftChanges(draft, session.base)) return undefined;
+  return toKeptEntryDraft(
+    draft,
+    session.base,
+    session.version,
+    session.creating,
+    session.replacedRemoved,
+  );
+}
+
+function sameKeptDraft(a: KeptEntryDraft, b: KeptEntryDraft): boolean {
+  return (
+    a.baseVersion === b.baseVersion &&
+    a.name === b.name &&
+    a.summary === b.summary &&
+    a.body === b.body &&
+    a.folder === b.folder &&
+    sameFolderPaths(a.folderPath, b.folderPath) &&
+    a.rule === b.rule &&
+    a.reviewBy === b.reviewBy &&
+    a.replacedRemoved?.id === b.replacedRemoved?.id &&
+    a.replacedRemoved?.path === b.replacedRemoved?.path &&
+    (a.removedFileKeys?.length ?? 0) === (b.removedFileKeys?.length ?? 0) &&
+    (a.removedFileKeys ?? []).every(
+      (key, index) => key === b.removedFileKeys?.[index],
+    )
+  );
+}
 
 type EditorSession = {
   creating: boolean;
@@ -369,7 +530,7 @@ type BannerReceipt = {
   removal?: true;
   /** Shown inside the desktop review drawer after erasing a proposal. */
   forProposal?: true;
-  /** Entry ID whose non-last version was just erased (handles concurrent last-version erase). */
+  /** Entry ID to check after refreshing History for a version erasure. */
   versionErasedEntryId?: string;
   /** Goes when the editor closes or the next publish is answered. */
   refusal?: boolean;
@@ -377,6 +538,10 @@ type BannerReceipt = {
 
 // Module state outlives navigation and sign-out, and paths can be reused.
 let pendingReceipt: { target: string; value: BannerReceipt } | undefined;
+
+function keepPendingReceipt(receipt: typeof pendingReceipt) {
+  pendingReceipt = receipt;
+}
 
 function receiptPathKey(target: string): string {
   try {
@@ -597,6 +762,7 @@ export function KnowledgeClient({ address, ...props }: KnowledgeClientProps) {
       key={viewStateKey(
         scene.namespaceId,
         scene.spaceId,
+        props.reader,
         address,
         reviewMode,
         focusedRequestKey,
@@ -843,8 +1009,10 @@ function KnowledgeWorkspace({
     undefined,
   );
   const [removeWrite, setRemoveWrite] = useState<"sending" | "unknown">();
-  const [eraseTarget, setEraseTarget] = useState<EraseTarget | undefined>(
-    undefined,
+  const [eraseReview, setEraseReview] = useState<EraseReview>();
+  const eraseTarget = eraseReview?.target;
+  const [eraseAttempts, setEraseAttempts] = useState(
+    () => new Map<string, { review: EraseReview; name: string }>(),
   );
   const [eraseWrite, setEraseWrite] = useState<"sending" | "unknown">();
   const erasingRef = useRef(false);
@@ -885,7 +1053,7 @@ function KnowledgeWorkspace({
 
   useEffect(() => {
     if (pendingReceipt?.target === currentReceiptTarget) {
-      pendingReceipt = undefined;
+      keepPendingReceipt(undefined);
     }
   }, [currentReceiptTarget, receipt]);
 
@@ -911,8 +1079,110 @@ function KnowledgeWorkspace({
   );
   const editing = editor !== undefined;
   useEffect(() => (editing ? holdMove() : undefined), [editing, holdMove]);
-  const unsaved =
+  const [attachmentOfflineFor, setAttachmentOfflineFor] = useState<string>();
+  const attachmentOffline =
+    attachmentOfflineFor !== undefined &&
+    attachmentOfflineFor === currentEntry?.id;
+  useEffect(() => {
+    if (!attachmentOffline) return;
+    const clear = () => {
+      setAttachmentOfflineFor(undefined);
+    };
+    window.addEventListener("online", clear);
+    return () => {
+      window.removeEventListener("online", clear);
+    };
+  }, [attachmentOffline]);
+  const keptOwner = useContext(KeptDraftOwner);
+  const forgetKeptDraft = useForgetKeptDraft();
+  const baseCheckInFlightRef = useRef(
+    new Map<string, Promise<DraftVersionCheck>>(),
+  );
+  const openEditSeqRef = useRef(0);
+  const activeEntryIdRef = useRef<string | undefined>(
+    resolved.mode === "entry" ? resolved.entry.id : undefined,
+  );
+  useEffect(() => {
+    activeEntryIdRef.current =
+      resolved.mode === "entry" ? resolved.entry.id : undefined;
+  }, [resolved]);
+  const [readerDraftCheck, setReaderDraftCheck] = useState<{
+    key: string;
+    status: "checking" | "ready" | "erased" | "unknown";
+  }>();
+  const [draftCheckAttempt, setDraftCheckAttempt] = useState(0);
+  const newDraftKey = `knowledge:${scene.spaceId}:new`;
+  const entryDraftKey = currentEntry
+    ? `knowledge:${scene.spaceId}:entry:${currentEntry.id}`
+    : undefined;
+  const [savedEntryDraft, setSavedEntryDraft, , entryDraftSaved] = useKeptDraft<
+    KeptEntryDraft | undefined
+  >(entryDraftKey, "draft", undefined);
+  const [savedNewDraft, setSavedNewDraft, , newDraftSaved] = useKeptDraft<
+    KeptEntryDraft | undefined
+  >(newDraftKey, "draft", undefined);
+  const isPersistedDraftKind = editor !== undefined && !editor.proposal;
+  const editingCurrentEntry =
+    isPersistedDraftKind &&
+    !editor.creating &&
+    editor.recordId === currentEntry?.id;
+  const expectedKept = isPersistedDraftKind
+    ? keptFromSession(editor)
+    : undefined;
+  const storedKept = isPersistedDraftKind
+    ? editor.creating
+      ? savedNewDraft
+      : editingCurrentEntry
+        ? savedEntryDraft
+        : undefined
+    : undefined;
+  const activeDraftSaved = isPersistedDraftKind
+    ? editor.creating
+      ? newDraftSaved
+      : editingCurrentEntry
+        ? entryDraftSaved
+        : false
+    : false;
+  const draftDirty =
     editor !== undefined && hasDraftChanges(editor.draft, editor.base);
+  const draftSaved =
+    isPersistedDraftKind &&
+    draftDirty &&
+    editor.draft.attachmentFile === undefined &&
+    !removedEntry &&
+    (editor.creating || !currentEntry?.removed) &&
+    activeDraftSaved &&
+    expectedKept !== undefined &&
+    storedKept !== undefined &&
+    sameKeptDraft(expectedKept, storedKept);
+  const unsaved = draftDirty && !draftSaved;
+  function writeDraftFor(
+    session: EditorSession,
+    next: KeptEntryDraft | undefined,
+  ) {
+    if (session.proposal) return;
+    if (session.creating) {
+      setSavedNewDraft(next);
+      if (next === undefined) forgetKeptDraft(newDraftKey);
+    } else if (session.recordId === currentEntry?.id && entryDraftKey) {
+      setSavedEntryDraft(next);
+      if (next === undefined) forgetKeptDraft(entryDraftKey);
+    } else if (next === undefined) {
+      forgetKeptDraft(`knowledge:${scene.spaceId}:entry:${session.recordId}`);
+    }
+  }
+  function syncDraftFor(session: EditorSession) {
+    writeDraftFor(session, keptFromSession(session));
+  }
+  function clearDraftFor(creating: boolean, recordId: string) {
+    if (creating) {
+      setSavedNewDraft(undefined);
+      forgetKeptDraft(newDraftKey);
+    } else {
+      if (recordId === currentEntry?.id) setSavedEntryDraft(undefined);
+      forgetKeptDraft(`knowledge:${scene.spaceId}:entry:${recordId}`);
+    }
+  }
   const skipUnloadRef = useRef(false);
   const leaveGuardReleaseRef = useRef<(() => void) | undefined>(undefined);
   function releaseLeaveGuard() {
@@ -1165,16 +1435,138 @@ function KnowledgeWorkspace({
       )
     : undefined;
 
+  function draftGoneFromEntry(
+    entry: Extract<typeof resolved, { mode: "entry" }>,
+    stored: KeptEntryDraft,
+  ) {
+    return entry.notKeptVersion?.requested === stored.baseVersion;
+  }
+
+  const checkDraftBase = useCallback(
+    (entryId: string, version: number): Promise<DraftVersionCheck> => {
+      const key = `${entryId}:${String(version)}`;
+      const existing = baseCheckInFlightRef.current.get(key);
+      if (existing) return existing;
+      const promise = checkDraftVersionAction({
+        namespace: scene.namespaceId,
+        space: scene.spaceId,
+        entry: entryId,
+        version,
+      })
+        .then((result): DraftVersionCheck => {
+          if (result.status === "ok" && result.base.id !== entryId) {
+            return { status: "unknown" };
+          }
+          return result;
+        })
+        .catch((): DraftVersionCheck => ({ status: "unknown" }))
+        .finally(() => {
+          baseCheckInFlightRef.current.delete(key);
+        });
+      baseCheckInFlightRef.current.set(key, promise);
+      return promise;
+    },
+    [scene.namespaceId, scene.spaceId],
+  );
+
+  function toDraftFromServerBase(
+    base: Extract<DraftVersionCheck, { status: "ok" }>["base"],
+  ): Draft {
+    return {
+      path: base.path,
+      folder: folderLabel(resolved.root, base.folderPath, rootName),
+      folderPath: [...base.folderPath],
+      name: base.name,
+      summary: base.summary,
+      body: base.body,
+      rule: base.rule,
+      attachments: base.attachments,
+    };
+  }
+
+  const savedDraftEntryId =
+    resolved.mode === "entry" ? resolved.entry.id : undefined;
+  const savedDraftLiveVersion =
+    resolved.mode === "entry" ? (resolved.version ?? 1) : undefined;
+  const savedDraftBaseVersion =
+    resolved.mode === "entry" &&
+    savedEntryDraft &&
+    !draftGoneFromEntry(resolved, savedEntryDraft)
+      ? savedEntryDraft.baseVersion
+      : undefined;
+  const savedDraftOpeningKey =
+    savedDraftEntryId !== undefined &&
+    savedDraftLiveVersion !== undefined &&
+    savedDraftBaseVersion !== undefined &&
+    savedDraftBaseVersion !== savedDraftLiveVersion
+      ? `${savedDraftEntryId}:${String(savedDraftLiveVersion)}:${String(savedDraftBaseVersion)}`
+      : undefined;
+  const readerDraftCheckStatus =
+    savedDraftOpeningKey !== undefined
+      ? readerDraftCheck?.key === savedDraftOpeningKey
+        ? readerDraftCheck.status
+        : "checking"
+      : undefined;
+  const draftCheckFailed =
+    !editor &&
+    savedDraftOpeningKey !== undefined &&
+    savedEntryDraft !== undefined &&
+    readerDraftCheckStatus === "unknown";
+
+  useEffect(() => {
+    if (
+      !savedDraftOpeningKey ||
+      !savedDraftEntryId ||
+      savedDraftBaseVersion === undefined
+    )
+      return;
+    let cancelled = false;
+    void checkDraftBase(savedDraftEntryId, savedDraftBaseVersion).then(
+      (result) => {
+        if (cancelled) return;
+        if (result.status === "erased") {
+          setSavedEntryDraft(undefined);
+          forgetKeptDraft(
+            `knowledge:${scene.spaceId}:entry:${savedDraftEntryId}`,
+          );
+          setReaderDraftCheck({ key: savedDraftOpeningKey, status: "erased" });
+          return;
+        }
+        setReaderDraftCheck({
+          key: savedDraftOpeningKey,
+          status: result.status === "ok" ? "ready" : "unknown",
+        });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    checkDraftBase,
+    draftCheckAttempt,
+    forgetKeptDraft,
+    savedDraftOpeningKey,
+    savedDraftEntryId,
+    savedDraftBaseVersion,
+    scene.spaceId,
+    setSavedEntryDraft,
+  ]);
+
   function openCreateEditor(namesFolder = false) {
     if (!canWrite) return;
     const base: Draft = {
-      folder: folderLabel(resolved.root, resolved.path, rootName),
-      folderPath: [...resolved.path],
+      folder:
+        resolved.path.length > 0
+          ? folderLabel(resolved.root, resolved.path, rootName)
+          : "",
+      folderPath: resolved.path.length > 0 ? [...resolved.path] : undefined,
       name: "",
       summary: "",
       body: "",
       rule: false,
     };
+    const stored = readKeptDraft(keptOwner, newDraftKey, "draft") as
+      KeptEntryDraft | undefined;
     setDialog(undefined);
     setEditor({
       creating: true,
@@ -1182,7 +1574,41 @@ function KnowledgeWorkspace({
       recordId: "new",
       version: 1,
       base,
-      draft: base,
+      draft: stored ? applyKeptEntryDraft(base, stored) : base,
+      replacedRemoved: stored?.replacedRemoved,
+    });
+  }
+
+  function finishOpenEditEditor(
+    entry: Extract<typeof resolved, { mode: "entry" }>,
+    stored: KeptEntryDraft | undefined,
+    serverBase:
+      Extract<DraftVersionCheck, { status: "ok" }>["base"] | undefined,
+  ) {
+    const livePath = [...entry.path, entry.entry.slug ?? entry.entry.id].join(
+      "/",
+    );
+    const liveBase: Draft = {
+      path: livePath,
+      folder: folderLabel(entry.root, entry.path, rootName),
+      folderPath: [...entry.path],
+      name: entry.entry.name,
+      summary: entry.entry.summary,
+      body: entry.entry.body,
+      rule: Boolean(entry.entry.rule),
+      attachments: entry.entry.attachments,
+    };
+    const base =
+      stored && serverBase ? toDraftFromServerBase(serverBase) : liveBase;
+    setDialog(undefined);
+    // Keep stored.baseVersion and its original server base so submission sends only user edits.
+    setEditor({
+      creating: false,
+      recordId: entry.entry.id,
+      recordKey: entry.key,
+      version: stored?.baseVersion ?? entry.version ?? 1,
+      base,
+      draft: stored ? applyKeptEntryDraft(base, stored) : liveBase,
     });
   }
 
@@ -1194,27 +1620,45 @@ function KnowledgeWorkspace({
       resolved.entry.proposed
     )
       return;
-    const base: Draft = {
-      path: [...resolved.path, resolved.entry.slug ?? resolved.entry.id].join(
-        "/",
-      ),
-      folder: folderLabel(resolved.root, resolved.path, rootName),
-      folderPath: [...resolved.path],
-      name: resolved.entry.name,
-      summary: resolved.entry.summary,
-      body: resolved.entry.body,
-      rule: Boolean(resolved.entry.rule),
-      attachments: resolved.entry.attachments,
-    };
-    setDialog(undefined);
-    setEditor({
-      creating: false,
-      recordId: resolved.entry.id,
-      recordKey: resolved.key,
-      version: resolved.version ?? 1,
-      base,
-      draft: base,
-    });
+    const entryKey = `knowledge:${scene.spaceId}:entry:${resolved.entry.id}`;
+    const stored = readKeptDraft(keptOwner, entryKey, "draft") as
+      KeptEntryDraft | undefined;
+    if (stored && draftGoneFromEntry(resolved, stored)) {
+      clearDraftFor(false, resolved.entry.id);
+      finishOpenEditEditor(resolved, undefined, undefined);
+      return;
+    }
+    const liveVersion = resolved.version ?? 1;
+    if (stored && stored.baseVersion !== liveVersion) {
+      const snapshot = resolved;
+      const openingKey = `${snapshot.entry.id}:${String(liveVersion)}:${String(stored.baseVersion)}`;
+      const seq = ++openEditSeqRef.current;
+      void checkDraftBase(snapshot.entry.id, stored.baseVersion).then(
+        (result) => {
+          if (
+            openEditSeqRef.current !== seq ||
+            activeEntryIdRef.current !== snapshot.entry.id ||
+            latestEditorRef.current !== undefined
+          ) {
+            return;
+          }
+          if (result.status === "erased") {
+            clearDraftFor(false, snapshot.entry.id);
+            setReaderDraftCheck({ key: openingKey, status: "erased" });
+            finishOpenEditEditor(snapshot, undefined, undefined);
+            return;
+          }
+          if (result.status === "ok") {
+            setReaderDraftCheck({ key: openingKey, status: "ready" });
+            finishOpenEditEditor(snapshot, stored, result.base);
+            return;
+          }
+          setReaderDraftCheck({ key: openingKey, status: "unknown" });
+        },
+      );
+      return;
+    }
+    finishOpenEditEditor(resolved, stored, undefined);
   }
 
   const signInHref = (href?: string) =>
@@ -1270,6 +1714,12 @@ function KnowledgeWorkspace({
       resolved.entry.proposed
     )
       return;
+    if (
+      savedDraftOpeningKey &&
+      readerDraftCheckStatus !== "ready" &&
+      readerDraftCheckStatus !== "erased"
+    )
+      return;
     autoEditedRef.current = true;
     openEditRef.current();
     const url = new URL(window.location.href);
@@ -1281,7 +1731,14 @@ function KnowledgeWorkspace({
         url.pathname + url.search + url.hash,
       );
     }
-  }, [canEditHere, editor, resolved, startEditing]);
+  }, [
+    canEditHere,
+    editor,
+    readerDraftCheckStatus,
+    resolved,
+    savedDraftOpeningKey,
+    startEditing,
+  ]);
 
   function idempotencyKeyFor(marker: string, part = "key"): string {
     if (attemptRef.current?.marker !== marker) {
@@ -1348,7 +1805,7 @@ function KnowledgeWorkspace({
     : undefined;
 
   function navigateToLocation(next: Location) {
-    pendingReceipt = undefined;
+    keepPendingReceipt(undefined);
     const sameTarget =
       next.path.join("/") === resolved.path.join("/") &&
       next.entryId === currentEntry?.id;
@@ -1384,7 +1841,7 @@ function KnowledgeWorkspace({
 
   function handleLocation(next: Location) {
     if (publishingRef.current) return;
-    if (editor && hasDraftChanges(editor.draft, editor.base)) {
+    if (unsaved) {
       setPendingLeave(next);
       setDialog("discard");
       return;
@@ -1392,10 +1849,44 @@ function KnowledgeWorkspace({
     navigateToLocation(next);
   }
 
+  function handleQuery(next: string) {
+    if (editor && next.trim()) {
+      if (publishingRef.current) return;
+      const run = () => {
+        onQuery(next);
+      };
+      if (unsaved) {
+        setPendingLeave({ href: currentUrlPath, proceed: run });
+        setDialog("discard");
+        return;
+      }
+      leaveEditorFor(run);
+      return;
+    }
+    onQuery(next);
+  }
+
   function handleAction(action: string) {
     if (publishingRef.current) return;
     if (action === "/new-entry" || action === "/new-folder") {
-      openCreateEditor(action === "/new-folder");
+      const namesFolder = action === "/new-folder";
+      if (editor) {
+        if (unsaved) {
+          setPendingLeave({
+            href: currentUrlPath,
+            proceed: () => {
+              openCreateEditor(namesFolder);
+            },
+          });
+          setDialog("discard");
+          return;
+        }
+        leaveEditorFor(() => {
+          openCreateEditor(namesFolder);
+        });
+        return;
+      }
+      openCreateEditor(namesFolder);
       return;
     }
     if (action === "/edit") {
@@ -1419,13 +1910,11 @@ function KnowledgeWorkspace({
       !currentEntry.proposed &&
       !gone
     ) {
-      setEraseTarget({
+      openErase("erase", {
         kind: "entry",
         entryId: currentEntry.id,
         name: currentEntry.name,
       });
-      setEraseWrite(undefined);
-      setDialog("erase");
       return;
     }
     if (action === "/review") {
@@ -1469,7 +1958,6 @@ function KnowledgeWorkspace({
       );
       return;
     }
-    // A client push would open the file in a side panel that leaves Knowledge no width.
     const file = allowedRouteHref(
       webBase,
       scene.navigation,
@@ -1477,40 +1965,29 @@ function KnowledgeWorkspace({
       ["file", "file_link"],
       { spaceId: scene.spaceId },
     );
-    if (file && hasCommentEditDraft()) {
-      const proceed = () => {
-        window.location.assign(file);
-      };
-      setPendingLeave({ href: file, proceed });
-      setDialog("discard");
-    } else if (file) window.location.assign(file);
+    if (!file) return;
+    if (offline || isBrowserOffline()) {
+      setAttachmentOfflineFor(currentEntry?.id);
+      return;
+    }
+    window.open(file, "_blank", "noopener");
   }
 
-  const inlineConfirmation =
-    !phone && (dialog === "publish" || dialog === "restore");
-  const editorActionsProps = editor && {
-    phone,
-    formId,
-    spaceName,
-    base: editor.base,
-    draft: editor.draft,
-    contributor: contributor && !editor.proposal,
-    restriction: blocked ?? impact.restriction,
-    ...(editor.proposal && {
-      submitLabel: t("web.library.confirm.reviewEdits"),
-      allowUnchanged: editor.proposal.edited,
-    }),
-    conflict: Boolean(conflict || revisedRead),
-    removed: Boolean(removedEntry),
-    onClose: (dirty: boolean) => {
-      if (sendingPublish) return;
-      if (editor.cancelHref) leaveWithConfirm(editor.cancelHref);
-      else if (dirty) setDialog("discard");
-      else {
-        setEditor(undefined);
-      }
-    },
-  };
+  function closeEditor(dirty: boolean) {
+    if (!editor || sendingPublish) return;
+    if (editor.cancelHref) {
+      leaveWithConfirm(editor.cancelHref);
+      return;
+    }
+    if (dirty && !draftSaved) {
+      setDialog("discard");
+      return;
+    }
+    void leaveBackStep().then(() => {
+      releaseLeaveGuard();
+      setEditor(undefined);
+    });
+  }
   const historySelection =
     resolved.mode === "history"
       ? resolved.versions.find((item) => item.n === resolved.selected)
@@ -1529,15 +2006,12 @@ function KnowledgeWorkspace({
   const confirmationDraft: Draft | undefined =
     editor?.draft ?? historySelection?.draft ?? confirmationBaseDraft;
 
-  function focusConfirmTrigger(kind: "publish" | "restore" | "not-me") {
-    const takeBack = kind === "not-me";
-    if (!takeBack && !inlineConfirmation) return;
-    const selector = takeBack
-      ? `button[data-confirm="${kind}"]:not(:disabled)`
-      : `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`;
+  function focusNotMeTrigger() {
     requestAnimationFrame(() => {
       document
-        .querySelector<HTMLButtonElement>(selector)
+        .querySelector<HTMLButtonElement>(
+          `button[data-confirm="not-me"]:not(:disabled)`,
+        )
         ?.focus({ preventScroll: true });
     });
   }
@@ -1591,15 +2065,15 @@ function KnowledgeWorkspace({
     entryId: string | undefined,
   ) {
     if (!next) {
-      pendingReceipt = undefined;
+      keepPendingReceipt(undefined);
       return;
     }
     const target = receiptTarget(targetHref, entryId);
     if (target === currentReceiptTarget) {
-      pendingReceipt = undefined;
+      keepPendingReceipt(undefined);
       setReceipt(next);
     } else {
-      pendingReceipt = { target, value: next };
+      keepPendingReceipt({ target, value: next });
     }
   }
 
@@ -1979,10 +2453,10 @@ function KnowledgeWorkspace({
         );
         const message = failure?.message ?? notMeMessages.unavailable;
         if (result.code !== "unavailable") {
-          pendingReceipt = {
+          keepPendingReceipt({
             target: currentReceiptTarget,
             value: { tone: "warning", title: message },
-          };
+          });
         }
         return message;
       }
@@ -2061,10 +2535,10 @@ function KnowledgeWorkspace({
         const message = refusalText(t, result) ?? notMeMessages.unavailable;
         attemptRef.current = undefined;
         setTakeBackDialog(undefined);
-        pendingReceipt = {
+        keepPendingReceipt({
           target: currentReceiptTarget,
           value: { tone: "warning", title: message },
-        };
+        });
         setReceipt({ tone: "warning", title: message });
         router.refresh();
         return;
@@ -2091,10 +2565,10 @@ function KnowledgeWorkspace({
         }
         attemptRef.current = undefined;
         setTakeBackDialog(undefined);
-        pendingReceipt = {
+        keepPendingReceipt({
           target: currentReceiptTarget,
           value: { tone: "warning", title: notMeMessages.previewChanged },
-        };
+        });
         setReceipt({ tone: "warning", title: notMeMessages.previewChanged });
         router.refresh();
         return;
@@ -2161,13 +2635,11 @@ function KnowledgeWorkspace({
     if (next === "erase") {
       if (!hasEraseAuthority || !currentEntry || currentEntry.proposed || gone)
         return;
-      setEraseTarget({
+      openErase("erase", {
         kind: "entry",
         entryId: currentEntry.id,
         name: currentEntry.name,
       });
-      setEraseWrite(undefined);
-      setDialog("erase");
       return;
     }
     if (next === "erase-version") {
@@ -2180,17 +2652,63 @@ function KnowledgeWorkspace({
       ) {
         return;
       }
-      setEraseTarget({
+      openErase("erase-version", {
         kind: "version",
         entryId: currentEntry.id,
         version: historySelection.n,
         name: currentEntry.name,
       });
-      setEraseWrite(undefined);
-      setDialog("erase-version");
       return;
     }
     setDialog(next);
+  }
+
+  function openErase(next: EntryDialog, target: EraseTarget) {
+    if (sendingErase) return;
+    const scopeKey = viewStateKey(
+      reader,
+      scene.namespaceId,
+      scene.spaceId,
+      target.kind,
+      target.kind === "proposal" ? target.proposalUuid : target.entryId,
+      target.kind === "version" ? target.version : undefined,
+    );
+    const attempt = eraseAttempts.get(scopeKey);
+    const review = attempt?.review ?? {
+      target,
+      scopeKey,
+      key: newIdempotencyKey(),
+      generation: 0,
+    };
+    setEraseReview(review);
+    setEraseWrite(attempt ? "unknown" : undefined);
+    setDialog(next);
+    if (attempt) return;
+
+    function showPreview(preview: EraseKnowledgePreview | null) {
+      setEraseReview((current) =>
+        current?.key === review.key ? { ...current, preview } : current,
+      );
+    }
+    void sendErase(
+      target,
+      {
+        namespace: scene.namespaceId,
+        space: scene.spaceId,
+        reader,
+        idempotencyKey: newIdempotencyKey(),
+      },
+      { confirm: false },
+    ).then(
+      (result) => {
+        showPreview(
+          result.ok && result.value.outcome === "preview" ? result.value : null,
+        );
+      },
+      () => {
+        showPreview(null);
+      },
+    );
   }
 
   function openProposalErase(
@@ -2199,9 +2717,12 @@ function KnowledgeWorkspace({
     requestKey?: string,
   ) {
     if (!hasEraseAuthority) return;
-    setEraseTarget({ kind: "proposal", proposalUuid, name, requestKey });
-    setEraseWrite(undefined);
-    setDialog("erase-proposal");
+    openErase("erase-proposal", {
+      kind: "proposal",
+      proposalUuid,
+      name,
+      requestKey,
+    });
   }
 
   function proposalEraseAction(proposal: ReviewProposal) {
@@ -2353,6 +2874,38 @@ function KnowledgeWorkspace({
     }
   }
 
+  function applyKeepAsNew() {
+    const current = latestEditorRef.current;
+    if (!current) return;
+    const base: Draft = {
+      folder: current.draft.folder,
+      folderPath: current.draft.folderPath,
+      name: "",
+      summary: "",
+      body: "",
+      rule: false,
+    };
+    const nextSession: EditorSession = {
+      creating: true,
+      recordId: "new",
+      version: 1,
+      base,
+      draft: {
+        ...current.draft,
+        rule: false,
+        attachments: undefined,
+      },
+      replacedRemoved: {
+        id: current.recordId,
+        path: current.base.path,
+      },
+    };
+    setEditor(nextSession);
+    syncDraftFor(nextSession);
+    attemptRef.current = undefined;
+    setUnansweredMarker(undefined);
+  }
+
   const isErasing =
     dialog === "erase" ||
     dialog === "erase-version" ||
@@ -2362,6 +2915,7 @@ function KnowledgeWorkspace({
     dialog &&
     ((isErasing && eraseTarget) ||
       dialog === "discard" ||
+      dialog === "replace-new-draft" ||
       ((editor ||
         dialog === "restore" ||
         (dialog === "remove" && removeTarget)) &&
@@ -2404,12 +2958,31 @@ function KnowledgeWorkspace({
         }
         dialog={dialog}
         canErase={hasEraseAuthority}
+        erasePreview={
+          isErasing && eraseReview
+            ? {
+                scopeKey: eraseReview.scopeKey,
+                generation: eraseReview.generation,
+                loading: eraseReview.preview === undefined,
+                items: eraseReview.preview?.items,
+                changed: eraseReview.changed,
+                nameMismatch: eraseReview.nameMismatch,
+              }
+            : undefined
+        }
         emailOffered={emailOffered}
         onlyVersion={liveOnlyVersion}
         entryRemoved={Boolean(currentEntry?.removed)}
         waitingChanges={waitingChanges?.count}
         waitingAuthors={waitingChanges?.authors}
-        disabled={isErasing ? false : !canWrite && dialog !== "discard"}
+        replaceDraftTitle={savedNewDraft?.name?.trim() || undefined}
+        disabled={
+          isErasing
+            ? false
+            : !canWrite &&
+              dialog !== "discard" &&
+              dialog !== "replace-new-draft"
+        }
         spaceName={spaceName}
         creating={editor?.creating}
         entryLinks={entryLinks}
@@ -2497,20 +3070,24 @@ function KnowledgeWorkspace({
           setDialog(undefined);
           setRemoveTarget(undefined);
           setRemoveWrite(undefined);
-          setEraseTarget(undefined);
+          setEraseReview(undefined);
           setEraseWrite(undefined);
           setPendingLeave(undefined);
           if (dialog === "publish") {
             setPublishOutcome(undefined);
             setPublishProposalKey(undefined);
-            focusConfirmTrigger("publish");
-          }
-          if (dialog === "restore") {
-            focusConfirmTrigger("restore");
           }
         }}
-        onConfirm={async () => {
+        onConfirm={async (_, { confirmationName }) => {
+          if (dialog === "replace-new-draft") {
+            applyKeepAsNew();
+            setDialog(undefined);
+            return undefined;
+          }
           if (dialog === "discard") {
+            if (editor && !editor.proposal) {
+              clearDraftFor(editor.creating, editor.recordId);
+            }
             await leaveBackStep(pendingLeave === undefined);
             const nextLeave = pendingLeave;
             setPendingLeave(undefined);
@@ -2521,7 +3098,7 @@ function KnowledgeWorkspace({
             releaseLeaveGuard();
             if (nextLeave) {
               if ("href" in nextLeave) {
-                pendingReceipt = undefined;
+                keepPendingReceipt(undefined);
                 skipUnloadRef.current = true;
                 setLeaving("away");
                 if (nextLeave.proceed) nextLeave.proceed();
@@ -2534,48 +3111,54 @@ function KnowledgeWorkspace({
           }
 
           if (isErasing) {
-            if (!eraseTarget || !hasEraseAuthority || erasingRef.current)
+            if (
+              !eraseReview ||
+              eraseReview.preview === undefined ||
+              confirmationName === undefined ||
+              !hasEraseAuthority ||
+              erasingRef.current
+            )
               return undefined;
-            const targetKey =
-              eraseTarget.kind === "entry"
-                ? `erase|entry|${eraseTarget.entryId}|${eraseTarget.name}`
-                : eraseTarget.kind === "version"
-                  ? `erase|version|${eraseTarget.entryId}|${String(eraseTarget.version)}|${eraseTarget.name}`
-                  : `erase|proposal|${eraseTarget.proposalUuid}|${eraseTarget.name}`;
-            const key = idempotencyKeyFor(targetKey);
-            const unconfirmed = eraseWrite === "unknown";
-            const attempt = attemptRef.current;
+            const { target: eraseTarget, scopeKey, key, preview } = eraseReview;
+            const held = eraseAttempts.get(scopeKey);
+            const name = held?.name ?? confirmationName;
+            const holdAttempt = () => {
+              setEraseAttempts((attempts) =>
+                new Map(attempts).set(scopeKey, { review: eraseReview, name }),
+              );
+            };
+            const clearAttempt = () => {
+              setEraseAttempts((attempts) => {
+                if (!attempts.has(scopeKey)) return attempts;
+                const remaining = new Map(attempts);
+                remaining.delete(scopeKey);
+                return remaining;
+              });
+            };
             erasingRef.current = true;
             setEraseWrite("sending");
             try {
-              const result =
-                eraseTarget.kind === "entry"
-                  ? await eraseEntryAction({
-                      namespace: scene.namespaceId,
-                      space: scene.spaceId,
-                      entry: eraseTarget.entryId,
-                      reader,
-                      name: eraseTarget.name,
-                      idempotencyKey: key,
-                    })
-                  : eraseTarget.kind === "version"
-                    ? await eraseVersionAction({
-                        namespace: scene.namespaceId,
-                        space: scene.spaceId,
-                        entry: eraseTarget.entryId,
-                        version: eraseTarget.version,
-                        reader,
-                        name: eraseTarget.name,
-                        idempotencyKey: key,
-                      })
-                    : await eraseProposalAction({
-                        namespace: scene.namespaceId,
-                        space: scene.spaceId,
-                        proposal: eraseTarget.proposalUuid,
-                        reader,
-                        name: eraseTarget.name,
-                        idempotencyKey: key,
-                      });
+              const result = await sendErase(
+                eraseTarget,
+                {
+                  namespace: scene.namespaceId,
+                  space: scene.spaceId,
+                  reader,
+                  idempotencyKey: key,
+                },
+                { confirm: true, name, confirmation: preview?.confirmation },
+              );
+              if (result.ok && result.value.outcome === "preview") {
+                clearAttempt();
+                setEraseWrite(undefined);
+                setEraseReview({
+                  ...eraseReview,
+                  preview: result.value,
+                  generation: eraseReview.generation + 1,
+                  changed: true,
+                });
+                return undefined;
+              }
               if (!result.ok) {
                 const fallbackKey =
                   eraseTarget.kind === "entry"
@@ -2588,27 +3171,30 @@ function KnowledgeWorkspace({
                   t(fallbackKey, { brand: t("brand") }),
                   true,
                 );
-                if (unconfirmed) {
-                  attemptRef.current = attempt;
+                const nameMismatch =
+                  result.code === "knowledge.confirm_mismatch";
+                if (failure?.kind === "unknown" || (held && !nameMismatch)) {
+                  holdAttempt();
                   setEraseWrite("unknown");
-                  return {
-                    kind: "unknown",
-                    message: failure?.message,
-                  };
+                  return { kind: "unknown", message: failure?.message };
                 }
-                setEraseWrite(
-                  failure?.kind === "unknown" ? "unknown" : undefined,
-                );
+                if (nameMismatch) clearAttempt();
+                setEraseReview({
+                  ...eraseReview,
+                  changed: false,
+                  nameMismatch,
+                  key: newIdempotencyKey(),
+                });
+                setEraseWrite(undefined);
                 return failure;
               }
-              attemptRef.current = undefined;
+              const answer = result.value;
+              if (answer.outcome !== "done") return undefined;
+              clearAttempt();
               setEraseWrite(undefined);
               setDialog(undefined);
-              setEraseTarget(undefined);
-              if (
-                eraseTarget.kind === "entry" ||
-                (eraseTarget.kind === "version" && liveOnlyVersion)
-              ) {
+              setEraseReview(undefined);
+              if (eraseTarget.kind === "entry") {
                 forgetRecentVisits(reader, scene.namespaceId, [
                   eraseTarget.entryId,
                 ]);
@@ -2618,7 +3204,7 @@ function KnowledgeWorkspace({
                   {
                     tone: "success",
                     title: t("web.library.client.entryErased"),
-                    detail: result.value.notice || undefined,
+                    detail: answer.notice || undefined,
                     keeps: true,
                   },
                   undefined,
@@ -2637,7 +3223,7 @@ function KnowledgeWorkspace({
                 const proposalReceipt: BannerReceipt = {
                   tone: "success",
                   title: t("web.library.client.proposalErased"),
-                  detail: result.value.notice || undefined,
+                  detail: answer.notice || undefined,
                   forProposal: true,
                 };
                 if (
@@ -2647,10 +3233,10 @@ function KnowledgeWorkspace({
                 ) {
                   const targetHref = `${knowledgeBase}?view=review&request=${encodeURIComponent(eraseTarget.requestKey)}`;
                   // Set pendingReceipt directly: receiptPathKey strips ?request= before remounting.
-                  pendingReceipt = {
+                  keepPendingReceipt({
                     target: receiptTarget(targetHref, undefined),
                     value: proposalReceipt,
-                  };
+                  });
                   navigate(targetHref);
                 } else {
                   setReceipt(proposalReceipt);
@@ -2661,14 +3247,15 @@ function KnowledgeWorkspace({
               setReceipt({
                 tone: "success",
                 title: t("web.library.client.versionErased"),
-                detail: result.value.notice || undefined,
+                detail: answer.notice || undefined,
                 versionErasedEntryId: eraseTarget.entryId,
               });
               router.refresh();
               return undefined;
             } catch (error) {
               const failure = thrownWrite(error);
-              if (unconfirmed) {
+              if (held || failure.kind === "unknown") {
+                holdAttempt();
                 setEraseWrite("unknown");
                 return {
                   kind: "unknown",
@@ -2678,8 +3265,12 @@ function KnowledgeWorkspace({
                       : undefined,
                 };
               }
-              setEraseWrite(failure.kind === "unknown" ? "unknown" : undefined);
-              if (failure.kind === "refused") attemptRef.current = undefined;
+              setEraseReview({
+                ...eraseReview,
+                changed: false,
+                key: newIdempotencyKey(),
+              });
+              setEraseWrite(undefined);
               throw error;
             } finally {
               erasingRef.current = false;
@@ -3095,20 +3686,20 @@ function KnowledgeWorkspace({
               messageKey: errorKey,
             });
             const base = {
-              ...submitted.base,
+              ...current.base,
               path,
               folder: submitted.draft.folder,
               folderPath: submitted.draft.folderPath,
             };
-            setEditor((active) =>
-              isSameSession(active, submitted) && active
-                ? receiveConflict(
-                    { ...active, version, base },
-                    conflict,
-                    submitted.draft,
-                  )
-                : active,
+            const nextSession = receiveConflict(
+              { ...current, version, base },
+              conflict,
+              submitted.draft,
             );
+            setEditor((active) =>
+              isSameSession(active, submitted) && active ? nextSession : active,
+            );
+            syncDraftFor(nextSession);
             setDialog(undefined);
             setReceipt(
               errorText
@@ -3146,14 +3737,20 @@ function KnowledgeWorkspace({
 
           if (settled.value.kind === "conflict") {
             const current = latestEditorRef.current;
-            if (!isSameSession(current, submitted)) return undefined;
+            if (!current || !isSameSession(current, submitted))
+              return undefined;
             setDialog(undefined);
-            const pending = settled.value;
-            setEditor((active) =>
-              isSameSession(active, submitted) && active
-                ? receiveConflict(active, pending, submitted.draft)
-                : active,
+            const nextSession = receiveConflict(
+              current,
+              settled.value,
+              submitted.draft,
             );
+            setEditor((active) =>
+              isSameSession(active, submitted) && active ? nextSession : active,
+            );
+            if (settled.value.merged !== undefined) {
+              syncDraftFor(nextSession);
+            }
             return undefined;
           }
 
@@ -3163,6 +3760,9 @@ function KnowledgeWorkspace({
               submitted,
             );
             if (closesEditor) {
+              if (!submitted.proposal) {
+                clearDraftFor(submitted.creating, submitted.recordId);
+              }
               await leaveBackStep();
               releaseLeaveGuard();
               skipUnloadRef.current = true;
@@ -3193,31 +3793,36 @@ function KnowledgeWorkspace({
 
           const current = latestEditorRef.current;
           if (!isUnchangedDraft(current, submitted)) {
-            if (isSameSession(current, submitted)) {
+            if (current && isSameSession(current, submitted)) {
               const saved = settled.value;
+              const nextSession: EditorSession = {
+                ...current,
+                creating: false,
+                recordId: saved.id,
+                version: saved.version,
+                draft: ontoSavedFiles(
+                  current.draft,
+                  submitted.draft,
+                  saved.attachments,
+                ),
+                base: {
+                  ...submitted.draft,
+                  path: saved.path,
+                  attachments: saved.attachments,
+                  attachmentFile: undefined,
+                },
+                pendingConflict: undefined,
+                pendingRemoved: undefined,
+              };
               setEditor((active) =>
                 isSameSession(active, submitted) && active
-                  ? {
-                      ...active,
-                      creating: false,
-                      recordId: saved.id,
-                      version: saved.version,
-                      draft: ontoSavedFiles(
-                        active.draft,
-                        submitted.draft,
-                        saved.attachments,
-                      ),
-                      base: {
-                        ...submitted.draft,
-                        path: saved.path,
-                        attachments: saved.attachments,
-                        attachmentFile: undefined,
-                      },
-                      pendingConflict: undefined,
-                      pendingRemoved: undefined,
-                    }
+                  ? nextSession
                   : active,
               );
+              if (submitted.creating && saved.id !== "new") {
+                clearDraftFor(true, "new");
+              }
+              syncDraftFor(nextSession);
               setReceipt({
                 tone: saved.removed.length > 0 ? "warning" : "success",
                 title:
@@ -3226,12 +3831,15 @@ function KnowledgeWorkspace({
                     : t("web.library.client.savedEarlier"),
               });
             } else {
-              pendingReceipt = undefined;
+              keepPendingReceipt(undefined);
             }
             router.refresh();
             return undefined;
           }
 
+          if (!submitted.proposal) {
+            clearDraftFor(submitted.creating, submitted.recordId);
+          }
           await leaveBackStep();
           releaseLeaveGuard();
           skipUnloadRef.current = true;
@@ -3245,10 +3853,13 @@ function KnowledgeWorkspace({
 
   const confirmationPresence = (
     <ConfirmDialogPresence
-      selection={inlineConfirmation ? undefined : confirmation}
+      selection={confirmation}
       presentation={({ props: { dialog: activeDialog } }) =>
         phone &&
         (activeDialog === "discard" ||
+          activeDialog === "replace-new-draft" ||
+          activeDialog === "publish" ||
+          activeDialog === "restore" ||
           activeDialog === "remove" ||
           activeDialog.startsWith("erase"))
           ? "sheet"
@@ -3261,6 +3872,7 @@ function KnowledgeWorkspace({
 
   const hasPageNotice = Boolean(
     notKeptVersion ||
+    draftCheckFailed ||
     (olderVersion && entryHref) ||
     receipt ||
     copiedMessage ||
@@ -3270,6 +3882,24 @@ function KnowledgeWorkspace({
   const spaceBanner = hasBanner ? (
     <>
       {hostBanner}
+      {draftCheckFailed && savedDraftOpeningKey && (
+        <Notice
+          role="status"
+          tone="warning"
+          action={{
+            label: t("web.library.client.draftCheckRetry"),
+            onClick: () => {
+              setReaderDraftCheck({
+                key: savedDraftOpeningKey,
+                status: "checking",
+              });
+              setDraftCheckAttempt((n) => n + 1);
+            },
+          }}
+        >
+          {t("web.library.client.draftCheckFailed")}
+        </Notice>
+      )}
       {notKeptVersion && (
         <Banner
           tone="neutral"
@@ -3333,22 +3963,32 @@ function KnowledgeWorkspace({
                   </UiLink>
                 </>
               )}
-            {receipt.seeHref && !reviewMode && (
-              <>
-                {" "}
-                <UiLink
-                  variant="prose"
-                  render={<Link href={receipt.seeHref} />}
-                  onClick={(event) => {
-                    if (receipt.seeHref) {
-                      followRouteLink(event, receipt.seeHref, leaveWithConfirm);
-                    }
-                  }}
-                >
-                  {t("web.library.client.seeYourChange")}
-                </UiLink>
-              </>
-            )}
+            {receipt.seeHref &&
+              !reviewMode &&
+              !(
+                resolved.mode === "entry" &&
+                !currentEntry?.proposed &&
+                changeHref !== undefined
+              ) && (
+                <>
+                  {" "}
+                  <UiLink
+                    variant="prose"
+                    render={<Link href={receipt.seeHref} />}
+                    onClick={(event) => {
+                      if (receipt.seeHref) {
+                        followRouteLink(
+                          event,
+                          receipt.seeHref,
+                          leaveWithConfirm,
+                        );
+                      }
+                    }}
+                  >
+                    {t("web.library.client.seeYourChange")}
+                  </UiLink>
+                </>
+              )}
           </Notice>
         )
       )}
@@ -3370,66 +4010,17 @@ function KnowledgeWorkspace({
     () => ({ ...review?.decisions, ...localDecisions }),
     [review?.decisions, localDecisions],
   );
-  const mergedProposals = useMemo(() => {
-    if (!review) return [];
-    const live = new Set(review.proposals.map((p) => p.id));
-    const entryNameById = new Map(
-      allEntries.map((item) => [item.id, item.name]),
-    );
-    return [
-      ...review.proposals.map((p) =>
-        revisedProposals.has(p.id) && !p.condition
-          ? { ...p, condition: "revised" as const }
-          : p,
-      ),
-      ...Object.values(settledProposals).filter((p) => !live.has(p.id)),
-    ].map((p) => {
-      const settledLocally = !live.has(p.id);
-      const changes = p.changes.map((change) => {
-        const updated =
-          !p.withdrawal && localDecisions[change.id]
-            ? { ...change, takenBackBy: undefined }
-            : change;
-        const localSettlement =
-          settledLocally ||
-          Boolean(localDecisions[updated.id]) ||
-          takenBack.has(updated.id);
-        const canEraseSettled =
-          !updated.erasure &&
-          !p.erasure &&
-          !p.erasedAt &&
-          (localSettlement || Boolean(updated.withdrawn));
-        if (!canEraseSettled) return updated;
-        if (!localSettlement || updated.kind === "new") {
-          return { ...updated, erasable: true };
-        }
-        const refreshed = settledRoots[p.id] !== resolved.root;
-        const approvedName =
-          localDecisions[updated.id]?.kind === "approved"
-            ? updated.name
-            : undefined;
-        const eraseTargetName =
-          !refreshed && approvedName
-            ? approvedName
-            : (entryNameById.get(updated.entryId) ??
-              (settledLocally
-                ? (approvedName ?? updated.eraseTargetName)
-                : updated.eraseTargetName));
-        return { ...updated, erasable: true, eraseTargetName };
-      });
-      return withTakenBack({ ...p, changes }, takenBack, viewer.name);
-    });
-  }, [
+  const mergedProposals = mergeReviewProposals({
     review,
     revisedProposals,
     settledProposals,
     settledRoots,
-    resolved.root,
+    root: resolved.root,
     allEntries,
     takenBack,
-    viewer.name,
+    viewerName: viewer.name,
     localDecisions,
-  ]);
+  });
 
   // Sticky: typing the text back must not drop the page.
   const keepDraft = editor !== undefined && (kept || unsaved || replaced);
@@ -3443,7 +4034,7 @@ function KnowledgeWorkspace({
     forgetRecentVisits(reader, scene.namespaceId, [
       receipt.versionErasedEntryId,
     ]);
-    pendingReceipt = {
+    keepPendingReceipt({
       target: viewStateKey(
         reader,
         scene.namespaceId,
@@ -3457,7 +4048,7 @@ function KnowledgeWorkspace({
         detail: receipt.detail,
         keeps: true,
       },
-    };
+    });
     navigate(knowledgeBase);
   }, [
     versionErasedGone,
@@ -3788,7 +4379,7 @@ function KnowledgeWorkspace({
       }}
       onClose={() => {
         setTakeBackDialog(undefined);
-        focusConfirmTrigger("not-me");
+        focusNotMeTrigger();
       }}
     />
   );
@@ -3962,6 +4553,16 @@ function KnowledgeWorkspace({
       versionErasedGone ||
       removalNotice ||
       receipt?.removal);
+  function handleDeleteDraft() {
+    if (editor && !editor.proposal) {
+      clearDraftFor(editor.creating, editor.recordId);
+    }
+    void leaveBackStep().then(() => {
+      releaseLeaveGuard();
+      setEditor(undefined);
+    });
+  }
+
   const goneMessage =
     removalNotice ?? (receipt?.removal ? receipt.title : undefined);
 
@@ -4044,6 +4645,23 @@ function KnowledgeWorkspace({
             waitingActor={waitingChanges?.actor}
             own={canWrite ? review?.own : undefined}
             changeLink={changeLink}
+            onResumeDraft={
+              canEditHere &&
+              resolved.mode === "entry" &&
+              !resolved.entry.removed &&
+              !resolved.entry.proposed &&
+              savedEntryDraft &&
+              !draftGoneFromEntry(resolved, savedEntryDraft) &&
+              (!savedDraftOpeningKey || readerDraftCheckStatus === "ready") &&
+              !editor
+                ? openEditEditor
+                : undefined
+            }
+            attachmentError={
+              attachmentOffline
+                ? t("web.library.client.attachmentOffline")
+                : undefined
+            }
             versionCount={
               resolved.mode === "entry" ? resolved.version : undefined
             }
@@ -4157,266 +4775,295 @@ function KnowledgeWorkspace({
             ruleUse={0}
             spacePageLayout
             spaceBanner={spaceBanner}
+            creatingEntry={editor?.creating && !editor.proposal}
             entryEditorName={editor?.proposal ? editor.base.name : undefined}
             entryEditor={
               editor ? (
-                inlineConfirmation ? (
-                  confirmation
-                ) : (
-                  <EntryEditorPage
-                    {...scene}
-                    webBase={webBase}
-                    phone={phone}
-                    formId={formId}
-                    hue={
-                      levelsAt(
-                        resolved.root,
-                        editor.draft.folderPath ?? resolved.path,
-                      ).at(-1)?.hue
-                    }
-                    spaceName={spaceName}
-                    namesFolder={editor.namesFolder}
-                    skipDuplicateCheck={
-                      unansweredMarker !== undefined &&
-                      unansweredMarker === currentPublishMarker
-                    }
-                    // The phone editor covers the page's own banners.
-                    spaceBanner={
-                      phone ? (
-                        <>
-                          {offlineRetry && (
-                            <OfflineNotice onRetry={offlineRetry} />
-                          )}
-                          {spaceBanner}
-                        </>
-                      ) : undefined
-                    }
-                    base={editor.base}
-                    draft={editor.draft}
-                    // A stale tree holds this entry at its old folder, taking that path.
-                    entries={availableEntries.filter(
-                      ({ id, proposed }) =>
-                        id !== editor.recordId &&
-                        id !== editor.replacedRemoved?.id &&
-                        // A proposed new entry would count as its own duplicate.
-                        !(editor.proposal && proposed),
-                    )}
-                    folders={editorFolders(folderOptions, editor)}
-                    creating={editor.creating}
-                    contributor={contributor && !editor.proposal}
-                    allowUnchanged={editor.proposal?.edited}
-                    focusTitle={Boolean(editor.proposal)}
-                    blocked={blocked}
-                    canAttach={
-                      // Approving an edited proposal sends text only.
-                      !editor.proposal &&
-                      isReleased("web_uploads", scene.navigation.released) &&
-                      isReleased("uploads", scene.navigation.released)
-                    }
-                    canSetReviewDate={false}
-                    canMarkRule={false}
-                    impact={impact}
-                    today={today}
-                    conflict={
-                      revisedRead
-                        ? {
-                            latest: revisedRead,
-                            date: proposedChange.revisedAt
-                              ? format.monthDay(proposedChange.revisedAt)
-                              : "",
-                            heading: t("web.library.confirm.proposalChanged"),
-                            unchanged: t(
-                              "web.library.confirm.proposalUnchanged",
-                            ),
-                          }
-                        : conflict && {
-                            latest: latestParts(conflict),
-                            who: conflict.who,
-                            date: conflict.date,
-                          }
-                    }
-                    onResolveConflict={(keep) => {
-                      setEditor((current) => {
-                        if (current?.proposal && revised && revisedRead) {
-                          return {
-                            ...current,
-                            ...rebaseDraft(
-                              current.draft,
-                              current.base,
-                              revisedRead,
-                              keep,
-                            ),
-                            version: revised.version,
-                            proposal: revised.proposal,
-                            beforeUsingLatest: keep
-                              ? undefined
-                              : {
-                                  base: current.base,
-                                  draft: current.draft,
-                                  version: current.version,
-                                  proposal: current.proposal,
-                                },
-                          };
+                <EntryEditorPage
+                  {...scene}
+                  webBase={webBase}
+                  phone={phone}
+                  formId={formId}
+                  draftSaved={draftSaved}
+                  hasSavedDraft={
+                    isPersistedDraftKind &&
+                    (editor.creating
+                      ? savedNewDraft !== undefined
+                      : savedEntryDraft !== undefined)
+                  }
+                  onDeleteDraft={
+                    isPersistedDraftKind ? handleDeleteDraft : undefined
+                  }
+                  waitingBand={
+                    !editor.creating &&
+                    !editor.proposal &&
+                    waitingChanges?.link &&
+                    changeHref ? (
+                      <EditorWaitingBand
+                        hue={
+                          levelsAt(
+                            resolved.root,
+                            editor.draft.folderPath ?? resolved.path,
+                          ).at(-1)?.hue ?? "rules"
                         }
-                        if (!current?.pendingConflict) return current;
-                        const { version, conflict } = current.pendingConflict;
-                        return {
-                          ...current,
-                          ...rebaseDraft(
-                            current.draft,
-                            current.base,
-                            latestParts(conflict),
-                            keep,
-                          ),
-                          version,
-                          pendingConflict: undefined,
-                          beforeUsingLatest: keep
-                            ? undefined
-                            : {
-                                base: current.base,
-                                draft: current.draft,
-                                version: current.version,
-                                pendingConflict: { version, conflict },
-                              },
-                        };
+                        phone={phone}
+                        actor={waitingChanges.actor}
+                        count={waitingChanges.count}
+                        label={t("web.library.client.review")}
+                        onReview={() => {
+                          leaveWithConfirm(changeHref);
+                        }}
+                      />
+                    ) : undefined
+                  }
+                  hue={
+                    levelsAt(
+                      resolved.root,
+                      editor.draft.folderPath ?? resolved.path,
+                    ).at(-1)?.hue
+                  }
+                  spaceName={spaceName}
+                  namesFolder={editor.namesFolder}
+                  skipDuplicateCheck={
+                    unansweredMarker !== undefined &&
+                    unansweredMarker === currentPublishMarker
+                  }
+                  // The phone editor covers the page's own banners.
+                  spaceBanner={
+                    phone ? (
+                      <>
+                        {offlineRetry && (
+                          <OfflineNotice onRetry={offlineRetry} />
+                        )}
+                        {spaceBanner}
+                      </>
+                    ) : undefined
+                  }
+                  base={editor.base}
+                  draft={editor.draft}
+                  // A stale tree holds this entry at its old folder, taking that path.
+                  entries={availableEntries.filter(
+                    ({ id, proposed }) =>
+                      id !== editor.recordId &&
+                      id !== editor.replacedRemoved?.id &&
+                      // A proposed new entry would count as its own duplicate.
+                      !(editor.proposal && proposed),
+                  )}
+                  folders={editorFolders(folderOptions, editor)}
+                  creating={editor.creating}
+                  contributor={contributor && !editor.proposal}
+                  allowUnchanged={editor.proposal?.edited}
+                  focusTitle={Boolean(editor.proposal)}
+                  blocked={blocked}
+                  canAttach={
+                    // Approving an edited proposal sends text only.
+                    !editor.proposal &&
+                    isReleased("web_uploads", scene.navigation.released) &&
+                    isReleased("uploads", scene.navigation.released)
+                  }
+                  canSetReviewDate={false}
+                  canMarkRule={false}
+                  impact={impact}
+                  today={today}
+                  conflict={
+                    revisedRead
+                      ? {
+                          latest: revisedRead,
+                          date: proposedChange.revisedAt
+                            ? format.monthDay(proposedChange.revisedAt)
+                            : "",
+                          heading: t("web.library.confirm.proposalChanged"),
+                          unchanged: t("web.library.confirm.proposalUnchanged"),
+                        }
+                      : conflict && {
+                          latest: latestParts(conflict),
+                          who: conflict.who,
+                          date: conflict.date,
+                        }
+                  }
+                  onResolveConflict={(keep) => {
+                    const current = latestEditorRef.current;
+                    if (!current) return;
+                    if (current.proposal && revised && revisedRead) {
+                      setEditor({
+                        ...current,
+                        ...rebaseDraft(
+                          current.draft,
+                          current.base,
+                          revisedRead,
+                          keep,
+                        ),
+                        version: revised.version,
+                        proposal: revised.proposal,
+                        beforeUsingLatest: keep
+                          ? undefined
+                          : {
+                              base: current.base,
+                              draft: current.draft,
+                              version: current.version,
+                              proposal: current.proposal,
+                            },
                       });
-                    }}
-                    onUndoUseLatest={
-                      editor.beforeUsingLatest &&
-                      (() => {
-                        setEditor((current) =>
-                          current?.beforeUsingLatest
-                            ? {
-                                ...current,
-                                ...current.beforeUsingLatest,
-                                beforeUsingLatest: undefined,
-                              }
-                            : current,
-                        );
-                      })
+                      return;
                     }
-                    mergedBy={
-                      savedConflict?.merged === undefined
+                    if (!current.pendingConflict) return;
+                    const { version, conflict } = current.pendingConflict;
+                    const nextSession: EditorSession = {
+                      ...current,
+                      ...rebaseDraft(
+                        current.draft,
+                        current.base,
+                        latestParts(conflict),
+                        keep,
+                      ),
+                      version,
+                      pendingConflict: undefined,
+                      beforeUsingLatest: keep
                         ? undefined
-                        : (savedConflict.conflict.who ?? "")
-                    }
-                    removed={removedEntry}
-                    onKeepAsNew={() => {
-                      setEditor((current) => {
-                        if (!current) return current;
-                        const base: Draft = {
-                          folder: current.draft.folder,
-                          folderPath: current.draft.folderPath,
-                          name: "",
-                          summary: "",
-                          body: "",
-                          rule: false,
-                        };
-                        return {
-                          creating: true,
-                          recordId: "new",
-                          version: 1,
-                          base,
-                          draft: {
-                            ...current.draft,
-                            rule: false,
-                            attachments: undefined,
+                        : {
+                            base: current.base,
+                            draft: current.draft,
+                            version: current.version,
+                            pendingConflict: { version, conflict },
                           },
-                          replacedRemoved: {
-                            id: current.recordId,
-                            path: current.base.path,
-                          },
-                        };
-                      });
-                      attemptRef.current = undefined;
-                      setUnansweredMarker(undefined);
-                    }}
-                    onUpdate={(draft) => {
-                      setEditor((current) =>
-                        current
-                          ? { ...current, draft, beforeUsingLatest: undefined }
-                          : current,
-                      );
-                    }}
-                    folderOf={(id) => folderByEntryId.get(id) ?? rootName}
-                    entryHref={(id) => entryUrlById.get(id)}
-                    entryLinks={entryLinks}
-                    actions={
-                      editorActionsProps && (
-                        <EntryEditorActions {...editorActionsProps} />
-                      )
+                    };
+                    setEditor(nextSession);
+                    syncDraftFor(nextSession);
+                  }}
+                  onUndoUseLatest={
+                    editor.beforeUsingLatest &&
+                    (() => {
+                      const current = latestEditorRef.current;
+                      if (!current?.beforeUsingLatest) return;
+                      const nextSession: EditorSession = {
+                        ...current,
+                        ...current.beforeUsingLatest,
+                        beforeUsingLatest: undefined,
+                      };
+                      setEditor(nextSession);
+                      syncDraftFor(nextSession);
+                    })
+                  }
+                  mergedBy={
+                    savedConflict?.merged === undefined
+                      ? undefined
+                      : (savedConflict.conflict.who ?? "")
+                  }
+                  removed={removedEntry}
+                  onKeepAsNew={() => {
+                    const existingNew = readKeptDraft(
+                      keptOwner,
+                      newDraftKey,
+                      "draft",
+                    ) as KeptEntryDraft | undefined;
+                    if (existingNew) {
+                      setSavedNewDraft(existingNew);
+                      setDialog("replace-new-draft");
+                      return;
                     }
-                    overlay={phone ? confirmationPresence : undefined}
-                    onBack={() =>
-                      editorActionsProps?.onClose(
-                        hasDraftChanges(editor.draft, editor.base),
-                      )
-                    }
-                    onDialog={(nextDialog) => {
-                      if (publishingRef.current) return;
-                      if (nextDialog === "publish" && blocked) return;
-                      if (
-                        nextDialog === "discard" &&
-                        !hasDraftChanges(editor.draft, editor.base)
-                      ) {
+                    applyKeepAsNew();
+                  }}
+                  onUpdate={(draft) => {
+                    const current = latestEditorRef.current;
+                    if (!current) return;
+                    const nextSession: EditorSession = {
+                      ...current,
+                      draft,
+                      beforeUsingLatest: undefined,
+                    };
+                    latestEditorRef.current = nextSession;
+                    setEditor(nextSession);
+                    syncDraftFor(nextSession);
+                  }}
+                  folderOf={(id) => folderByEntryId.get(id) ?? rootName}
+                  entryHref={(id) => entryUrlById.get(id)}
+                  entryLinks={entryLinks}
+                  actions={
+                    <EntryEditorActions
+                      phone={phone}
+                      formId={formId}
+                      spaceName={spaceName}
+                      base={editor.base}
+                      draft={editor.draft}
+                      contributor={contributor && !editor.proposal}
+                      restriction={blocked ?? impact.restriction}
+                      submitLabel={
+                        editor.proposal
+                          ? t("web.library.confirm.reviewEdits")
+                          : undefined
+                      }
+                      allowUnchanged={editor.proposal?.edited}
+                      conflict={Boolean(conflict || revisedRead)}
+                      removed={Boolean(removedEntry)}
+                      onClose={closeEditor}
+                    />
+                  }
+                  overlay={phone ? confirmationPresence : undefined}
+                  onBack={() => {
+                    closeEditor(hasDraftChanges(editor.draft, editor.base));
+                  }}
+                  onDialog={(nextDialog) => {
+                    if (publishingRef.current) return;
+                    if (nextDialog === "publish" && blocked) return;
+                    if (
+                      nextDialog === "discard" &&
+                      !hasDraftChanges(editor.draft, editor.base)
+                    ) {
+                      void leaveBackStep().then(() => {
+                        releaseLeaveGuard();
                         setEditor(undefined);
-                        return;
-                      }
-                      if (nextDialog === "publish") {
-                        setPublishOutcome(undefined);
-                        setPublishProposalKey(undefined);
-                      }
-                      setDialog(nextDialog);
-                    }}
-                  />
-                )
+                      });
+                      return;
+                    }
+                    if (nextDialog === "publish") {
+                      setPublishOutcome(undefined);
+                      setPublishProposalKey(undefined);
+                    }
+                    setDialog(nextDialog);
+                  }}
+                />
               ) : undefined
             }
             entryHistory={
               resolved.mode === "history" && entryHref ? (
-                <>
-                  {inlineConfirmation && confirmation}
-                  <EntryHistory
-                    {...scene}
-                    webBase={webBase}
-                    hue={
-                      levelsAt(resolved.root, resolved.path).at(-1)?.hue ??
-                      "rules"
-                    }
-                    initialStep={
-                      resolved.hasVersionQuery ? "detail" : undefined
-                    }
-                    entry={resolved.entry}
-                    versions={resolved.versions}
-                    currentVersion={resolved.currentVersion}
-                    selected={resolved.selected}
-                    phone={phone}
-                    canRestore={canWrite}
-                    asProposal={contributor}
-                    canErase={hasEraseAuthority}
-                    eraseDisabled={false}
-                    canVoid={(version) => Boolean(version.mayTakeBack)}
-                    notMeDisabled={entryTakeBackLocked}
-                    disabled={!canWrite || inlineConfirmation}
-                    entryLinks={entryLinks}
-                    onSelect={(version) => {
-                      const base = `${entryHref}/history`;
-                      navigate(
-                        !phone && version === resolved.currentVersion
-                          ? base
-                          : `${base}?r=${String(version)}`,
-                      );
-                    }}
-                    onBack={() => {
-                      navigate(entryHref);
-                    }}
-                    onDialog={handleHistoryDialog}
-                  />
-                </>
+                <EntryHistory
+                  {...scene}
+                  webBase={webBase}
+                  hue={
+                    levelsAt(resolved.root, resolved.path).at(-1)?.hue ??
+                    "rules"
+                  }
+                  initialStep={resolved.hasVersionQuery ? "detail" : undefined}
+                  entry={resolved.entry}
+                  versions={resolved.versions}
+                  currentVersion={resolved.currentVersion}
+                  selected={resolved.selected}
+                  phone={phone}
+                  canRestore={canWrite}
+                  asProposal={contributor}
+                  canErase={hasEraseAuthority}
+                  eraseDisabled={false}
+                  canVoid={(version) => Boolean(version.mayTakeBack)}
+                  notMeDisabled={entryTakeBackLocked}
+                  disabled={!canWrite}
+                  entryLinks={entryLinks}
+                  onSelect={(version) => {
+                    const base = `${entryHref}/history`;
+                    navigate(
+                      !phone && version === resolved.currentVersion
+                        ? base
+                        : `${base}?r=${String(version)}`,
+                    );
+                  }}
+                  onBack={() => {
+                    navigate(entryHref);
+                  }}
+                  onDialog={handleHistoryDialog}
+                />
               ) : undefined
             }
             onLocation={handleLocation}
-            onQuery={onQuery}
+            onQuery={handleQuery}
             onAction={handleAction}
             onReview={openReview}
             onFix={() => {
@@ -4541,6 +5188,75 @@ function KnowledgeWorkspace({
       {!goneView && recordPin.toaster}
     </>
   );
+}
+
+function mergeReviewProposals({
+  review,
+  revisedProposals,
+  settledProposals,
+  settledRoots,
+  root,
+  allEntries,
+  takenBack,
+  viewerName,
+  localDecisions,
+}: {
+  review: KnowledgeReviewData | undefined;
+  revisedProposals: ReadonlySet<string>;
+  settledProposals: Readonly<Record<string, ReviewProposal>>;
+  settledRoots: Readonly<Record<string, Folder>>;
+  root: Folder;
+  allEntries: readonly { id: string; name: string }[];
+  takenBack: ReadonlySet<string>;
+  viewerName: string;
+  localDecisions: Readonly<Record<string, Decision>>;
+}): ReviewProposal[] {
+  if (!review) return [];
+  const live = new Set(review.proposals.map((p) => p.id));
+  const entryNameById = new Map(allEntries.map((item) => [item.id, item.name]));
+  return [
+    ...review.proposals.map((p) =>
+      revisedProposals.has(p.id) && !p.condition
+        ? { ...p, condition: "revised" as const }
+        : p,
+    ),
+    ...Object.values(settledProposals).filter((p) => !live.has(p.id)),
+  ].map((p) => {
+    const settledLocally = !live.has(p.id);
+    const changes = p.changes.map((change) => {
+      const updated =
+        !p.withdrawal && localDecisions[change.id]
+          ? { ...change, takenBackBy: undefined }
+          : change;
+      const localSettlement =
+        settledLocally ||
+        Boolean(localDecisions[updated.id]) ||
+        takenBack.has(updated.id);
+      const canEraseSettled =
+        !updated.erasure &&
+        !p.erasure &&
+        !p.erasedAt &&
+        (localSettlement || Boolean(updated.withdrawn));
+      if (!canEraseSettled) return updated;
+      if (!localSettlement || updated.kind === "new") {
+        return { ...updated, erasable: true };
+      }
+      const refreshed = settledRoots[p.id] !== root;
+      const approvedName =
+        localDecisions[updated.id]?.kind === "approved"
+          ? updated.name
+          : undefined;
+      const eraseTargetName =
+        !refreshed && approvedName
+          ? approvedName
+          : (entryNameById.get(updated.entryId) ??
+            (settledLocally
+              ? (approvedName ?? updated.eraseTargetName)
+              : updated.eraseTargetName));
+      return { ...updated, erasable: true, eraseTargetName };
+    });
+    return withTakenBack({ ...p, changes }, takenBack, viewerName);
+  });
 }
 
 /** `proposal` with the changes taken back on this page, ahead of the refreshed read. */

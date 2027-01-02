@@ -28,6 +28,11 @@ use lorebay_storage::{
     unjournaled_entries_for_tenant,
 };
 use lorebay_types::SystemClock;
+use opentelemetry::global;
+use opentelemetry_sdk::metrics::data::{
+    AggregatedMetrics, MetricData, ResourceMetrics, SumDataPoint,
+};
+use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use serde_json::Value;
 use tokio::sync::mpsc::unbounded_channel;
@@ -1378,4 +1383,128 @@ fn skip_recorder(name: &'static str, key: i32, pause: Arc<CommitPause>) -> Recor
         pause: Some(pause),
         ..Recorder::new(name, key)
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fan_out_counts_applied_event_once_when_completed() {
+    on_both_backends(async |db| {
+        let exporter = InMemoryMetricExporter::default();
+        let provider = SdkMeterProvider::builder()
+            .with_reader(PeriodicReader::builder(exporter.clone()).build())
+            .build();
+        global::set_meter_provider(provider.clone());
+
+        run_live_fan_out(db, "fan_out_live", 940).await;
+        run_parked_fan_out(db, "fan_out_parked", 941).await;
+        run_replay_fan_out(db, "fan_out_replay", 942).await;
+
+        provider.force_flush().unwrap();
+        let batches = exporter.get_finished_metrics().unwrap();
+        assert_eq!(applied_metric_count(&batches, "fan_out_live"), 1);
+        assert_eq!(applied_metric_count(&batches, "fan_out_parked"), 0);
+        assert_eq!(applied_metric_count(&batches, "fan_out_replay"), 1);
+        provider.shutdown().unwrap();
+    })
+    .await;
+}
+
+async fn run_live_fan_out(db: &EventsDatabase, name: &'static str, lease_key: i32) {
+    let consumer = Arc::new(Recorder::new(name, lease_key));
+    let (mut fan_out, _) = recipient_event();
+    fan_out.schema_version = 1;
+    register(db, consumer.clone()).await;
+    append(&db.database, &empty_log(), from_ref(&fan_out))
+        .await
+        .unwrap();
+    let running = start(db, consumer.clone()).await;
+    assert!(
+        wait_effects(db, consumer.observer, 2).await,
+        "live fan-out applies both recipients"
+    );
+    running.stop().await;
+}
+
+async fn run_parked_fan_out(db: &EventsDatabase, name: &'static str, lease_key: i32) {
+    let consumer = Arc::new(Recorder {
+        check_write: Some(Arc::new(|_, _, after| {
+            Box::pin(async move {
+                anyhow::ensure!(after.is_none(), "second chunk fails");
+                Ok(())
+            })
+        })),
+        ..Recorder::new(name, lease_key)
+    });
+    let (mut fan_out, _) = recipient_event();
+    fan_out.schema_version = 1;
+    register(db, consumer.clone()).await;
+    append(&db.database, &empty_log(), from_ref(&fan_out))
+        .await
+        .unwrap();
+    let running = start(db, consumer.clone()).await;
+    assert!(
+        eventually(WAIT, async || {
+            unapplied_parks(db.database.connection(), consumer.name)
+                .await
+                .is_ok_and(|count| count == 1)
+        })
+        .await,
+        "a fan-out event that fails on its second chunk is parked"
+    );
+    running.stop().await;
+}
+
+async fn run_replay_fan_out(db: &EventsDatabase, name: &'static str, lease_key: i32) {
+    let (mut parked, _) = recipient_event();
+    parked.schema_version = 2;
+    let first = run(db, Arc::new(Recorder::new(name, lease_key))).await;
+    append(&db.database, &empty_log(), from_ref(&parked))
+        .await
+        .unwrap();
+    assert!(
+        eventually(WAIT, async || {
+            unapplied_parks(db.database.connection(), name)
+                .await
+                .is_ok_and(|count| count == 1)
+        })
+        .await,
+        "an unsupported fan-out event is parked before replay"
+    );
+    first.stop().await;
+
+    let mut upgraded = Recorder::new(name, lease_key);
+    upgraded.version = HandlerVersion::builder().library(2).build();
+    upgraded.kinds.insert(KIND.to_owned(), vec![1, 2]);
+    let second = start(db, Arc::new(upgraded)).await;
+    assert!(
+        wait_effects(db, name, 2).await
+            && eventually(WAIT, async || {
+                unapplied_parks(db.database.connection(), name)
+                    .await
+                    .is_ok_and(|count| count == 0)
+            })
+            .await,
+        "parked replay applies both recipients and clears the park"
+    );
+    second.stop().await;
+}
+
+fn applied_metric_count(batches: &[ResourceMetrics], consumer: &str) -> u64 {
+    batches
+        .iter()
+        .flat_map(ResourceMetrics::scope_metrics)
+        .flat_map(|scope| scope.metrics())
+        .filter(|metric| metric.name() == "lorebay.events.consumer.applied")
+        .filter_map(|metric| match metric.data() {
+            AggregatedMetrics::U64(MetricData::Sum(sum)) => Some(sum.data_points()),
+            _ => None,
+        })
+        .flatten()
+        .filter(|point| {
+            point
+                .attributes()
+                .any(|kv| kv.key.as_str() == "consumer" && kv.value.as_str() == consumer)
+        })
+        .map(SumDataPoint::value)
+        .max()
+        .unwrap_or(0)
 }

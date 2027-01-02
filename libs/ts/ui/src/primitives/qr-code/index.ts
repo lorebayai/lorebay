@@ -1,4 +1,5 @@
 export {
+  fitsQrCode,
   QrCode,
   QrCodeSetup,
   type QrCodeProps,

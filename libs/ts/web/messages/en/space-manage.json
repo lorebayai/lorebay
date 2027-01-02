@@ -14,11 +14,15 @@
     "button": "Archive…",
     "confirmTitle": "Archive {space}?",
     "confirmLabel": "Archive the space",
-    "cancelLabel": "Keep the space",
+    "cancelLabel": "Cancel",
     "confirmLoadingLabel": "Archiving…",
     "archivedReceipt": "{space} was archived."
   },
   "leave": {
+    "ownerFirst": "First, give {space} a new owner",
+    "ownerFirstDetail": "You are its only owner. After that you can leave.",
+    "chooseOwner": "Choose an owner",
+    "close": "Close",
     "loadError": "{brand} couldn’t load the leave details.",
     "confirmError": "{brand} couldn’t leave this space.",
     "unavailable": "{brand} couldn’t get the result of this change. Try again.",
@@ -83,6 +87,7 @@
     "notInOrg": "<bdi>{name}</bdi> is not in <bdi>{org}</bdi>.",
     "highestCapNote": "{role} is the highest role available, set by <bdi>{setBy}</bdi>."
   },
+  "previewChanged": "This changed since you opened it.",
   "removeSomeone": {
     "leaveTitle": "Leave <bdi>{space}</bdi>?",
     "leaveTitlePlain": "Leave {space}?",
@@ -334,7 +339,7 @@
     "deleteTitle": "Delete {name} for good?",
     "deleteDescription": "This happens now. There is no trash or restore window.",
     "deleteConfirm": "Delete for good",
-    "deleteCancel": "Keep the space",
+    "deleteCancel": "Cancel",
     "deleteNameLabel": "Space name",
     "deleteInstruction": "Type {name} exactly to confirm.",
     "deleting": "Deleting…",

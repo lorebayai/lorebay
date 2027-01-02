@@ -8,14 +8,15 @@ use uuid::Uuid;
 use super::helpers::{approve, body, creation, requests_path, submit, submit_path};
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, REDIRECT_URI, Server, approval, assert_problem, authorize_for,
-    authorize_for_client_with, call, call_error, confirm_agent_join, create_password_session_for,
-    create_password_session_ok, create_space, create_space_with_slug, join_agent_in_space,
-    list_page, login, named_agent_id, namespace_path, namespace_space_path, read_request_card,
-    request, two_people, two_people_with_personal_spaces,
+    DEVICE_A, REDIRECT_URI, Server, approval, archive_space_confirmed, assert_problem,
+    authorize_for, authorize_for_client_with, call, call_error, confirm_agent_join,
+    create_password_session_for, create_password_session_ok, create_space, create_space_with_slug,
+    join_agent_in_space, list_page, login, named_agent_id, namespace_path, namespace_space_path,
+    read_request_card, request, two_people, two_people_with_personal_spaces,
 };
 use crate::idempotency::send;
 use crate::requests::person_requests::actions::person_id;
+use crate::requests::person_requests::step_up_approval;
 use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
 
 #[tokio::test]
@@ -562,12 +563,26 @@ async fn ask_to_archive(server: &Server, agent: &Value, space: &str) -> Value {
 }
 
 async fn approve_space_request(server: &Server, space: &str, request: &Value) {
-    let path = format!(
-        "{}/requests/{}",
-        namespace_space_path(space),
-        request["id"].as_str().unwrap()
-    );
+    let id = request["id"].as_str().unwrap();
+    let path = format!("{}/requests/{id}", namespace_space_path(space));
     let owner = create_password_session_ok(server, DEVICE_A).await;
+    let shown: Value = browser_request(server, &owner, Method::GET, &path)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    if shown["step_up"]["decisions"]
+        .as_array()
+        .is_some_and(|decisions| {
+            decisions
+                .iter()
+                .any(|d| d["operation"] == "approve_request" && d["requires_step_up"] == true)
+        })
+    {
+        step_up_approval(server, &owner, id).await;
+    }
     let read = approval(server, &owner, &path).await;
     let path = format!("{path}/approve");
     let key = Uuid::now_v7().to_string();
@@ -586,14 +601,7 @@ async fn archive_cancellation_requires_current_sponsor_membership() {
     let agent = authorize_for(&server, &bob, "Bob helper").await;
     session_task(&server, &agent, "working").await;
     let space = namespace_space_path(server.space_id());
-    post_json(
-        &server,
-        &owner,
-        &format!("{space}/archive"),
-        json!({"confirm":true}),
-        StatusCode::OK,
-    )
-    .await;
+    archive_space_confirmed(&server, &owner, server.space_id()).await;
     let pending = list_arrivals_mcp(&server, &agent, "working", None).await;
     assert_eq!(pending["items"][0]["kind"], "cancellation");
     post_json(

@@ -1,21 +1,30 @@
 use lorebay_core::{
-    AgentFileName, AgentFileStore, AgentFileSummary, AskQuestion, CheckpointAdded, CheckpointLack,
-    CheckpointResult, CheckpointResultAdded, ConfidenceLevel, CreatedTask, DecisionInput,
-    HistoryPageInput, LinkAddress, NewAgentFile, NewAgentFileLink, NewAgentFileStore,
-    NewCheckpoint, NotePassageInput, OpenNoteInput, OpenNoteKind, PersonRequestStatus,
+    AgentFileName, AgentFileStore, AgentFileSummary, AskQuestion, CheckpointAdded,
+    CheckpointHeadline, CheckpointLack, CheckpointResult, CheckpointResultAdded, ConfidenceLevel,
+    CreatedTask, DecisionInput, Goal, GoalError, HistoryPageInput, LinkAddress, NewAgentFile,
+    NewAgentFileLink, NewAgentFileStore, NewCheckpoint, NewPlanItem, NewPlanRevision, NewRoundUsed,
+    NewTask, NotePassageInput, OpenNoteInput, OpenNoteKind, PersonRequestStatus, PursuitTarget,
     ResultConfidence, ResultDeliverable, ResultSection, ReturnTaskInput, TaskChanges, TaskEnding,
-    TaskFinishInput, TaskInclude, TaskReason, TaskResultDraft, TaskResultInput, TaskState,
-    VerifiedAgentOutcome, VerifiedItemInput, add_checkpoint, ask_question, change_task, claim_task,
-    decode_task_id, erase_record_field, finish_task, link_agent_file, read_person_request,
-    read_task, read_task_history, read_task_results, resolve_operator_record, return_task,
-    start_agent_file_store,
+    TaskError, TaskFinishInput, TaskInclude, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskState, VerifiedAgentOutcome, VerifiedItemInput, add_checkpoint, ask_question, change_task,
+    claim_task, create_task, decode_task_id, erase_record_field, finish_task, link_agent_file,
+    pursue_goal, read_person_request, read_task, read_task_history, read_task_results,
+    resolve_operator_record, return_task, revise_plan, set_goal, start_agent_file_store,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::helpers::{self, Fixture, SPACE, page, target, with_postgres, with_sqlite};
+use super::goals::rounds::{
+    claim_and_finish_task, create_space_task, finish_planned_task, finished_result_id, goal_parent,
+    used_version,
+};
+use super::goals::{databases, input as goal_input};
+use super::helpers::{
+    self, Fixture, SPACE, page, target, title, wait_for_events, with_postgres, with_sqlite,
+};
+use super::isolation::other_tenant;
 
 #[tokio::test]
 async fn checkpoints_keep_result_snapshots_and_report_lacks() {
@@ -57,6 +66,252 @@ async fn erase_returned_draft_headline_clears_cached_task_headline() {
 async fn erase_returned_draft_decision_erases_earlier_submitted_matches() {
     with_sqlite(async |fixture, _| verify_returned_draft_decision_erasure(fixture).await).await;
     with_postgres(verify_returned_draft_decision_erasure).await;
+}
+
+#[tokio::test]
+async fn checkpoint_records_used_results_in_input_order() {
+    databases(async |fixture| {
+        let (goal, parent) = checkpoint_task_in_goal(fixture).await.unwrap();
+        let agent = &fixture.agent;
+        let state = &fixture.state;
+        let delivery = finish_planned_task(state, agent, &parent, "Check the delivery").await;
+        let planned = finish_planned_task(state, agent, &parent, "Prepare notes").await;
+        let checkpoint = checkpoint_uses(
+            fixture,
+            &parent,
+            vec![
+                used_version(&delivery.key),
+                used_version(&planned.key),
+                used_version(delivery.task_id.expose()),
+            ],
+        )
+        .await
+        .unwrap();
+        let delivery_id = finished_result_id(fixture, &delivery.key).await.unwrap();
+        let planned_id = finished_result_id(fixture, &planned.key).await.unwrap();
+        let metadata = checkpoint_metadata(fixture, &checkpoint).await.unwrap();
+        assert_eq!(metadata["goal_id"], json!(goal.id));
+        assert_eq!(
+            metadata["used_result_ids"],
+            json!([delivery_id, planned_id])
+        );
+        let again = checkpoint_uses(fixture, &parent, vec![used_version(&delivery.key)])
+            .await
+            .unwrap();
+        assert_eq!(
+            checkpoint_metadata(fixture, &again).await.unwrap()["used_result_ids"],
+            json!([delivery_id])
+        );
+        let results = read_task_results(state, &fixture.person, SPACE, &delivery.key, page())
+            .await
+            .unwrap();
+        assert_eq!(
+            results.items[0]
+                .used_by
+                .as_ref()
+                .map(|agent| agent.id.clone()),
+            agent.agent_id().map(|id| id.to_string())
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn checkpoint_refuses_result_from_adopted_task_without_planner() {
+    databases(async |fixture| {
+        let (goal, parent) = checkpoint_task_in_goal(fixture).await.unwrap();
+        let state = &fixture.state;
+        let agent = &fixture.agent;
+        let source = goal_parent(state, agent, "Check the delivery").await;
+        let pursuit = PursuitTarget {
+            path_space: Some(SPACE),
+            goal_id: &goal.key,
+        };
+        state
+            .run_write(async |write| pursue_goal(write, agent, pursuit).await)
+            .await
+            .unwrap();
+        let revision = NewPlanRevision {
+            reason: "Add the delivery check".into(),
+            items: vec![NewPlanItem {
+                task: Some(source.key.clone()),
+                brief: Some("Check the delivered notes.".into()),
+                ..NewPlanItem::default()
+            }],
+            ..NewPlanRevision::default()
+        };
+        state
+            .run_write(async |write| revise_plan(write, agent, pursuit, revision).await)
+            .await
+            .unwrap();
+        claim_and_finish_task(state, agent, &source, "Delivery checked").await;
+        assert_checkpoint_use_refused(
+            fixture,
+            &parent,
+            vec![used_version(source.task_id.expose())],
+            "used.0.task",
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn checkpoint_refuses_result_planned_by_another_agent_of_same_person() {
+    databases(async |fixture| {
+        let (_, target) = checkpoint_task_in_goal(fixture).await.unwrap();
+        let other = fixture.agent_named(&fixture.person, "Second planner").await;
+        let parent = goal_parent(&fixture.state, &other, "Prepare the work").await;
+        let source = finish_planned_task(&fixture.state, &other, &parent, "Deliver notes").await;
+        assert_checkpoint_use_refused(
+            fixture,
+            &target,
+            vec![used_version(&source.key)],
+            "used.0.task",
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn checkpoint_refuses_result_from_another_goal() {
+    databases(async |fixture| {
+        let (goal, target) = checkpoint_task_in_goal(fixture).await.unwrap();
+        let other = checkpoint_goal(fixture).await.unwrap();
+        let state = &fixture.state;
+        let agent = &fixture.agent;
+        assert_ne!(goal.id, other.id);
+        let new = NewTask::builder()
+            .title(title("Prepare the work"))
+            .goal(Some(other.key))
+            .build();
+        let parent = state
+            .run_write(async |write| create_task(write, agent, SPACE, new).await)
+            .await
+            .unwrap();
+        let source = finish_planned_task(state, agent, &parent, "Deliver notes").await;
+        assert_checkpoint_use_refused(
+            fixture,
+            &target,
+            vec![used_version(&source.key)],
+            "used.0.task",
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn checkpoint_refuses_foreign_source_without_marking_valid_result() {
+    databases(async |fixture| {
+        let (_, target_task) = checkpoint_task_in_goal(fixture).await.unwrap();
+        let state = &fixture.state;
+        let agent = &fixture.agent;
+        let source = finish_planned_task(state, agent, &target_task, "Deliver notes").await;
+        let other = other_tenant(fixture).await;
+        let foreign = create_space_task(fixture, &other, "foreign", "Other work").await;
+        assert_checkpoint_use_refused(
+            fixture,
+            &target_task,
+            vec![used_version(&source.key), used_version(&foreign)],
+            "used.1.task",
+        )
+        .await;
+        let results = read_task_results(state, &fixture.person, SPACE, &source.key, page())
+            .await
+            .unwrap();
+        assert!(results.items[0].used_by.is_none());
+        let history = read_task_history(
+            state,
+            agent,
+            target(&target_task),
+            HistoryPageInput::builder().build(),
+        )
+        .await
+        .unwrap();
+        assert!(history.items.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn checkpoint_refuses_result_list_when_task_has_no_goal() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let task = fixture.task("Review the work").await;
+        assert_checkpoint_use_refused(fixture, &task, vec![used_version(&task.key)], "used").await;
+    })
+    .await;
+}
+
+async fn checkpoint_task_in_goal(fixture: &Fixture) -> Result<(Goal, CreatedTask), GoalError> {
+    fixture.space().await;
+    let goal = checkpoint_goal(fixture).await?;
+    let task = goal_parent(&fixture.state, &fixture.agent, "Review the work").await;
+    Ok((goal, task))
+}
+
+async fn checkpoint_goal(fixture: &Fixture) -> Result<Goal, GoalError> {
+    fixture
+        .state
+        .run_write(async |write| set_goal(write, &fixture.person, SPACE, goal_input()).await)
+        .await
+}
+
+async fn checkpoint_uses(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    used: Vec<NewRoundUsed>,
+) -> Result<CheckpointAdded, TaskError> {
+    let headline: CheckpointHeadline = "Review progress"
+        .to_owned()
+        .try_into()
+        .map_err(anyhow::Error::from)?;
+    let input = NewCheckpoint::builder()
+        .headline(headline)
+        .body(None)
+        .steps(None)
+        .used(used)
+        .build();
+    fixture
+        .state
+        .run_write(async |write| add_checkpoint(write, &fixture.agent, target(task), input).await)
+        .await
+}
+
+async fn assert_checkpoint_use_refused(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    used: Vec<NewRoundUsed>,
+    expected: &str,
+) {
+    let result = checkpoint_uses(fixture, task, used).await;
+    assert!(
+        matches!(result, Err(TaskError::Goal(GoalError::Validation { ref field, .. })) if field == expected),
+        "{result:?}"
+    );
+}
+
+async fn checkpoint_metadata(
+    fixture: &Fixture,
+    checkpoint: &CheckpointAdded,
+) -> anyhow::Result<serde_json::Map<String, Value>> {
+    let id = Uuid::parse_str(&checkpoint.checkpoint.id)?;
+    let matches = |event: &lorebay_core::Event| {
+        event.kind == "task.checkpoint_added"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id == id)
+    };
+    wait_for_events(&fixture.database, 1, matches)
+        .await?
+        .into_iter()
+        .find(matches)
+        .map(|event| event.metadata)
+        .ok_or_else(|| anyhow::anyhow!("Missing checkpoint event for {id}"))
 }
 
 async fn draft_result_id(fixture: &Fixture, task: &CreatedTask) -> Uuid {
@@ -294,8 +549,16 @@ async fn verify_draft_snapshot_erasure(fixture: &Fixture) {
 
 async fn verify_checkpoint_stales_open_request(fixture: &Fixture) {
     fixture.space().await;
-    let task = fixture.task("Stale request").await;
-    checkpoint_with(fixture, &task, "First draft", result_c()).await;
+    assert!(checkpoint_goal(fixture).await.is_ok());
+    let task = goal_parent(&fixture.state, &fixture.agent, "Stale request").await;
+    let first = checkpoint_with(fixture, &task, "First draft", result_c()).await;
+    assert!(
+        checkpoint_metadata(fixture, &first)
+            .await
+            .is_ok_and(|metadata| {
+                !metadata.contains_key("goal_id") && !metadata.contains_key("used_result_ids")
+            })
+    );
     let question: AskQuestion = serde_json::from_value(json!({
         "to": fixture.person.person_id,
         "task_id": task.task_id,
@@ -576,6 +839,7 @@ async fn checkpoint_with(
     result: TaskResultInput,
 ) -> CheckpointAdded {
     let input = NewCheckpoint {
+        used: Vec::new(),
         spend: None,
         headline: headline.to_owned().try_into().unwrap(),
         body: None,

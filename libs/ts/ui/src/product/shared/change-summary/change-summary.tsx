@@ -16,7 +16,6 @@ import { AgentMark, type AgentMarkProps } from "../agent-mark";
 import { personInitials } from "../person-initials";
 import type { ChangeSummaryRecipient } from "./change-summary-data";
 import styles from "./change-summary.module.css";
-import { LossRows, type LossRowItem } from "./loss-rows";
 
 export type ChangeSummaryHandoffRow = {
   id: string;
@@ -31,16 +30,7 @@ export type ChangeSummaryAgent = Pick<
   "name" | "harness" | "tone"
 > & { id: string };
 
-export type ChangeSummaryGroup = {
-  id: string;
-  heading: ReactNode;
-  face?: ReactNode;
-  items: readonly LossRowItem[];
-  muted?: boolean;
-};
-
 export type ChangeSummaryProps = {
-  groups?: readonly ChangeSummaryGroup[];
   passesOn?: {
     recipients?: readonly ChangeSummaryRecipient[];
     handoffs?: readonly ChangeSummaryHandoffRow[];
@@ -188,31 +178,7 @@ function Recipient({
   );
 }
 
-export function ChangeSummary(props: ChangeSummaryProps) {
-  if (props.groups) {
-    const Heading = props.headingLevel ?? "h3";
-    return (
-      <div className={styles.groups} data-slot="change-summary-groups">
-        {props.groups.map(({ id, heading, face, items, muted }) => (
-          <section
-            key={id}
-            className={styles.group}
-            data-muted={muted || undefined}
-          >
-            <div className={styles.groupHeading}>
-              {face != null && <span className={styles.groupFace}>{face}</span>}
-              <Heading>{heading}</Heading>
-            </div>
-            <LossRows items={items} compact />
-          </section>
-        ))}
-      </div>
-    );
-  }
-  return <LegacyChangeSummary {...props} />;
-}
-
-function LegacyChangeSummary({
+export function ChangeSummary({
   passesOn,
   stops,
   goneForGood,

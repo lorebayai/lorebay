@@ -6,7 +6,6 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use axum::Json;
-use axum::body::{Body, to_bytes};
 use axum::extract::Request;
 use axum::http::{Method, StatusCode, header, request::Parts};
 use axum::response::{IntoResponse, Response};
@@ -24,6 +23,7 @@ use serde::Serialize;
 use serde_json::{Value, json, to_value};
 use typed_builder::TypedBuilder;
 use url::Url;
+use uuid::Uuid;
 
 use lorebay_core::{
     AgentSpace, ArrivalItem, ArrivalsList, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
@@ -109,16 +109,7 @@ impl ServerHandler for McpServer {
         context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, ErrorData> {
         context.peer.set_peer_info(request.clone());
-        let result = self.negotiate_initialize(&request)?;
-        if upgrades_to_newest(&request)
-            && let Some(upgrade) = context
-                .extensions
-                .get::<Parts>()
-                .and_then(|parts| parts.extensions.get::<UpgradeAnswer>())
-        {
-            upgrade.0.store(true, Ordering::Relaxed);
-        }
-        Ok(result)
+        self.negotiate_initialize(&request)
     }
 
     async fn list_tools(
@@ -588,7 +579,7 @@ impl McpServer {
         }
         if request.request_state.is_some() || request.input_responses.is_some() {
             return self
-                .retry_selected(caller, &request, (target, session))
+                .retry_selected(caller, &request, (target, session, shows))
                 .await;
         }
         if read_mode == ReadMode::Ordinary
@@ -608,24 +599,24 @@ impl McpServer {
             None
         };
         let (name, session) = (request.name.clone(), session.map(str::to_owned));
-        let mut result = self
+        let mut selected = self
             .run_selected(tool, caller, request, (target, offer_hint, read_mode))
             .await;
-        if let Ok(result) = &mut result {
+        if let Ok((result, _)) = &mut selected {
             if session.is_none() && origin == ToolOrigin::ServerBuiltIn {
                 omit_answer_session(result);
             }
             say_ids(result, &name, session.as_deref(), caller);
         }
-        let result = match result {
-            Ok(result) => match notice {
-                Some(notice) => Ok(with_departure_notice(result, notice)),
-                None => Ok(result),
+        let result = match selected {
+            Ok((result, raised)) => match notice {
+                Some(notice) => Ok((with_departure_notice(result, notice), raised)),
+                None => Ok((result, raised)),
             },
             Err(mut error) => match notice.or_else(|| error.take_notice()) {
                 Some(notice) if error.repeats_notice(&notice) => Err(error),
                 Some(notice) if error.is_timeout() => Err(error.with_notice(notice)),
-                Some(notice) => Ok(with_departure_notice(error.into_result(), notice)),
+                Some(notice) => Ok((with_departure_notice(error.into_result(), notice), None)),
                 None => Err(error),
             },
         }?;
@@ -636,9 +627,9 @@ impl McpServer {
         &self,
         caller: &Caller,
         request: &CallToolRequestParams,
-        (target, session): (&mut Option<catalog::OwnedCallTarget>, Option<&str>),
+        (target, session, shows): (&mut Option<catalog::OwnedCallTarget>, Option<&str>, Shows),
     ) -> Result<CallToolResponse, ToolError> {
-        let mut response = request_forms::retry(&self.state, caller, request).await?;
+        let mut response = request_forms::retry(&self.state, caller, request, shows).await?;
         if let CallToolResponse::Complete(result) = &mut response {
             if target.is_none()
                 && let Some(space) = result
@@ -811,7 +802,7 @@ impl McpServer {
             Option<&TaskPluginOfferHint>,
             ReadMode,
         ),
-    ) -> Result<CallToolResult, ToolError> {
+    ) -> Result<(CallToolResult, Option<Uuid>), ToolError> {
         match &tool.handler {
             ToolHandler::Core(name) => {
                 let resolved_space = self
@@ -856,7 +847,7 @@ impl McpServer {
                 let arguments = Value::Object(values);
                 (host.handler)(caller.clone(), arguments)
                     .await
-                    .map(CallToolResult::structured)
+                    .map(|result| (CallToolResult::structured(result), None))
                     .map_err(|error| ToolError::from_host(&host.name, &error))
             }
         }
@@ -1170,10 +1161,8 @@ async fn serve(state: &McpState, mut request: Request) -> Response {
     }
     let timeout = PoolTimeout::default();
     let private_response = PrivateResponse::default();
-    let upgrade = UpgradeAnswer::default();
     request.extensions_mut().insert(timeout.clone());
     request.extensions_mut().insert(private_response.clone());
-    request.extensions_mut().insert(upgrade.clone());
     let refused = Arc::new(AtomicBool::new(false));
     if request.method() == Method::POST {
         let (parts, body) = request.into_parts();
@@ -1197,85 +1186,12 @@ async fn serve(state: &McpState, mut request: Request) -> Response {
                 header::HeaderValue::from_static("private, no-store"),
             );
         }
-        if upgrade.0.load(Ordering::Relaxed) {
-            return upgrade_answer(response, state.body_limit).await;
-        }
         response
     }
 }
 
-fn upgrades_to_newest(request: &InitializeRequestParams) -> bool {
-    if request.client_info.name != "codex-mcp-client"
-        || !request
-            .capabilities
-            .elicitation
-            .as_ref()
-            .is_some_and(|elicitation| elicitation.form.is_some())
-        || !request
-            .client_info
-            .version
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'.')
-    {
-        return false;
-    }
-    let Ok(parts) = request
-        .client_info
-        .version
-        .split('.')
-        .map(str::parse::<u64>)
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        return false;
-    };
-    let Ok(version): Result<[u64; 3], _> = parts.try_into() else {
-        return false;
-    };
-    // Legacy MCP has no fall-forward; Codex's rmcp client switches to per-request metadata on this answer.
-    version >= [0, 180, 0]
-}
-
-async fn upgrade_answer(response: Response, body_limit: usize) -> Response {
-    if response.status() != StatusCode::OK
-        || !response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| {
-                value
-                    .split(';')
-                    .next()
-                    .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json"))
-            })
-    {
-        return response;
-    }
-    let (mut parts, body) = response.into_parts();
-    let Ok(bytes) = to_bytes(body, body_limit).await else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
-    if let Ok(mut body) = serde_json::from_slice::<Value>(&bytes)
-        && let Some(result) = body
-            .as_object_mut()
-            .and_then(|body| body.get_mut("result"))
-            .and_then(Value::as_object_mut)
-    {
-        result.insert(
-            "protocolVersion".to_owned(),
-            json!(ProtocolVersion::V_2026_07_28),
-        );
-        result.remove("instructions");
-        parts.headers.remove(header::CONTENT_LENGTH);
-        return Response::from_parts(parts, Body::from(body.to_string()));
-    }
-    Response::from_parts(parts, Body::from(bytes))
-}
-
 #[derive(Clone, Default)]
 struct PrivateResponse(Arc<AtomicBool>);
-
-#[derive(Clone, Default)]
-struct UpgradeAnswer(Arc<AtomicBool>);
 
 #[derive(Clone, Default)]
 struct PoolTimeout(Arc<AtomicBool>, Arc<Mutex<Option<String>>>);

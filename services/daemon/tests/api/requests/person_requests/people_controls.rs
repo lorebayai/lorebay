@@ -5,10 +5,11 @@ use uuid::Uuid;
 
 use crate::accounts::database_accounts::restart_on_database_accounts;
 
+use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, connect_personal_agent,
-    create_password_session_for, create_space, list_page, namespace_path, request, two_people,
-    two_people_with_personal_spaces,
+    create_password_session_for, create_password_session_ok, create_space, list_page,
+    namespace_path, request, two_people, two_people_with_personal_spaces,
 };
 
 async fn setup() -> (Server, Value, Value, String) {
@@ -67,7 +68,24 @@ async fn approve_request_keeps_configured_server_admin() {
         );
     }
     let server = restart_on_database_accounts(server.stop().await, &["alice", "bob"]).await;
+    let session = create_password_session_ok(&server, DEVICE_A).await;
     for ((method, body), raised) in changes.into_iter().zip(approvals) {
+        let request_id = raised["request"]["id"].as_str().unwrap();
+        let step_up = browser_request(
+            &server,
+            &session,
+            Method::POST,
+            &namespace_path("/step-ups"),
+        )
+        .json(&json!({
+            "request": request_id,
+            "decision": "approve",
+            "password": TEST_PASSWORD,
+        }))
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(step_up.status(), StatusCode::CREATED);
         assert_problem(
             request(&server, &agent, method, &path, body).await,
             StatusCode::CONFLICT,
@@ -75,9 +93,11 @@ async fn approve_request_keeps_configured_server_admin() {
         )
         .await;
         assert_problem(
-            server
-                .browser_post("alice", &approval_path(&raised), &json!({}))
-                .await,
+            browser_request(&server, &session, Method::POST, &approval_path(&raised))
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap(),
             StatusCode::CONFLICT,
             "server.configured_admin",
         )

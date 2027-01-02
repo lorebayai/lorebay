@@ -35,12 +35,13 @@ use lorebay_core::{
     create_space, create_task, create_tenant, decline_personal_context_proposal,
     delete_personal_context, get_personal_context, list_comments, personal_context_purge_function,
     pin_purge_functions, prepare_comment_call, propose_personal_context, put_agent_file_part,
-    read_space, read_task, record_deletion_purge_functions, remove_person, remove_space_member_in,
-    report_agent_file, set_personal_context, space_of_target, start_agent_file_store,
-    view_choice_purge_functions,
+    read_space, read_task, record_deletion_purge_functions, remove_person, remove_space_member,
+    remove_space_member_in, report_agent_file, set_personal_context, space_of_target,
+    start_agent_file_store, view_choice_purge_functions,
 };
 use lorebay_core::{
-    RequestNotificationRead, SpaceMember, change_space_member_role_in, request_notifications_in,
+    RequestNotificationRead, SpaceMember, archive_space, change_space_member_role_in, leave_space,
+    request_notifications_in,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions, begin_read};
 use lorebay_http::RateLimitStore;
@@ -929,6 +930,26 @@ impl<'a> Pc<'a> {
         let (s, sp, r) = (self.0, self.1, LeaveRecipients::default());
         pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, (c, &r))).map(|_| ())
     }
+    pub async fn rm_confirmed(&self, by: &Caller, who: (&str, Option<Uuid>)) -> SmR {
+        let (s, sp, r) = (self.0, self.1, LeaveRecipients::default());
+        let confirmation = match pc_rw!(s, |w| {
+            remove_space_member_in(w, by, sp, who, (RemovalConfirmation::Preview, &r))
+        }) {
+            Err(SpaceMemberError::ConfirmPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(other) => return Err(other),
+            Ok(()) => return Ok(()),
+        };
+        pc_rw!(s, |w| remove_space_member_in(
+            w,
+            by,
+            sp,
+            who,
+            (confirmation, &r)
+        ))
+        .map(|_| ())
+    }
 }
 
 pub fn uid(s: &str) -> Uuid {
@@ -1494,6 +1515,7 @@ pub async fn append(
     content: &str,
 ) -> CheckpointAdded {
     let content = NewCheckpoint {
+        used: Vec::new(),
         spend: None,
         headline: content.to_owned().try_into().unwrap(),
         body: None,
@@ -1916,13 +1938,101 @@ pub async fn change_space_member_role(
     username: &str,
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
+    let confirmation = if role == SpaceRole::Viewer {
+        match state
+            .run_retrying_write(async |write| {
+                change_space_member_role_in(
+                    write,
+                    caller,
+                    slug,
+                    (username, None),
+                    (role, RemovalConfirmation::Preview, &BTreeMap::new()),
+                )
+                .await
+            })
+            .await
+        {
+            Ok(member) => return Ok(member),
+            Err(SpaceMemberError::ConfirmViewerPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        RemovalConfirmation::Preview
+    };
     state
         .run_retrying_write(async |write| {
             let empty = BTreeMap::new();
-            change_space_member_role_in(write, caller, slug, (username, None), (role, true, &empty))
-                .await
+            change_space_member_role_in(
+                write,
+                caller,
+                slug,
+                (username, None),
+                (role, confirmation.clone(), &empty),
+            )
+            .await
         })
         .await
+}
+
+pub async fn remove_space_member_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    username: &str,
+) -> Result<(), SpaceMemberError> {
+    let confirmation =
+        match remove_space_member(state, caller, space, username, RemovalConfirmation::Preview)
+            .await
+        {
+            Ok(()) => return Ok(()),
+            Err(SpaceMemberError::ConfirmPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(error) => return Err(error),
+        };
+    remove_space_member(state, caller, space, username, confirmation).await
+}
+
+pub async fn leave_space_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    recipients: &LeaveRecipients,
+) -> Result<(), SpaceMemberError> {
+    let confirmation = match leave_space(
+        state,
+        caller,
+        space,
+        recipients,
+        RemovalConfirmation::Preview,
+    )
+    .await
+    {
+        Ok(()) => return Ok(()),
+        Err(SpaceMemberError::ConfirmLeavePreview(preview)) => {
+            RemovalConfirmation::Confirmed(preview.confirmation)
+        }
+        Err(error) => return Err(error),
+    };
+    leave_space(state, caller, space, recipients, confirmation).await
+}
+
+pub async fn archive_space_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<Space, SpaceError> {
+    let confirmation = match archive_space(state, caller, space, RemovalConfirmation::Preview).await
+    {
+        Ok(already) => return Ok(already),
+        Err(SpaceError::ArchiveConfirm(preview)) => {
+            RemovalConfirmation::Confirmed(preview.confirmation)
+        }
+        Err(error) => return Err(error),
+    };
+    archive_space(state, caller, space, confirmation).await
 }
 
 pub async fn delete_file_version(

@@ -1,9 +1,10 @@
-import { discoverySchema, type Discovery } from "@lorebay/web/api";
+import type { Discovery } from "@lorebay/web/api";
 
 import { expect, test, type Session } from "../fixtures";
 import {
   addDatabasePerson,
   asPerson,
+  databaseAccountDiscovery,
   expectProfileUnreleased,
   needsAll,
   needsWithRefusals,
@@ -66,20 +67,7 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
   }
   if (!test.needs("surface.server_settings")) return;
   const org = await target.makeOrg(1, { own: true, databaseAccounts: true });
-  const web = org.web ?? discovery.bases.web;
-  const response = await fetch(new URL("/v1/discovery", web));
-  expect(
-    response.ok,
-    `discovery at ${web} returned ${String(response.status)}`,
-  ).toBe(true);
-  const dbDiscovery = discoverySchema.parse(await response.json());
-  if (dbDiscovery.capabilities.flow_modes.session_token !== "run") {
-    test.info().annotations.push({
-      type: "absent",
-      description: "flow_modes.session_token.run",
-    });
-    return;
-  }
+  if (!(await databaseAccountDiscovery(org, discovery.bases.web))) return;
   const admin = await signIn(org, personAt(org, 0));
   const person = await addDatabasePerson(admin, page, org);
   const session = await signIn(org, person);
@@ -87,14 +75,8 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
   const link = await deletionLink(session);
   await view.open(link);
   await view.expectSummary();
-  await expect(
-    session.page.getByRole("heading", { name: "Stops" }),
-  ).toBeVisible();
-  await expect(
-    session.page.getByText(/\b1 command-line sign-in\b/u),
-  ).toBeVisible();
-  await view.confirm("another-person");
-  await view.expectRefusal(`Type ${person.username} to delete your account.`);
+  await expect(session.page.getByText(/^Your terminal .*asks$/u)).toBeVisible();
+  await view.expectConfirmationBlocked("another-person");
   expect((await session.cli.run("profile", "show")).exitCode).toBe(0);
   await view.confirm(person.username);
   await expect(session.page).toHaveURL(/\/account-deleted$/u);

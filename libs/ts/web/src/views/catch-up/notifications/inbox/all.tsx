@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
+import { AgentQuote } from "@lorebay/ui/agent-quote";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Mark } from "@lorebay/ui/mark";
 import { Button } from "@lorebay/ui/button";
@@ -927,7 +928,10 @@ export function ActivityDetail({
         <ActivityActorMark actor={rowActor(item, actors, org)} size="card" />
         <h2 className={css.activityTitle} data-pane-heading tabIndex={-1}>
           {/* The server's full sentence names a task by key; a titled record below names it better. */}
-          {item.taskActivity && item.records?.some(({ title }) => title) ? (
+          {item.receipt?.channelCode === "chat_relay" ||
+          item.receipt?.channelCode === "cli_relay" ? (
+            t("web.catchUp.inbox.recordedByAgents")
+          ) : item.taskActivity && item.records?.some(({ title }) => title) ? (
             item.taskActivity
           ) : item.kind === "Result" && item.object && item.actor ? (
             t("web.catchUp.inbox.deliveredResult", {
@@ -944,6 +948,19 @@ export function ActivityDetail({
           )}
         </h2>
       </div>
+      {item.receipt?.channelCode === "chat_relay" ||
+      item.receipt?.channelCode === "cli_relay" ? (
+        <div>
+          <AgentQuote
+            variant="display"
+            text={item.title || item.text || ""}
+            attribution={
+              [item.actor, item.receipt.channel].filter(Boolean).join(" · ") ||
+              undefined
+            }
+          />
+        </div>
+      ) : null}
       {item.kind === "Result"
         ? (item.object || item.result || href) && (
             <ResultCard

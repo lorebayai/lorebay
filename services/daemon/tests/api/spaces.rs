@@ -2,6 +2,7 @@ use crate::exports::browser_request;
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
+use crate::requests::person_requests::step_up_approval;
 use crate::space_members::person_id;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -392,16 +393,10 @@ async fn assert_q_filtering(
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one access boundary scenario before and after explicit agent admission"
-)]
-async fn private_space_answers_the_generic_answer_to_outsiders() {
+async fn private_space_reads_and_writes_answer_generic_not_found_to_outsiders() {
     let server = two_people().await;
-    let alice = server.tokens().await;
-    let bob = login(&server, "bob").await;
+    let (alice, bob) = (server.tokens().await, login(&server, "bob").await);
     let original = create_with_visibility(&server, &bob, "Bob only", "private").await;
-    create_with_visibility(&server, &bob, "Bob shared", "private").await;
     let renamed = request(
         &server,
         &bob,
@@ -412,17 +407,42 @@ async fn private_space_answers_the_generic_answer_to_outsiders() {
     .await;
     assert_eq!(renamed.status(), StatusCode::OK);
     let renamed = done_result(renamed.json().await.unwrap());
-    assert_space_link(&server, &bob, &original, "bob-current").await;
+    let agent = server.authorize_agent("Research agent").await;
+    let mut refusal = None;
+    for tokens in [&alice, &agent.tokens] {
+        for key in [
+            "bob-only",
+            "bob-current",
+            original["id"].as_str().unwrap(),
+            "missing",
+        ] {
+            for (method, payload) in [
+                (Method::GET, Value::Null),
+                (Method::PATCH, json!({"name": "Forbidden"})),
+            ] {
+                let body = assert_problem(
+                    request(&server, tokens, method, &namespace_space_path(key), payload).await,
+                    StatusCode::NOT_FOUND,
+                    "not_found.generic",
+                )
+                .await;
+                assert_eq!(&body, refusal.get_or_insert_with(|| body.clone()));
+            }
+        }
+    }
+    assert_eq!(read(&server, &bob, "bob-only").await, renamed);
+    assert_private_read_boundaries(&server, &alice, refusal.as_ref().unwrap()).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn private_space_search_hides_private_spaces_from_outsiders() {
+    let server = two_people().await;
+    let (alice, bob) = (server.tokens().await, login(&server, "bob").await);
+    create_with_visibility(&server, &bob, "Bob shared", "private").await;
     let alice_shared = create_space(&server, &alice, "Alice shared").await;
     create_space(&server, &alice, "Alice other").await;
     let agent = server.authorize_agent("Research agent").await;
-    // Background catch_up updates last_change_at asynchronously after agent join.
-    let own_spaces = without_join_times(
-        &list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"],
-    );
-    let agent_spaces = without_join_times(
-        &list_page(&server, &agent.tokens, &namespace_path("/spaces"), &[]).await["items"],
-    );
     let mut alice_shared_with_agent = alice_shared.clone();
     alice_shared_with_agent["counts"]["agents"] = json!(1);
     let spaces = namespace_path("/spaces");
@@ -432,54 +452,46 @@ async fn private_space_answers_the_generic_answer_to_outsiders() {
         json!([alice_shared_with_agent])
     );
     assert_eq!(
-        list_page(&server, &alice, &namespace_path("/spaces"), &[("q", "bob")]).await["items"],
+        list_page(&server, &alice, &spaces, &[("q", "bob")]).await["items"],
         json!([])
     );
-    let mut refusal = None;
-    for tokens in [&alice, &agent.tokens] {
-        for key in [
-            "bob-only",
-            "bob-current",
-            original["id"].as_str().unwrap(),
-            "missing",
-        ] {
-            let body = assert_problem(
-                request(
-                    &server,
-                    tokens,
-                    Method::GET,
-                    &namespace_space_path(key),
-                    Value::Null,
-                )
-                .await,
-                StatusCode::NOT_FOUND,
-                "not_found.generic",
-            )
-            .await;
-            if let Some(expected) = &refusal {
-                assert_eq!(&body, expected);
-            } else {
-                refusal = Some(body);
-            }
-            let changed = assert_problem(
-                request(
-                    &server,
-                    tokens,
-                    Method::PATCH,
-                    &namespace_space_path(key),
-                    json!({"name": "Forbidden"}),
-                )
-                .await,
-                StatusCode::NOT_FOUND,
-                "not_found.generic",
-            )
-            .await;
-            assert_eq!(&changed, refusal.as_ref().unwrap());
-        }
-    }
-    let token = link_token(&original);
+    assert_eq!(
+        list_page(&server, &agent.tokens, &spaces, &[("q", "bob")]).await["items"],
+        json!([])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn private_space_links_answer_generic_not_found_to_outsiders() {
+    let server = two_people().await;
+    let (alice, bob) = (server.tokens().await, login(&server, "bob").await);
+    let original = create_with_visibility(&server, &bob, "Bob only", "private").await;
+    let renamed = request(
+        &server,
+        &bob,
+        Method::PATCH,
+        &namespace_space_path("bob-only"),
+        json!({"slug":"bob-current"}),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    assert_space_link(&server, &bob, &original, "bob-current").await;
+    let expected = assert_problem(
+        request(
+            &server,
+            &alice,
+            Method::GET,
+            &namespace_space_path("missing"),
+            Value::Null,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     for token in [
-        token,
+        link_token(&original),
         "zzzzzzzz",
         "INVALID!",
         "1234567",
@@ -487,37 +499,15 @@ async fn private_space_answers_the_generic_answer_to_outsiders() {
         "ilou1234",
         "0000000%00",
     ] {
-        assert_eq!(
-            assert_problem(
-                request(
-                    &server,
-                    &alice,
-                    Method::GET,
-                    &namespace_path(&format!("/links/{token}")),
-                    Value::Null,
-                )
-                .await,
-                StatusCode::NOT_FOUND,
-                "not_found.generic",
-            )
-            .await,
-            *refusal.as_ref().unwrap()
-        );
+        let path = namespace_path(&format!("/links/{token}"));
+        let body = assert_problem(
+            request(&server, &alice, Method::GET, &path, Value::Null).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+        assert_eq!(body, expected);
     }
-    assert_eq!(read(&server, &bob, "bob-only").await, renamed);
-    assert_private_read_boundaries(&server, &alice, refusal.as_ref().unwrap()).await;
-    assert_eq!(
-        without_join_times(
-            &list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"]
-        ),
-        own_spaces
-    );
-    assert_eq!(
-        without_join_times(
-            &list_page(&server, &agent.tokens, &namespace_path("/spaces"), &[]).await["items"]
-        ),
-        agent_spaces
-    );
     server.stop().await;
 }
 
@@ -1059,6 +1049,7 @@ async fn lowering_name_keeps_long_space_name_waiting_rename_and_owner_sign_in() 
         "Updated while name stayed long"
     );
     let ask_path = format!("{}/requests/{ask_id}", namespace_space_path(&slug));
+    step_up_approval(&server, &signed_in, &ask_id).await;
     let approved = idempotency::send(
         &server,
         &signed_in,

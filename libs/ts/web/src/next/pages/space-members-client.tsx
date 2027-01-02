@@ -52,9 +52,11 @@ import {
   apiRole,
   buildLeaveData,
   buildRemovalData,
+  leaveRecipients,
   memberActionRefusal,
   membersAddress,
   membersSearch,
+  offerCurrentRecipients,
   queryPatchFromAddress,
   type MembersQuery,
 } from "./space-members-data";
@@ -172,6 +174,7 @@ export function SpaceMembersClient({
   >(undefined);
   const pendingRecipientsRef = useRef<Readonly<Record<string, string>>>({});
   const writeUnresolvedRef = useRef(false);
+  const recheckLeaveRef = useRef(false);
   const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
     undefined,
   );
@@ -191,12 +194,19 @@ export function SpaceMembersClient({
       : add && navigation.permissions?.has("write_content") && rows.length > 0),
   );
 
+  const leaveRequestsCopy = {
+    label: (count: number) =>
+      t("web.spaceManage.leave.requestsPassingOn", { count }),
+    fallback: t("web.spaceManage.leave.requestsFallback"),
+  };
+
   function clearConfirmationState() {
     leavePreviewSeqRef.current += 1;
     confirmKeyRef.current = undefined;
     lastReviewedRef.current = undefined;
     pendingRecipientsRef.current = {};
     writeUnresolvedRef.current = false;
+    recheckLeaveRef.current = false;
     setPreviewPending(false);
     setPreviewError(undefined);
     setPreviewReset(undefined);
@@ -223,10 +233,11 @@ export function SpaceMembersClient({
   async function refreshLeavePreview(
     person: RosterPerson,
     recipients: Readonly<Record<string, string>>,
+    keepError?: boolean,
   ) {
     const seq = ++leavePreviewSeqRef.current;
     pendingRecipientsRef.current = recipients;
-    if (!writeUnresolvedRef.current) {
+    if (!writeUnresolvedRef.current && !keepError) {
       setConfirmError(undefined);
     }
     setPreviewPending(true);
@@ -255,11 +266,7 @@ export function SpaceMembersClient({
           answer.value,
           person,
           rows,
-          {
-            label: (count) =>
-              t("web.spaceManage.leave.requestsPassingOn", { count }),
-            fallback: t("web.spaceManage.leave.requestsFallback"),
-          },
+          leaveRequestsCopy,
           requests,
         );
         setRemoval(nextData);
@@ -269,7 +276,12 @@ export function SpaceMembersClient({
         return;
       }
       setPreviewPending(false);
-      setPreviewError(t("web.spaceManage.removeSomeone.previewRefreshFailed"));
+      const refused = !answer.ok && answer.code === "validation.failed";
+      setPreviewError(
+        (refused ? answer.detail : undefined) ??
+          t("web.spaceManage.removeSomeone.previewRefreshFailed"),
+      );
+      if (refused) refresh();
     } catch {
       if (seq !== leavePreviewSeqRef.current) return;
       setPreviewPending(false);
@@ -310,6 +322,7 @@ export function SpaceMembersClient({
         setRemoval({
           agents: [],
           goals: [],
+          refusalCode: answer.code,
           refusal: memberActionRefusal(
             t,
             answer,
@@ -331,11 +344,13 @@ export function SpaceMembersClient({
         router.refresh();
         return;
       }
-      const data = buildLeaveData(t, answer.value, person, rows, {
-        label: (count) =>
-          t("web.spaceManage.leave.requestsPassingOn", { count }),
-        fallback: t("web.spaceManage.leave.requestsFallback"),
-      });
+      const data = buildLeaveData(
+        t,
+        answer.value,
+        person,
+        rows,
+        leaveRequestsCopy,
+      );
       lastReviewedRef.current = { data, recipients: {} };
       pendingRecipientsRef.current = {};
       setPreviewPending(false);
@@ -688,7 +703,13 @@ export function SpaceMembersClient({
           requests = value;
         }
       }
-      const scope = JSON.stringify({ kind: "leave", goals, requests });
+      const confirmation = removal?.confirmation;
+      const scope = JSON.stringify({
+        kind: "leave",
+        goals,
+        requests,
+        confirmation,
+      });
       const idempotencyKey = confirmKeyFor(scope);
       inFlightRef.current = true;
       setConfirmPending(true);
@@ -699,10 +720,29 @@ export function SpaceMembersClient({
           namespace: namespace.id,
           space: space.id,
           confirm: true,
+          confirmation,
           idempotencyKey,
           ...(Object.keys(goals).length > 0 ? { goals } : {}),
           ...(requests ? { requests } : {}),
         });
+        if (answer.ok && answer.value.kind === "preview") {
+          writeUnresolvedRef.current = false;
+          confirmKeyRef.current = undefined;
+          const person = rows.find((entry) => entry.id === leaveId);
+          if (!person) return;
+          const data = buildLeaveData(
+            t,
+            answer.value,
+            person,
+            rows,
+            leaveRequestsCopy,
+            requests,
+          );
+          setRemoval(data);
+          lastReviewedRef.current = { data, recipients };
+          pendingRecipientsRef.current = recipients;
+          return;
+        }
         if (answer.ok) {
           redirecting = true;
           clearConfirmationState();
@@ -722,6 +762,25 @@ export function SpaceMembersClient({
         }
         writeUnresolvedRef.current = false;
         confirmKeyRef.current = undefined;
+        if (answer.code === "space.last_owner") {
+          setRemoval({
+            agents: [],
+            goals: [],
+            refusalCode: answer.code,
+            refusal: memberActionRefusal(
+              t,
+              answer,
+              t("web.spaceManage.leave.confirmError", { brand: t("brand") }),
+              { action: "leave", spaceName: space.name },
+            ),
+          });
+          return;
+        }
+        if (answer.code === "validation.failed") {
+          pendingRecipientsRef.current = recipients;
+          recheckLeaveRef.current = true;
+          refresh();
+        }
         setConfirmError(
           memberActionRefusal(
             t,
@@ -752,13 +811,18 @@ export function SpaceMembersClient({
     if (!subject) return;
     const { person } = subject;
 
-    const scope = `${change.kind}:${person.id}`;
+    const confirmation = removal?.confirmation;
+    const scope = `${change.kind}:${person.id}:${confirmation ?? ""}`;
     const idempotencyKey = confirmKeyFor(scope);
     inFlightRef.current = true;
     setConfirmPending(true);
     setConfirmError(undefined);
 
     let keepPending = false;
+    const showChanged = (preview: Parameters<typeof buildRemovalData>[1]) => {
+      confirmKeyRef.current = undefined;
+      setRemoval(buildRemovalData(t, preview, person));
+    };
     try {
       if (change.kind === "viewer") {
         const answer = await changeMemberAction({
@@ -767,8 +831,13 @@ export function SpaceMembersClient({
           ...subject.member,
           role: "viewer",
           confirm: true,
+          confirmation,
           idempotencyKey,
         });
+        if (answer.ok && answer.value.kind === "preview") {
+          showChanged(answer.value);
+          return;
+        }
         if (answer.ok) {
           roleKeysRef.current.delete(person.id);
           clearConfirmationState();
@@ -815,8 +884,13 @@ export function SpaceMembersClient({
         space: space.id,
         ...subject.member,
         confirm: true,
+        confirmation,
         idempotencyKey,
       });
+      if (answer.ok && answer.value.kind === "preview") {
+        showChanged(answer.value);
+        return;
+      }
       if (answer.ok) {
         keepPending = true;
         roleKeysRef.current.delete(person.id);
@@ -897,6 +971,29 @@ export function SpaceMembersClient({
       ? reader
       : undefined;
 
+  function stillEligible(picks: Readonly<Record<string, string>>) {
+    const ids = new Set(
+      leaveRecipients(rows, leaveId ?? "").map(({ id }) => id),
+    );
+    return Object.fromEntries(
+      Object.entries(picks).filter(([, id]) => ids.has(id)),
+    );
+  }
+
+  // After a refused leave, the fresh roster says which picks still stand.
+  const recheckLeave = useEffectEvent(() => {
+    if (!recheckLeaveRef.current) return;
+    recheckLeaveRef.current = false;
+    const self = rows.find((entry) => entry.id === leaveId && !entry.left);
+    if (self) {
+      const picks = stillEligible(pendingRecipientsRef.current);
+      void refreshLeavePreview(self, picks, true);
+    }
+  });
+  useEffect(() => {
+    recheckLeave();
+  }, [rows]);
+
   // The sidebar's actions come here as `?open=`, which goes once acted on, so a reload stays shut.
   const asked = useSearchParams().get("open");
   const openAsked = useEffectEvent((what: string) => {
@@ -954,7 +1051,11 @@ export function SpaceMembersClient({
       waitingIncomplete={waitingIncomplete}
       address={membersAddress(shownQuery, { record })}
       dialog={targetGoneRefusal ? undefined : dialog}
-      removal={removal}
+      removal={
+        dialog?.kind === "leave" && removal && !removal.refusal
+          ? offerCurrentRecipients(removal, leaveRecipients(rows, dialog.id))
+          : removal
+      }
       add={add}
       onAddAgent={canAddAgent ? join.open : undefined}
       receipt={receipt}
@@ -981,7 +1082,9 @@ export function SpaceMembersClient({
       }}
       onRetryPreview={() => {
         const self = rows.find((entry) => entry.id === leaveId && !entry.left);
-        if (self) void refreshLeavePreview(self, pendingRecipientsRef.current);
+        if (!self) return;
+        const picks = stillEligible(pendingRecipientsRef.current);
+        void refreshLeavePreview(self, picks);
       }}
       onRestorePreview={restoreLeavePreview}
       onDecideJoin={noop}

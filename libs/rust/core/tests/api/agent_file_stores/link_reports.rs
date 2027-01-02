@@ -1,12 +1,15 @@
+use crate::helpers;
 use lorebay_core::{
-    AgentFileError, AgentFileLinkOutcome, Caller, CreatedTask, FileAt, FileDetailBody, LinkAddress,
-    LinkText, NewAgentFileLink, PageOptions, PersonDetails, SpaceAccessError, SpaceFileFilters,
-    SpaceHoldScope, SpaceRole, TaskAccessError, archive_space, change_person, delete_task,
-    link_agent_file, list_arrivals, list_space_files_ranked, read_space_file, report_file_link,
-    withdraw_file_report,
+    AgentFileError, AgentFileLinkOutcome, AgentFileName, Caller, CreatedTask, FileAt,
+    FileDetailBody, LinkAddress, LinkText, NewAgentFile, NewAgentFileLink, NewAgentFileStore,
+    NewLinkCapture, PageOptions, PersonDetails, SpaceAccessError, SpaceFileFilters, SpaceHoldScope,
+    SpaceRole, TaskAccessError, change_person, delete_task, link_agent_file, list_arrivals,
+    list_space_files_ranked, parse_link_status_at, read_space_file, report_file_link,
+    start_agent_file_store, withdraw_file_report,
 };
 use lorebay_http::PageSizes;
 
+use super::support::{StoreFixture, put, report};
 use super::{
     SPACE, TENANT_ID, change_space_member_role, finish_for_review, hold_for_review, member,
     set_file_completed_at, uploaded, uploaded_named, with_blob_stores,
@@ -122,36 +125,132 @@ async fn report_file_link_tracks_multiple_reporters_and_withdraw_leaves_others()
     .await;
 }
 
+async fn upload_test_capture(store: &StoreFixture, task: &CreatedTask, name: &str) -> String {
+    let file = NewAgentFile::builder()
+        .file_name(AgentFileName::try_from(name.to_owned()).unwrap())
+        .summary(Some("Copy".to_owned().try_into().unwrap()))
+        .capture(true)
+        .build();
+    let started = store
+        .fixture
+        .state
+        .run_write(async |write| {
+            start_agent_file_store(
+                write,
+                &store.streams,
+                &store.fixture.agent,
+                target(task),
+                NewAgentFileStore { file, size: 4 },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    put(store, task, &started, 0, b"copy".to_vec())
+        .await
+        .unwrap();
+    report(store, &store.fixture.state, task, &started, 4)
+        .await
+        .unwrap();
+    started.file_id
+}
+
+async fn record_link_with_capture(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    address: &str,
+    title: &str,
+    copy_id: String,
+) -> AgentFileLinkOutcome {
+    let taken_at = parse_link_status_at("2026-11-18T10:30:00Z").unwrap();
+    let input = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from(address.to_owned()).unwrap())
+        .title(Some(LinkText::try_from(title.to_owned()).unwrap()))
+        .capture(Some(
+            NewLinkCapture::builder()
+                .file_id(copy_id)
+                .taken_at(taken_at)
+                .build(),
+        ))
+        .build();
+    fixture
+        .state
+        .run_write(async |write| link_agent_file(write, &fixture.agent, target(task), input).await)
+        .await
+        .unwrap()
+}
+
+async fn read_report_count(
+    store: &StoreFixture,
+    caller: &Caller,
+    link: &AgentFileLinkOutcome,
+) -> usize {
+    let detail = read_space_file(
+        &store.fixture.state,
+        &store.streams,
+        caller,
+        file_at(link),
+        None,
+    )
+    .await
+    .unwrap();
+    let live = match detail.detail {
+        FileDetailBody::Live(live) => Some(live),
+        _ => None,
+    }
+    .unwrap();
+    live.file.file.link.unwrap().reports.len()
+}
+
 #[tokio::test]
 async fn link_file_update_clears_reports_only_for_that_address() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
-        let (task, first) = setup_link(fixture).await;
+        fixture.space().await;
+        let task = fixture.task("Check restricted link").await;
+        let copy_1 = upload_test_capture(store, &task, "c1.txt").await;
+        let copy_2 = upload_test_capture(store, &task, "c2.txt").await;
+        let first =
+            record_link_with_capture(fixture, &task, DOC_URL, "Restricted doc", copy_1.clone())
+                .await;
         let second = record_link(fixture, &task, OTHER_URL, "Other doc").await;
         let sam = space_member(fixture, "sam", SpaceRole::Viewer).await;
-        for link in [&first, &second] {
+        let ana = space_member(fixture, "ana", SpaceRole::Contributor).await;
+        for reporter in [&sam, &ana] {
             fixture
                 .state
-                .run_write(async |write| report_file_link(write, &sam, file_at(link)).await)
+                .run_write(async |write| report_file_link(write, reporter, file_at(&first)).await)
                 .await
                 .unwrap();
         }
-        record_link(fixture, &task, DOC_URL, "Updated doc").await;
-        let detail_a = read_space_file(&fixture.state, &store.streams, &sam, file_at(&first), None)
+        fixture
+            .state
+            .run_write(async |write| report_file_link(write, &sam, file_at(&second)).await)
             .await
             .unwrap();
-        let detail_b =
-            read_space_file(&fixture.state, &store.streams, &sam, file_at(&second), None)
-                .await
-                .unwrap();
-        let FileDetailBody::Live(live_a) = detail_a.detail else {
-            panic!("expected live link");
-        };
-        let FileDetailBody::Live(live_b) = detail_b.detail else {
-            panic!("expected live link");
-        };
-        assert!(live_a.file.file.link.unwrap().reports.is_empty());
-        assert_eq!(live_b.file.file.link.unwrap().reports.len(), 1);
+
+        let title_only = record_link(fixture, &task, DOC_URL, "Updated doc").await;
+        let kept_link = title_only.file.link.unwrap();
+        assert_eq!(kept_link.reports.len(), 2);
+        assert_eq!(kept_link.capture.unwrap().file_id, copy_1);
+
+        let replaced =
+            record_link_with_capture(fixture, &task, DOC_URL, "Updated doc", copy_2.clone()).await;
+        assert!(replaced.file.link.as_ref().unwrap().reports.is_empty());
+        assert_eq!(
+            replaced
+                .file
+                .link
+                .as_ref()
+                .unwrap()
+                .capture
+                .as_ref()
+                .unwrap()
+                .file_id,
+            copy_2
+        );
+        assert_eq!(read_report_count(store, &sam, &first).await, 0);
+        assert_eq!(read_report_count(store, &sam, &second).await, 1);
     })
     .await;
 }
@@ -232,7 +331,7 @@ async fn report_file_link_refuses_archived_space() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
         let (_, link) = setup_link(fixture).await;
-        archive_space(&fixture.state, &fixture.person, SPACE, true)
+        helpers::archive_space_confirmed(&fixture.state, &fixture.person, SPACE)
             .await
             .unwrap();
         let err = fixture
@@ -259,7 +358,7 @@ async fn withdraw_file_report_refuses_archived_space() {
             .run_write(async |write| report_file_link(write, &fixture.person, file_at(&link)).await)
             .await
             .unwrap();
-        archive_space(&fixture.state, &fixture.person, SPACE, true)
+        helpers::archive_space_confirmed(&fixture.state, &fixture.person, SPACE)
             .await
             .unwrap();
         let err = fixture

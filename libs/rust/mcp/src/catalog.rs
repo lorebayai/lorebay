@@ -633,16 +633,18 @@ fn get_task_outline() -> (ToolName, Tool) {
 }
 
 fn add_checkpoint(texts: &TextSettings) -> (ToolName, Tool) {
+    let mut used = goals::used_result_schema();
+    used["default"] = json!([]);
     tool(
         ToolName::AddCheckpoint,
         format!(
-            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), lacks (empty sections and Verified items lacking evidence), and next when a picked-up suggestion is still unanswered. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. List used results by task_id and submitted version in used. The results must be from tasks you planned under this task's goal. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), lacks (empty sections and Verified items lacking evidence), used_task_ids when results are named, and next when a picked-up suggestion is still unanswered. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
             note = texts.note
         ),
         json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":texts.title},
             "body":{"type":["string","null"],"maxLength":texts.note},
             "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false},
-            "spend": goals::spend_schema(texts), "result": task_result_schema(texts)}),
+            "spend": goals::spend_schema(texts), "result": task_result_schema(texts), "used": used}),
         &["task_id", "headline"],
         false,
     )
@@ -765,15 +767,16 @@ fn upload_agent_file(files: &FileSettings, texts: &TextSettings) -> (ToolName, T
     tool(
         ToolName::UploadAgentFile,
         format!(
-            "Save a file on a task you hold. At most {inline}: pass task_id, name, description, content and encoding (utf-8 or base64), and it is saved. Bigger, up to {largest}: pass task_id, name, description and size, the file's exact bytes, and no content. The answer has an id and upload, an address that needs no token and works until expires_at, for this file alone. Send the bytes there: curl -H 'Content-Type: application/octet-stream' --data-binary @FILE 'UPLOAD&offset=0'. Over {part}, run split -b {split} and send the parts in order, offset being the bytes already sent. A part before the last is at least 5 MiB and whole 64 KiB blocks. Then call upload_file with only store_id and a new idempotency_key; repeating that changes nothing. Text, plain-text uploads under any name, and PDF are scanned for secrets: file.secret_found names the line or page, file.scan_unfinished says what could not be read, and a refusal removes the bytes. Where the server offers office previews, Word, slides and spreadsheet files are scanned too: on idempotency.in_progress, send the same call again with the same idempotency_key. Other binary files stay unscanned."
+            "Save a file on a task you hold. At most {inline}: pass task_id, name, description (optional for an image or a capture copy), content and encoding (utf-8 or base64), and it is saved. Bigger, up to {largest}: pass task_id, name, description (optional for an image or a capture copy) and size, the file's exact bytes, and no content. The answer has an id and upload, an address that needs no token and works until expires_at, for this file alone. Send the bytes there: curl -H 'Content-Type: application/octet-stream' --data-binary @FILE 'UPLOAD&offset=0'. Over {part}, run split -b {split} and send the parts in order, offset being the bytes already sent. A part before the last is at least 5 MiB and whole 64 KiB blocks. Then call upload_file with only store_id and a new idempotency_key; repeating that changes nothing. Set capture to true to store an evidence copy of a linked page that link_file then names; a copy is never listed as a file or search result. Text, plain-text uploads under any name, and PDF are scanned for secrets: file.secret_found names the line or page, file.scan_unfinished says what could not be read, and a refusal removes the bytes. Where the server offers office previews, Word, slides and spreadsheet files are scanned too: on idempotency.in_progress, send the same call again with the same idempotency_key. Other binary files stay unscanned."
         ),
         json!({
             "task_id":{"type":"string"},
             "name":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Nonempty file name, at most 255 UTF-8 bytes."},
-            "description":{"type":"string", "minLength":1, "maxLength":texts.summary},
+            "description":{"type":"string", "minLength":1, "maxLength":texts.summary, "description":"Required unless the file is an image or capture is true."},
             "size":{"type":"integer", "minimum":0, "description":"The file's exact bytes. Only without content."},
             "role":{"type":"string", "enum":["requested", "supporting"], "default":"requested"},
             "text":{"type":"string", "description":"A text rendition of an image."},
+            "capture":{"type":"boolean", "default":false, "description":"True to store an evidence copy that link_file then names. Never listed as a file or search result."},
             "content":{"type":"string", "description":format!("The whole file, at most {inline} decoded.")},
             "encoding":{"type":"string", "enum":["utf-8", "base64"]},
             "store_id":{"type":"string", "description":"The id a start returned, passed alone once its bytes are sent."}
@@ -786,7 +789,7 @@ fn upload_agent_file(files: &FileSettings, texts: &TextSettings) -> (ToolName, T
 fn link_file(most_people: usize, texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::LinkFile,
-        "Record or update an external http or https link on a working or waiting task you hold. Re-recording the same address updates that record in place. The link is never fetched or unfurled; title, summary, version and status are sanitized for secrets and hidden text, and an address containing a secret is refused. Returns outcome done, the link record, omitted fields, and version_prompt when version is absent.",
+        "Record or update an external http or https link on a working or waiting task you hold. Re-recording the same address updates that record in place. Pass capture with file_id (from upload_file with capture: true) and taken_at to attach or replace its evidence copy; leaving capture out of a re-record keeps the stored copy and its reports. The link is never fetched or unfurled; title, summary, version and status are sanitized for secrets and hidden text, and an address containing a secret is refused. Returns outcome done, the link record, omitted fields, and version_prompt when version is absent.",
         json!({
             "task_id":{"type":"string"},
             "address":{"type":"string", "minLength":1, "maxLength":texts.link_address, "description":"External http or https URL (never fetched or unfurled; must not contain a secret or surrounding whitespace)."},
@@ -805,6 +808,15 @@ fn link_file(most_people: usize, texts: &TextSettings) -> (ToolName, Tool) {
                     "people":{"type":"array", "items":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES}, "minItems":1, "maxItems":most_people}
                 },
                 "required":["kind"],
+                "additionalProperties":false
+            },
+            "capture":{
+                "type":"object",
+                "properties":{
+                    "file_id":{"type":"string", "minLength":1, "description":"File ID from upload_file with capture: true."},
+                    "taken_at":{"type":"string", "format":"date-time", "description":"RFC 3339 timestamp when the copy was taken."}
+                },
+                "required":["file_id", "taken_at"],
                 "additionalProperties":false
             }
         }),
@@ -844,7 +856,7 @@ fn get_file(scanned_text: usize) -> (ToolName, Tool) {
     tool(
         ToolName::GetFile,
         format!(
-            "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past {cut}. An attached file has task null and attached_to giving its goal and check or its published Knowledge entry, with its attacher and time. An erased version gives its number and tombstone. Links give kind link, summary and link metadata. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked."
+            "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past {cut}. An attached file has task null and attached_to giving its goal and check or its published Knowledge entry, with its attacher and time. An erased version gives its number and tombstone. Links give kind link, summary, link metadata, and link.capture when an evidence copy is stored (with text and text_cut for a text copy). State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked."
         ),
         json!({
             "file_id": {"type":"string", "description":"File ID from list_files, get_task, upload_file or link_file."},

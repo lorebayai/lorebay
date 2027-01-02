@@ -29,6 +29,7 @@ export type OtpInputProps = Omit<
 > & {
   className?: string;
   size?: "default" | "phone";
+  variant?: "setup";
   status?: OtpInputStatus;
   /** Overrides the feedback for the current verification status. */
   message?: string;
@@ -79,6 +80,7 @@ export function VerificationStatus({
 export function OtpInput({
   className,
   size = "default",
+  variant,
   status = "idle",
   message,
   hideFeedback = false,
@@ -98,13 +100,13 @@ export function OtpInput({
   );
 
   useEffect(() => {
-    if (status !== "wrong") return;
+    if (variant === "setup" || status !== "wrong") return;
 
     const input = inputFrame.current?.querySelector("input");
     if (input && input.matches(":focus") && input.value.length === 6) {
       input.setSelectionRange(5, 6);
     }
-  }, [status]);
+  }, [status, variant]);
 
   const change: NonNullable<OtpInputProps["onValueChange"]> = (
     next,
@@ -152,6 +154,7 @@ export function OtpInput({
         pattern="digits"
         className={cx(styles.boxes, className)}
         data-size={size}
+        data-variant={variant}
         data-status={status}
         disabled={disabled || status === "locked"}
         readOnly={readOnly || status === "verifying" || status === "done"}
@@ -165,35 +168,44 @@ export function OtpInput({
         aria-invalid={status === "wrong" || invalid}
         onValueChange={change}
       >
-        {slotGroups.map((group) => (
-          <UiOtpInputGroup className={styles.group} key={group[0]}>
-            {group.map((index) => (
-              <UiOtpInputSlot className={styles.cell} key={index} index={index}>
-                {({ char }) => {
-                  if (!char) return null;
+        {(variant === "setup" ? [[0, 1, 2, 3, 4, 5]] : slotGroups).map(
+          (group) => (
+            <UiOtpInputGroup className={styles.group} key={group[0]}>
+              {group.map((index) => (
+                <UiOtpInputSlot
+                  className={styles.cell}
+                  key={index}
+                  index={index}
+                >
+                  {({ char }) => {
+                    if (!char) return null;
 
-                  const animate = ripple && index >= ripple.from;
-                  return (
-                    <span
-                      key={animate ? ripple.id : 0}
-                      className={animate ? styles.land : undefined}
-                      style={
-                        animate
-                          ? ({
-                              "--otp-input-slot-offset": index - ripple.from,
-                            } as CSSProperties)
-                          : undefined
-                      }
-                    >
-                      {char}
-                    </span>
-                  );
-                }}
-              </UiOtpInputSlot>
-            ))}
-          </UiOtpInputGroup>
-        ))}
-        <UiOtpInputSeparator className={styles.separator} />
+                    const animate =
+                      variant !== "setup" && ripple && index >= ripple.from;
+                    return (
+                      <span
+                        key={animate ? ripple.id : 0}
+                        className={animate ? styles.land : undefined}
+                        style={
+                          animate
+                            ? ({
+                                "--otp-input-slot-offset": index - ripple.from,
+                              } as CSSProperties)
+                            : undefined
+                        }
+                      >
+                        {char}
+                      </span>
+                    );
+                  }}
+                </UiOtpInputSlot>
+              ))}
+            </UiOtpInputGroup>
+          ),
+        )}
+        {variant !== "setup" && (
+          <UiOtpInputSeparator className={styles.separator} />
+        )}
       </UiOtpInput>
       {!hideFeedback && (
         <VerificationStatus id={statusId} status={status} message={message} />

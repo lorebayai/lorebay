@@ -9,7 +9,8 @@ use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use lorebay_core::{CallerError, STEP_UP_SURFACE, valid_link_token};
 use lorebay_http::{
-    ApiTime, ClientIp, check_idempotency_headers, feature_unsupported, malformed, present,
+    ApiTime, ClientIp, RequestId, check_idempotency_headers, feature_unsupported, malformed,
+    present,
 };
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::ProblemDocument;
@@ -41,6 +42,7 @@ use crate::problem::{
     AuthProblem, field_not_accepted_message, field_problem, internal_problem, read_json,
     require_non_empty,
 };
+use crate::telemetry::{AuthFlow, record_problem_result};
 use crate::{AuthState, SignInKind, messages};
 
 const CLIENT_AGENT_HEADER: &str = "Lorebay-Client-Agent";
@@ -295,11 +297,23 @@ pub(crate) async fn create(
     headers: HeaderMap,
     request: Request,
 ) -> Result<Response, AuthProblem> {
+    let request_id = request.extensions().get::<RequestId>().cloned();
+    let result = create_session(&state, address, &headers, request).await;
+    record_problem_result(AuthFlow::SignIn, &result, request_id.as_ref());
+    result
+}
+
+async fn create_session(
+    state: &AuthState,
+    address: IpAddr,
+    headers: &HeaderMap,
+    request: Request,
+) -> Result<Response, AuthProblem> {
     let request = if state.bot_check.capabilities().provider.is_some() {
         let CreateSessionRequest {
             mut fields,
             bot_check,
-        } = read_json(request, &state).await?;
+        } = read_json(request, state).await?;
         if fields.method == PASSWORD_METHOD {
             let token = bot_check
                 .as_ref()
@@ -309,26 +323,26 @@ pub(crate) async fn create(
                     password_field(Some(value)).map(|token| Secret::from(token.to_owned()))
                 })
                 .transpose()?;
-            verify_bot_check(&state, token.as_ref(), Some(address)).await?;
+            verify_bot_check(state, token.as_ref(), Some(address)).await?;
         } else if let Some(token) = bot_check {
             fields.extra.insert("bot_check".to_owned(), token);
         }
         fields
     } else {
-        read_json(request, &state).await?
+        read_json(request, state).await?
     };
     // A gated field answers for its surface before any field is checked.
-    require_provider_surface(&state, &request)?;
-    require_link_surface(&state, &request)?;
-    require_step_up_surface(&state, &request)?;
-    check_idempotency_headers(&headers, state.library.settings().core.write_replay)?;
-    let device = device_headers(&headers)?;
+    require_provider_surface(state, &request)?;
+    require_link_surface(state, &request)?;
+    require_step_up_surface(state, &request)?;
+    check_idempotency_headers(headers, state.library.settings().core.write_replay)?;
+    let device = device_headers(headers)?;
     let languages = parse_sign_in_languages(
-        &state,
+        state,
         request.language.as_ref(),
         request.language_detected.as_ref(),
     )?;
-    dispatch_create(&state, &headers, &device, (&request, languages), address).await
+    dispatch_create(state, headers, &device, (&request, languages), address).await
 }
 
 async fn dispatch_create(
@@ -508,16 +522,21 @@ async fn create_hosted(
         .or(request.code.is_some().then_some("code"))
         .or(request.login.is_some().then_some("login"))
         .or(request.password.is_some().then_some("password"))
-        .or(request.request_link.is_some().then_some("request_link"))
-        // A recovery start names no provider.
+        // A recovery start names no provider or request link.
         .or(request
             .recovery_expires_at
             .as_ref()
             .and(request.provider.as_ref())
-            .map(|_| "provider"));
+            .map(|_| "provider"))
+        .or(request
+            .recovery_expires_at
+            .as_ref()
+            .and(request.request_link.as_ref())
+            .map(|_| "request_link"));
     if let Some(field) = forbidden {
         return Err(unaccepted_field(field));
     }
+    let request_link = parse_request_link(request.request_link.as_ref())?;
     let provider = listed_provider(state, request.provider.as_ref())?;
     let bearer = bearer(headers).ok_or_else(AuthProblem::unauthorized)?;
     let recovery_expires_at = request
@@ -528,6 +547,7 @@ async fn create_hosted(
     let drain = languages.language.is_some();
     let input = HostedSessionInput::builder()
         .fresh_challenge(fresh_challenge)
+        .request_link(request_link)
         .provider(provider)
         .recovery_expires_at(recovery_expires_at)
         .languages(languages)
@@ -662,7 +682,8 @@ fn require_provider_surface(state: &AuthState, request: &SessionFields) -> Resul
 }
 
 fn require_step_up_surface(state: &AuthState, request: &SessionFields) -> Result<(), AuthProblem> {
-    let gated = request.method == PASSWORD_METHOD && request.request_link.is_some();
+    let gated = matches!(request.method.as_str(), PASSWORD_METHOD | HOSTED_METHOD)
+        && request.request_link.is_some();
     let released = &state.library.settings().released;
     if gated && !released.contains(STEP_UP_SURFACE) {
         return Err(feature_unsupported("step_up").into());

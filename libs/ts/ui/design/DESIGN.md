@@ -55,6 +55,7 @@ colors:
   provider-button-outline: "#747775"
   on-provider-button: "#1f1f1f"
   paper: "#ffffff"
+  embedded-paper: "#ffffff"
   paper-sunken: "#f1eee9"
   paper-outline: "#d8d3cb"
   paper-outline-subtle: "#e6e2db"
@@ -112,6 +113,7 @@ colors:
   provider-button-outline-dark: "#8e918f"
   on-provider-button-dark: "#e3e3e3"
   paper-dark: "#ffffff"
+  embedded-paper-dark: "#e6e6e6"
   paper-sunken-dark: "#f1eee9"
   paper-outline-dark: "#d8d3cb"
   paper-outline-subtle-dark: "#e6e2db"
@@ -176,6 +178,8 @@ colors:
   illustration-object-shade: "#bfa77f"
 typography:
   display-lg: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 600, lineHeight: 1.1, letterSpacing: "-0.02em", fontVariation: "'WONK' 0"}
+  manual-home-title: {fontFamily: Fraunces, fontSize: 54px, fontWeight: 600, lineHeight: 1.08, letterSpacing: "-0.025em", fontVariation: "'WONK' 0"}
+  manual-home-title-phone: {fontFamily: Fraunces, fontSize: 44px, fontWeight: 600, lineHeight: 1.08, letterSpacing: "-0.025em", fontVariation: "'WONK' 0"}
   home-sentence: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 570, lineHeight: 1.14, letterSpacing: "-0.034em", fontVariation: "'SOFT' 30, 'WONK' 1"}
   headline-lg: {fontFamily: Fraunces, fontSize: 30px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   page-title: {fontFamily: Fraunces, fontSize: 28px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
@@ -183,6 +187,8 @@ typography:
   task-phone-question: {fontFamily: Fraunces, fontSize: 24px, fontWeight: 600, lineHeight: 1.22, letterSpacing: "-0.008em", fontVariation: "'WONK' 0"}
   task-phone-status: {fontFamily: Fraunces, fontSize: 26px, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-sm: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 600, lineHeight: 1.4}
+  manual-step-link: {fontFamily: Instrument Sans, fontSize: 18px, fontWeight: 400, lineHeight: 1.4}
+  manual-group-link-first: {fontFamily: Instrument Sans, fontSize: 20px, fontWeight: 400, lineHeight: 1.45}
   body-lg: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 400, lineHeight: 1.6}
   member-name: {fontFamily: Instrument Sans, fontSize: 15px, fontWeight: 500, lineHeight: 1.5}
   body-md: {fontFamily: Instrument Sans, fontSize: 14px, fontWeight: 400, lineHeight: 1.5}
@@ -300,9 +306,13 @@ this section wins.
 2. **Buttons always sit in the same place:** bottom of the sheet. On a computer: two buttons side
    by side, equally wide, edge to edge when labels fit (stacking main-first if a label wraps). On a
    phone: main button on top (see Phones below). A third answer is an underlined ink link.
-3. **Two widths:** on a computer, 460px to answer, 560px to read, centered, everything inside
-   sharing both edges. On a phone, a sheet opens from the bottom at full width.
-   New goal uses a full-height form in two steps.
+   In authenticator setup on a phone, put Cancel at the end of the step label's first line
+   when both app actions need the bottom row. The one-time code plate puts Copy and Download on its last row.
+3. **Widths:** on a computer, a floating sheet or dialog is 460px to answer or
+   560px to read, centered with both edges aligned. A workspace question sheet
+   is up to 820px, a slim question page is 480–664px, and a question beside a
+   file is 372px. On a phone, a floating sheet opens from the bottom at full
+   width. New goal uses a full-height form in two steps.
 4. **Important things first, and visual.** The rest starts off screen, one click away. One count per
    page. No internals, nothing the person can't act on.
 
@@ -310,7 +320,7 @@ this section wins.
 | --- | --- |
 | Question (remove, leave, role, delete, one field) | Title, loss numbers with their words and who takes over. Aim for 30 words on phones |
 | Choice | 50 words |
-| Copy or connect panel | 40 words plus the text to copy |
+| Copy or connect panel | 40 words plus the text to copy. Authenticator setup can add the recovery explanation and the open key instructions. |
 | Approve page | 40 words plus full text to read (never shortened) |
 | Head of a list page | Title, one count, one search, one filter, one main button |
 | Small public page | Title, one sentence, one button |
@@ -330,6 +340,8 @@ page's question, never a row of numbers.
 - **Computer:** 72px rail (icons with words, org, Search, Feed, orange count on Inbox, person at
   foot), cream (`surface`) panel, copied behind dialogs too. Outside the frame (412px, no card,
   logo and title centered): sign-in, codes, invitations, ended links and letting an agent in.
+  After sign-in with a backup code, align the authenticator setup headings and text to the
+  start of the content column.
 - **Phone:** inside a space, name with switcher, search and ⋯, then Overview, Goals, Tasks and More
   (what More opens becomes the fourth tab); no title under a tab. Single-object page: arrow, 22px
   serif title, ⋯ (Knowledge keeps its colored head). Bottom bar on every tab page; none on
@@ -337,8 +349,11 @@ page's question, never a row of numbers.
   it. Path shows only one level deeper than the menu (`‹ Tasks`); none inside Knowledge.
 - **Sizes (centered):** 28px title on every computer page (Home too); body ≥14px (16px reading text
   and phone fields). Widths: 640px one thing (below 1000px), settings and Search (not
-  a dialog); goal and task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
-  1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records,
+  a dialog); goal pages and task pages without a Files section can use two columns from 1000px
+  (740px main, 64px gap, 304px side column; 1108px total, outer path aligned to both edges).
+  A task with a Files section uses one centered column up to 912px, with Activity and Details
+  below. A result waiting for a check keeps Files folded in that same column.
+  List widths: 880px for people, agents, spaces or records,
   up to 1120px on wide pages; 1080px Home and Overview; up to 1120px centered for Tasks and Goals
   lists; full width Files and Knowledge; 400px side panel always over the page. List rows: 44px on
   desktop, 50px for People, and 56px for goals, spaces, rows with a button and phone rows. Knowledge's
@@ -351,11 +366,12 @@ page's question, never a row of numbers.
 
 - Rank facts *first*, *second*, *rarely*. Rows show title and ≤2 facts by default (one a mark, face,
   dot or bar); third/fourth only for comparison. One line, same height, long names end with `…`
-  (Inbox desktop exception: 392px list beside open card adds a second line for who; for large text
+  (Inbox titles wrap to two lines, and the 340px list beside its card also shows who asked; for large text
   see [Devices and input](#devices-and-input)). A goal's bar of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
   no agents in people); what waits stands above.
 - Second facts start off and toggle in the shared **Display** menu (sliders icon) in the title row:
-  View, Group, Sort, Show, Reset — applied at once, remembered per person and list. **Edit layout**
+  View, Group, Sort, Show, Reset — applied at once, remembered per person and list. Inbox shows
+  Display as text alone. **Edit layout**
   (grid icon) arranges cards. Both sit in ⋯ on phones. State is said once (group title or row mark,
   never both plus words); row words only when something waits, failed, is blocked or went quiet,
   with wait time past a day at the end. Keys and versions sit only in Details, and in search when
@@ -383,7 +399,10 @@ page's question, never a row of numbers.
 
 - **Disclosures and counts:** one closed gray facts line per view (arrow down in place above buttons
   on computer; arrow to side on phone — opens a page, or from a question opens a second sheet with
-  `Back`), short lines grouped by who or what they affect. Keep costs, deletion and new access in sight. Whole texts to read
+  `Back`), short lines grouped by who or what they affect. Keep costs, deletion and new access in sight.
+  In authenticator setup, Can’t scan it? opens the key in place on every device.
+  On goal confirmation, See details opens check evidence in place. An expandable count opens the same evidence.
+  Reported spend and its stop and limit guidance sit together in details. Whole texts to read
   and closed sections with a count ("Activity 24"; empty ones omit) are not such a line. One count
   per page (title or tabs); breakdowns in filter menus; count rows only on figure pages (usage or
   dashboard). Questions count loss or moves, never internals. Approvals lead with the biggest thing;
@@ -414,15 +433,16 @@ page's question, never a row of numbers.
   filled; more behind "Show N more answers"), one closed line; 10s Undo only for a picked list
   answer. "New for you" stays open first in Inbox. Critical failures take top place (what stopped,
   when, one action; what keeps working closed). **Phones:** below 600px a dialog is a sheet from the
-  bottom, as wide as the screen (20px edge). Show the question, a few loss numbers with their
-  words, who takes over, the line to the second sheet, then the main button (48px) and Cancel. Lists use flat
+  bottom, as wide as the screen (20px edge). Departure confirmations show the question, loss
+  figures and who takes over, with their lists opening in place. The main button and Cancel stack
+  below, main first, with equal heights of at least 48px. Lists use flat
   one-line rows (mark/face, name, one short word, `…`, no second line, no button; wait past a day at
   end; Goals lists and timelines use a two-line row with the check bar below), waiting first, main
   action full width above bar (Goals puts New goal in ⋯ with no dock button), rest in ⋯; white cards
   only for settings
   groups and what waits; Home/Overview cards become lines (icon, name, one short fact, arrow);
-  approvals keep full text, reason/details one tap away; Inbox "New for you" shows two rows then
-  "N more"; bottom sheets have a handle, "Done" (immediate) or "Cancel" (question), no ×; filters
+  approvals keep full text, reason/details one tap away; Inbox "New for you" shows three linked task names, then
+  "Show all" with the total; bottom sheets have a handle, "Done" (immediate) or "Cancel" (question), no ×; filters
   apply at once; three tabs and "More", no sideways tab scrolling.
 
 ## Colors
@@ -457,7 +477,7 @@ colors come from Google's spec and appear only on sign-in buttons.
 | `on-surface-muted` | Secondary text and icons. |
 | `on-surface-disabled` | Disabled text. |
 | `on-surface-placeholder` | Placeholder text in enabled inputs. |
-| `on-surface-subtle` | Icons, marks and gridlines. Never text. |
+| `on-surface-subtle` | Icons, marks, gridlines and large previous values on `surface-raised`. |
 | `primary` | Primary buttons, row actions, focus rings, selection, current-item indicators. |
 | `primary-hover` | Primary while hovered. |
 | `primary-pressed` | Primary while pressed. |
@@ -489,7 +509,7 @@ colors come from Google's spec and appear only on sign-in buttons.
 - `on-surface` and `on-surface-muted` reach 4.5:1 on every surface in both
   themes. `on-surface-placeholder` reaches 4.5:1 on enabled inputs, including
   read-only fills, and stays distinct from entered text.
-  `on-surface-disabled` is the only text below that.
+  Disabled text and large previous values in comparisons are the exceptions.
 - `primary` is the only interactive color.
 - Notices sit inline with nearby controls by default. Their text is
   `on-surface-muted`, with status color on the icon for success, warning and
@@ -499,13 +519,14 @@ colors come from Google's spec and appear only on sign-in buttons.
   notices, and the notices a Host fills into a page's slots, use the titled,
   tinted layout with a status fill.
 - `accent` marks one thing: counts of things waiting on the viewer. It is a
-  count badge or the dot that stands for one, never text on a surface, where
-  it falls under 4.5:1. It never marks an error or what is merely new, which
+  count badge or the dot that stands for one. The plain check list uses
+  `check-summary-waiting` for the waiting state word so it meets text contrast
+  on both surfaces. It never marks an error or what is merely new, which
   takes a `primary` dot, and it covers less than a tenth of any screen.
-- `on-surface-subtle` is for icons, marks and gridlines only, never text, so
-  the rule that all text but disabled reaches 4.5:1 holds. In light it
-  measures 3.53:1 on `surface-raised` and 3.05:1 on `surface-sunken`; it
-  never sits on `surface-tray`, where it measures 2.76:1.
+- `on-surface-subtle` is for icons, marks and gridlines, and for large
+  previous values in comparisons on `surface-raised`, where it reaches
+  3.53:1 in light and 4.50:1 in dark. In light it measures 3.05:1 on
+  `surface-sunken` and stays off `surface-tray`, where it measures 2.76:1.
 - The `dot-` colors are 6px non-text marks that always sit beside a label in
   a state chip, so a dot never carries state alone. Every dot reaches 3:1
   on `surface-raised` and `surface-sunken` in both themes; the faintest, in
@@ -617,7 +638,9 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | Side panel (over the page) | 400px |
   | Pages outside the app (no card) | 412px |
   | Search (not a dialog) | 640px |
-  | Sheets and dialogs (from 600px up; below 600px, bottom sheet full width) | 460px to answer, 560px to read |
+  | Floating sheets and dialogs (from 600px up; below 600px, bottom sheet full width) | 460px to answer, 560px to read |
+  | Workspace question sheets | Up to 820px without a file, 372px beside a file |
+  | Slim question pages | 480–664px |
 
 - On a computer, Home and Space Overview open with a 28px title (phone tabs
   show no title under the tab), what waits, and at most three figure cards. All
@@ -777,7 +800,8 @@ and the soft shadow of a sheet.
   round; agents are rounded squares, as [Components](#components) describes.
 - Borders are `border` wide.
 - Keyboard focus shows a `primary` ring, `focus-ring` wide and
-  `focus-offset` from the element. A mouse click shows no ring.
+  `focus-offset` from the element. The Knowledge editor's writing fields show
+  the caret on focus. A mouse click shows no ring.
 - The water line belongs to the logo and illustrations, never to interface
   dividers.
 
@@ -794,14 +818,19 @@ Only progress indicators loop. Marketing pages add their own rules in
 | `duration-base` | 180ms | Menus and other standard transitions. |
 | `duration-popover` | 160ms | An anchored popover opens. |
 | `duration-menu-copy` | 200ms | The Copy link check appears. |
+| `duration-setup-step` | 200ms | A two-step sign-in setup step enters or rejects a code. |
 | `duration-card-enter` | 200ms | A newly added card rises and fades in on Home and Overview. |
 | `duration-slow` | 260ms | Dialogs, panels and view transitions. |
+| `duration-bar-grow` | 300ms | A goal check bar fills once on arrival. |
 | `duration-tooltip-delay` | 400ms | Wait before a tooltip shows. |
 | `duration-loading-delay` | 400ms | Wait before a loading state shows. |
 | `duration-toast` | 5000ms | How long a toast stays. |
 | `easing-out` | `cubic-bezier(0.22, 1, 0.36, 1)` | Things appearing and leaving. |
+| `easing-setup-step` | `cubic-bezier(0.23, 1, 0.32, 1)` | Two-step sign-in setup moves between steps. |
 | `easing-in-out` | `cubic-bezier(0.65, 0, 0.35, 1)` | Things moving across the screen. |
 | `offset-dialog` | 8px | How far a dialog rises as it fades in. |
+| `offset-setup-step` | 16px | A setup step rises as it fades in. |
+| `offset-wrong-code` | 3px | The setup boxes move when a code is wrong. |
 | `offset-toast` | 12px | How far a toast slides up. |
 | `scale-menu` | 0.96 | The scale a menu grows from. |
 | `scale-popover` | 0.97 | Starting scale of an anchored popover. |
@@ -950,11 +979,17 @@ here.
   with "Cancel" and "Send." Picking a list answer holds it for ten seconds with
   "Undo"; approvals never have Undo.
 - **Request row.** One line in the list (tile, title ending in `…`, wait time
-  at the end once over a day). Desktop Inbox exception: the 392px list beside
-  the open card adds a second line for who asked. Phones show one line only.
-- **Inbox.** Title, tabs and Display in one line; 392px list beside the open
-  card. Groups: "New for you" (stays open; on a phone two rows then "N more"),
-  "Holding up work", "Other requests", then "Resolved" closed.
+  at the end once over a day). Desktop Inbox exception: the 340px list beside
+  the open card shows who asked. On desktop and phones, Inbox row titles wrap
+  to two lines and end in an ellipsis when longer, including on the raised card.
+  At enlarged text sizes titles may take more lines. The open request shows
+  the whole title.
+- **Inbox.** Title, tabs and Display in one line; 340px list beside the open
+  card. "New for you" stays open with linked task names. "Holding up work" and
+  "Other requests" use titles that wrap without clipping and no dividers. The
+  first blocking request on a phone is a raised card with a serif title.
+  "You can also decide", "Resolved" and "Recorded by agents" are quiet end folds
+  with leading chevrons.
 - **Own-agent Approvals.** Show the agent's wanted act, full recipient set,
   destination, role and cost line inside the one 560px waiting card, with
   "Decline" and "Approve" at the foot (stacked on a phone, Approve on top).
@@ -1026,19 +1061,28 @@ here.
   deletion or access solely inside. Whole texts to read and closed counted
   sections ("Activity 24") are not such a line. Keyboard activation and reduced
   motion reveal it immediately.
-- **QR code.** Keep the scannable symbol dark on light in both themes with
-  a clear quiet zone. In two-step sign-in, show the selectable key in groups
-  of four and copy it as one string. In the desktop setup dialog, center the
-  QR and fold the manual key behind a closed “Can’t scan it?” disclosure; keep
-  the key open in the key-only fallback. On a phone, lead with the
-  authenticator link and manual key, and let the user reveal the QR for
-  another device. Where the setup is a page of its own, center the QR, link
-  and key under its title.
-- **Verification codes.** Give a six-digit app code six cells in two groups
-  of three, with one native field for typing, pasting and autofill. Check the
-  complete code and keep the digits available for correction on a wrong
-  result. Put feedback under the cells. Use one text field for a backup
-  code, split its eight characters with a dash and check it on Verify or Enter.
+- **QR code.** Use a black symbol on a white plate in both themes, with an
+  unbroken quiet margin. Authenticator setup keeps the plate visible on
+  computer and phone and shows the manual key in groups of four on request.
+  Set the key and its Copy label at equal insets from their edges of the key plate.
+  Use whole pixels per dot: 7 on computer, 5 in windows up to 760px high,
+  6 on phone and 4 on phones up to 720px high. Fit a denser symbol by
+  shrinking the dots while keeping the full margin. When large text crowds
+  the scan sheet, scroll the sheet as one, with the actions following the
+  symbol and the key disclosure. Where the store provides no link, show the
+  key plate in place of the symbol.
+- **Verification codes.** Use one native input for typing, paste and autofill.
+  Six-digit authenticator setup shows six adjacent boxes and checks each edit
+  that fills all six. Keep the action available before all digits arrive and
+  put its feedback directly below the boxes. A wrong code empties and
+  refocuses the field. Another refusal keeps the code. During a lock show
+  the local retry time, if known, and restore empty boxes at the server's
+  deadline. Other six-digit verification forms retain their two groups and
+  existing feedback. A store with another code format uses a plain field.
+- **Step progress.** Show one step at a time in setup. Place equal 4px bars
+  with 6px gaps under the step label. Fill the current and earlier bars and
+  expose the step number and total to assistive technology. A store without
+  backup codes uses two bars and goes directly to Done.
 - **Inputs.** An enabled input has an `outline-strong` border, which
   select, combobox, date range, search and time fields darken to
   `on-surface-muted` on hover. Keyboard focus turns it `primary` and adds the focus ring around the full control,
@@ -1060,7 +1104,8 @@ here.
   The photo row accepts a drop and highlights the circle. A logo field takes
   drops in a dashed zone and becomes a thumbnail row with the name, size and
   Remove after selection. Keep the native chooser available on both layouts.
-  Accept PNG, JPEG and WebP up to 5 MiB. Put specific errors below the action,
+  Accept PNG, JPEG and WebP up to the caller's limit, 5 MB (5,000,000 bytes)
+  by default. Put specific errors below the action,
   and show upload progress in the photo ring or along the bottom of the logo
   row. An uploaded photo offers Replace, Adjust when supplied, and Remove.
 - **ImageCropper.** Pan the image under a fixed round photo mask or a square
@@ -1192,11 +1237,13 @@ here.
 - **Agent marks.** Agent squares carry their tool's corner mark everywhere
   (14px on 24px, 16px on 32px), with name and tool on hover and as screen-reader
   text. On a phone the name appears on the opened page.
-- **AgentQuote.** In a task or relayed reply, show the agent's own words
+- **AgentQuote.** A display quote sets the complete words in Fraunces with
+  quotation marks and room for an attribution. In a task or relayed reply,
+  show the agent's own words
   under its inline mark and source label. Use the agent tint at 14% on the
   raised sheet and at 55% on the subtle outline. The compact row writes
-  “says” after the agent mark. Both forms cut after 80 graphemes and
-  expand in place with “more” and “less.” Use the full-width block in the
+  “says” after the agent mark. The block and inline forms cut after 80
+  graphemes and expand in place with “more” and “less.” Use the full-width block in the
   task tray on phones. A receipt's quoted reason sits on the neutral sunken
   surface and previews 90 graphemes before expanding.
 - **ReceiptRow.** Show the suggestion's author, recipient, words and
@@ -1264,30 +1311,40 @@ here.
   before it). A single file shows one bar (name, comments, versions, ⋯,
   Download; "Review" filled when waiting on you, at the bottom on a phone).
   The file sits on a full-width `surface-tray`: text as an 800px page with
-  16px text, slides and pictures as large as fit. Versions and Details open
-  in a 400px panel over the page and fill the screen on a phone. Versions
+  16px text, slides and pictures as large as fit. On desktop the description
+  sits below the tray in the centered reading column. On a phone the slide
+  tray reaches the action dock when the tray is the last content. Versions
+  and Details open in a 400px panel and fill the screen on a phone. Versions
   show the date, a face or agent mark, and "Now" on the latest copy. Details
   hold the selected copy's provenance. On phones, "Share or save" appears
   for files the browser can share, and "Download" appears for the rest.
   When "Review" fills the bottom button, that file action is in the menu.
-- **Task file list.** Use one row form in For review or Requested,
-  Supporting, and Links. Each row starts with its cover; a draft uses a dashed
-  cover.
+- **Task file list.** Use one list with a thumbnail at the start of each
+  row and a dashed cover for drafts. Put uploads first in the order chosen,
+  then requested files, other files and links. Show more reveals the other
+  files past the first five.
 - **Link cards.** The linked document page and the stored file page without a
   preview share a 560px raised sheet centered on the sunken tray. A slim bar
   holds Back and More. Use the same edges for the source or kind, title,
   sunken reading well, label and value rows, and actions. A link shows its
   domain, saved copy and agent summary when recorded. Put access reports before
   the copy and give long copies an in-place disclosure. A stored file shows
-  its filename, available storage and secret-check facts, and Download.
-  Keep versions and exact times behind See details. On a phone, the title
+  its filename, kind, available storage and secret-check facts, and Download.
+  Use the extension for an unknown kind. Give a known preview failure reason
+  in the reader's language.
+  While a preview prepares, the sheet shows its status. For audio without
+  a visual rendition, the sheet shows the duration when available.
+  Keep versions and exact times behind a See details row with the same spacing
+  as the storage facts. On a phone, the title
   moves to the bar and repeats in the sheet if truncated. The action dock
   above the tabs puts the main action first, and See details opens its own page.
 - **File previews.** Keep the file first in a sunken frame; in the single-file
-  viewer, source and storage details open at the side on request (embedded link
-  or preview surfaces that are not the single-file viewer may show source
-  inline). CSV previews keep heading and row numbers in view. Image zoom stays
-  over the frame.
+  viewer, provenance and storage details open at the side on request. The
+  Source control switches a Markdown preview in place. Place Source and the
+  hidden-text control together at the end of the first row, beside the leading
+  heading where it fits. Tables scroll vertically
+  with the file view, and CSV row numbers stay visible during horizontal
+  scrolling. Image zoom stays over the frame.
 - **Knowledge folders.** Keep the raised sheet (32px sides, 24px under, 10px
   radius, `shadow-sheet`), colored head and folder strips. On desktop, the
   browsing, reading, and editing sheet ends 48px below its longest column,
@@ -1312,19 +1369,40 @@ here.
   effect (warning when something breaks), and "The whole entry" closed, above
   "Decline" and "Approve" (on phones, what breaks stays in sight and the
   reason/whole entry sit behind the closed line above the buttons). Rule
-  changes ask for a fresh sign-in.
+  changes ask for a fresh sign-in. An entirely empty review or health page
+  centers its seal, message, and return action on the canvas.
 - **Waiting change.** While a change waits, a band in the folder's color
   mixed lightly into the sheet sits above the Byline: the actor's mark and
   short words (`<name> wants to change this`) when known, then `Review` (or a
-  quiet `See your change` link for the sender) on the same row. It wraps only
-  on very narrow panes or enlarged text, and a quiet line notes that agents
-  read this version. A Rule's line stays before it.
+  quiet `See your change` link for the sender) on the same row. Long names,
+  narrow panes, or enlarged text can make it wrap. No extra line repeats the
+  notice or adds "Agents read this version." A Rule's line stays before it in the
+  reader. In the editor, the band sits above "In one sentence" with a white
+  Review button in light mode. When a browser-saved draft exists for the
+  entry, a quiet `"Your draft"` band with
+  `"Go on"` sits above the Byline.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
   then 16px reading text and closed sections ("Links N", "Used by N tasks",
-  "Versions N", "Details"). At a pane width of 1000px, the prose grows to
-  18px with a 1.65 line height and a 740px measure. The sections move beside
-  it, with Contents first. Contents and Links stay open in that column.
-  The editor writes on the reading column.
+  "Versions N", "Details"). The "Used by" row is omitted when zero tasks have
+  read the entry; Details omits the task count when "Used by" already shows it.
+  In one-column reading, "Used by N tasks" stays together on one phrase; on a
+  wide pane, labels and counts sit at opposite ends of the row (Versions omits
+  its chevron). On a phone, the entry ends after the text and attachments; Links,
+  Used by, Versions and Details sit in the cover's `⋯` menu, one tap away.
+  Lines separate the entry actions, reading tools, and removal actions in
+  that menu.
+  At a pane width of 1000px, the prose grows to 18px with a 1.65 line height
+  and a 740px measure. The sections move beside it, with Contents first.
+  Contents and Links stay open in that column. The Knowledge sheet fills the
+  window height with one 24px bottom inset wherever it appears, and the editor
+  writes inside its full-bleed cover with a centered reading-width column and
+  no empty side column. The editor title aligns vertically with the cover
+  actions on a computer and uses the reader's cover height on a phone.
+  Search and New entry remain visible while editing.
+  Entry questions ("Publish?", "Ask for approval?", "Restore this version?",
+  "Review my edits", and unresolved conflicts) use the shared 460px centered
+  question modal on a computer and a bottom sheet on a phone (large serif
+  title, 24px/20px edges, equal buttons, no close button).
 - **Object references.** Link the title with an `outline-strong` underline and
   use `primary` on fine-pointer hover. Keys and version numbers appear only in
   Details, and in Search when someone typed one. Unavailable and deleted
@@ -1372,7 +1450,8 @@ here.
   twins use a hidden caption, hairline rows and right-aligned mono numbers.
   Their headers scroll with the data. Mark tips open on pointer or focus,
   with inverse colors, and keyboard changes are instant. Stale figures mute
-  marks and show their update age in words.
+  marks and show their update age in words. A failed card centers “This card
+  didn't load.” and a secondary “Load again” button in the plot area.
   On Spaces, each space row stays on one 56px line with its tile, name,
   lock when private, attention words with a dot for goals that need help
   (no bar), orange waiting count and chevron; people, agents and about live
@@ -1417,7 +1496,8 @@ here.
 - **Evidence for checks.** Checks grouped by evidence state, access gaps first.
 - **My goals and Goals.** Health counts and goals ordered worst health first
   (waiting on you, late, off track, at risk, then by date). Each row shows
-  its check bar (one part per check; last eight periods for repeating goals).
+  its check summary (last eight periods for repeating goals). An open goal
+  uses the count and continuous bar described under Checks.
 - **Agent spend.** Reported vendor spend with 14 daily bars and an average line.
 - **At work now.** Active agents grouped by state, with failed work at the top
   (red line "N failed" opens those tasks). Distinguish no agents joined from
@@ -1585,6 +1665,7 @@ here.
 - **Meter.** Same limit form: name, `x of y`, 8px track (teal used, outlined
   slot left, warning past the limit). Keep an accessible range and reading as
   text. Draft uses a dashed track; stale keeps the reading and mutes the fill.
+  The goal presentation uses a 6px continuous track below the count.
 - **Tokens on a phone.** New token opens the form in a bottom sheet; after
   creation the secret shows once with Copy first at the foot and Done below.
   Revoke opens a bottom-sheet confirmation.
@@ -1633,7 +1714,8 @@ here.
   page with Back to the checks, holding the wording, latest event, what the
   agent wrote, targets and readings, earlier findings, the proof to look for,
   the check's number in Details and, where the reader may record a finding,
-  Check this across the width.
+  Check this across the width. Use the plain list under Checks for a goal
+  with its open check alongside it.
 - **TargetReadings.** Draw a target check's readings on its current
   wording as a LineChart, placed by their dates. The target is a labeled
   line with its direction, such as "at most 120 ms", and the baseline a
@@ -1820,30 +1902,30 @@ here.
   48px or taller. Before a successful copy, Done asks whether to close
   anyway or copy and close. After dismissal, the token list shows the
   masked value.
-  In the ordinary backup-code receipt, lay out ten codes in two rows on
-  desktop and two columns in a phone sheet. Keep Copy and Download side by
-  side until the available width would split a label, then stack them.
-  Enable I saved them after either action succeeds. The authenticator setup
-  receipt names the second step in the account form and shows two columns of
-  five 14px regular-weight codes. Give Copy and Download equal widths, one
-  under each column. Stack Copy and Download at full width and
-  48px on the phone sheet. I saved them is available as soon as the codes
-  appear, so the person can acknowledge a manual save. The settings row
-  marks the new codes after acknowledgement.
+  Lay out ten backup codes in two columns when both fit and in one column
+  when text size or available width calls for it. Keep each code whole.
+  Put Copy and Download on the last row of the plate, side by side until the
+  available width would split a label, then stack them. In the
+  setup receipt, I saved them advances without requiring an app action.
+  Dismissal by outside press, Escape or drag is blocked until acknowledgement.
+  For replacement codes, enable acknowledgement after Copy or Download
+  succeeds. A setup receipt includes step progress, then leads to Done in
+  settings or to the destination after recovery.
 - **AccessRecordRow.** Use the same selectable row for a personal token,
   a command-line sign-in, or an agent's space or tool sign-in row. Keep the
   name and one fact beside its mark, with the status/summary and chevron on
   the trailing edge; extra details sit inside the opened row.
-- **Steps.** A numbered rail puts each action in place with done, current,
-  and pending markers.
 - **Filters and search.** Filters apply at once (no Apply button); search
   filters immediately and shows Clear when non-empty. On a phone, filters open
   in a bottom sheet and apply immediately. Breakdown counts sit inside the
   filter menu beside each choice.
-- **DetailPage.** One centered 640px column for goals and tasks below 1000px
-  (from 1000px, task pages pair a 740px main column with a 304px side column
-  separated by a 64px gap and 1px hairline; Knowledge keeps its full-width
-  workspace). Put title, state and what waits first, then closed sections with
+- **DetailPage.** One centered 640px column below 1000px for goals and tasks
+  without a Files section.
+  A task with a Files section uses one centered column up to 912px, including
+  when Files is folded while a result waits for a check. From 1000px, a task
+  without a Files section can pair a 740px main column with a 304px side column
+  separated by a 64px gap and 1px hairline. Knowledge keeps its full-width
+  workspace. Put title, state and what waits first, then closed sections with
   counts ("Activity 24") and "Details" for keys, exact times and provenance.
 - **Settings layout.** One centered 640px column (widening to 880px from
   1000px of page width via container query; 1280px viewports keep 640px). A
@@ -1918,53 +2000,115 @@ here.
   no keyboard footer.
   Nothing found shows no seal: "Nothing found for “<query>”" and "Try another word."
 - **ConfirmDialog.** A centered 460px box with 16px corners, widening to 560px
-  to read details. The question is 32px serif on a computer and 27px on a phone, with one 48px face when it
-  concerns a person or agent. A face and a long name leave room for the name to
-  wrap. Loss rows use a 34px figure and 17px words, with 11px above, 12px below
-  and one hairline between them. Red means something stops or is lost, ink
-  means it moves or stays. Use semibold `accent` text where someone can newly
-  read something, with the number in ink. A row reads as a full sentence.
-  Omit zero rows. Each takeover
-  gets a 32px face and a 58px minimum row beside one sentence, up to three
-  rows and a final count for the rest.
-  “See what changes” precedes its contents in reading order. Details group
-  short lines under who or what they affect, with dividers and two columns
-  on desktop. On a phone the 20px-corner bottom sheet keeps losses and
-  takeovers in sight. Its fold opens a second sheet, “What changes”, with
-  Back. The confirmation field, refusal notice and actions stay in sight
-  above the scroll edge. Focus starts on Cancel or the field. Back and Escape
-  from the details return focus to the fold. While working, Cancel, Back,
-  Escape, outside click and swipe leave the question open. Outside press
-  leaves a draft open. Leaving an organization uses a sheet header with
-  Close.
+  when it shows impacts. The question is 32px serif on a computer and 27px
+  on a phone, with one round face when it concerns a person or agent. The
+  face is 48px on a computer and 44px on a phone. Show up to three figures
+  at 60px on a computer and 48px on a phone, with 16px
+  and 15px labels respectively. Use danger ink for losses and muted ink for
+  work that needs someone or stays. Omit zero figures. A number with names
+  opens a list below it and gets a 3px underline. Show the first three names
+  with a numbered control to reveal the rest. Following effects and the one
+  private summary row appear directly below this control. The private row
+  pairs compact counts with their meanings and announces the full consequences.
+  A lone private request under Tasks canceled keeps “request withdrawn” visible.
+  Rows are at least 36px high. On touch, rows are at least 44px high and
+  their links have targets at least 44px by 44px. The badge and consequence
+  tag stay visible while an overlong name ends in an ellipsis and retains
+  its full accessible name.
+  Who takes over shows up to three 52px faces with a name beside a lone face
+  and below each face in a group. When Others appears, the four positions
+  span the available width. On a phone, use compact type for the whole row
+  when a name needs more space than its column provides. The selected face
+  has a ring and its list opens underneath. Show each remaining person's
+  list under Others. Separate an
+  open figure list or export link from the takeover list below it. Use one
+  edge-to-edge `warning-subtle` band for new private access, with a lock beside
+  the heading, an aligned person column, and the space as the link. The gray
+  15px line says what stays and which access ends. Separate it from a takeover
+  list when there is no access band. On a computer it stays above the answers
+  when the list scrolls at normal text size. On a phone it scrolls with the
+  effects in the sheet and on the standalone account deletion page.
+  On a phone the 20px-corner sheet opens lists in place. The confirmation
+  field, refusal notice and answers stay in sight above the scroll edge at
+  normal text sizes. The typed confirmation label, asking terminal caption and
+  blocker reasons use at least 14px. At large text sizes or narrow widths, figures and faces
+  stack as needed and the sheet allows the answers to scroll into view. Focus
+  starts on Cancel or the field. While working, Cancel, Escape, outside
+  click and swipe leave the question open. A waiting box shows what comes
+  first and has no destructive action. On a phone, leaving an organization
+  stacks Leave and Cancel below the effects.
 - **Question sheet.** Without a file, start the sheet at the same height
   each time, center it in the free space and size it to its content. It is
   up to 820px wide with 40px block padding and 48px inline padding. The
-  question is 40px with 1.08 line height. A slim question on its own page is
+  question is 40px with 1.08 line height, or 28px when a figure or quote leads.
+  Show the asking agent's 28px mark with its tool badge, bold “name asks,”
+  and the space in muted ink. Track the serif heading like the same-size
+  display or headline type. Leave 24–32px between content groups on
+  desktop. A slim question on its own page is
   480–664px wide. On phones the question is 27px, fills the sheet and keeps
-  its buttons at the bottom. The sheet stays centered from 1600px on.
+  its buttons at the bottom. Leave 32px between the heading and the body
+  when a full phone sheet leads with a figure or quote. When a face sits by
+  the title, cap the title size by its available width on phones and at
+  200% text size on computers. The sheet stays centered from 1600px on.
 - **Question with a file.** The real file, up to 960px wide, stands beside
-  the 372px question with a 32px gap. On a phone put the file edge to edge
-  above the question.
+  the 372px question with a 32px gap. Give the preview a soft shadow and
+  light paper, dimmed in dark mode. Markdown and single-page documents show
+  at their natural height. In the side-by-side layout the selected PDF page
+  also determines the file height, so reading it uses the page scroll.
+  Frame a plain detail sentence with a hairline above and below. On a phone,
+  give the preview a 16px top and side
+  inset above a question sheet that hugs its content at the bottom. With a
+  long file, the sheet holds at the bottom of the first screen while the
+  file scrolls behind it. The end of the file scrolls clear of the sheet.
+  A sheet taller than 60% of the viewport scrolls with the file. On wider
+  layouts the sheet holds at the top beside the file while the page scrolls,
+  provided the full sheet fits in view.
 - **Password step.** Keep the question and losses in place and add the
-  field to their card. “Forgot it?” goes above the field at its end.
+  56px field to their card. “Forgot it?” goes above the field at its end.
   “Use Google instead” goes underneath for a person who signs in that way.
-- **Figures.** A large number is 64px (60px on phones) with a small gray
+  An applicable verification frequency sits at the end of the line below
+  the field.
+- **Question figures.** A large number is 64px (60px on phones) with a small gray
   noun. Changed values say “from” and “to” for screen readers, with the old
   value in gray, an arrow, the new value in ink and a supporting line below
   each. Use 64px figures (48px on phones) and stack when space runs out. An
   amount is 56px, or 40px from ten digits, and says what it is for. A quote
-  includes quotation marks, uses 34px type and has 1.16 line height.
-- **Checks.** Put a 6px bar below the count and use a plain list with a
-  12–16px mark, the check name, a state word and 12px row padding. A tick
-  means done. On wide screens the waiting check and its real file stand
-  48px beside the 316px list.
-- **Gone page.** A 48px title (36px on phones) says what happened. One line
-  gives the actor, date and reason. One button at least 260px by 48px leads
-  on, with “See details” beneath. The page uses words alone on its surface.
-- **Steps.** Use 34px numbers. The active step uses 28px text and holds the
-  button. Completed steps stay quiet. A choice in a title is a picker as
-  tall as the title, using the weight of the surrounding words.
+  includes quotation marks, uses 34px type and has 1.16 line height. In a
+  goal's check card, set the quote at 44px on 50px lines with a measure
+  no wider than 13em. In the closed phone preview, use 27px type on 30px
+  lines for the quote and a semibold 17px sans-serif question beneath it.
+- **Checks.** Put a 6px bar with a quiet neutral track below the 40px serif
+  count and its muted 16px noun. The bar fills once in 300ms and appears
+  immediately with reduced motion. A plain row has a 12–16px mark on the
+  first line, a 15px check name 14px from the mark, a 14px state word at
+  the end and 12px block padding. A 2px tick and muted name mean done.
+  An open check has a quiet 1.5px ring. The
+  selected name uses full ink. Passed checks can fold under a 15px count
+  aligned with the names. On a phone hide desktop metadata and leave 20px
+  from the bar to the open check. On wide screens the open check and its
+  real file stand 48px beside the 316px list.
+- **Answered request.** The asking mark and attribution come before the
+  40px outcome title (36px on phones). The question follows once in muted ink,
+  above one row with the effect and time. Pickup, when pending, is its own line.
+- **Gone page.** A 48px title (36px on phones) says what happened. Supporting
+  text gives the available date and reason. A recorded answer and its
+  attribution use separate lines. One button at least 260px
+  by 48px leads on as the primary action and fills the width between 32px
+  phone insets. Center the 15px “See details” or next-item note beneath
+  the button. A kept draft has a quiet Copy action at the text’s inline end.
+  Fade the last visible line when a long landscape draft continues below.
+  At enlarged text sizes, cap the title by the available width on phones
+  and computers. The page
+  uses words alone on its surface.
+- **Steps.** Use 34px serif numbers and hairlines between steps. Quiet titles
+  use 18px type. The active step uses 28px serif text and gives its action
+  more room above and below. Completed steps keep their numeral in muted
+  ink. Cap the title and numeral in narrow columns at enlarged text sizes
+  so the step title wraps at word breaks.
+- **Choice in a sentence.** The picker takes the height, weight and tracking
+  of its title, with a 2px muted underline clear of the letters. A long value wraps
+  and the chevron stays at its end. The options open beside the title or in
+  the select sheet on a small touch screen.
 - **Manual.** The developer pages sit under “For developers” with short
   page names grouped in words. A how-to may show a cut-out with one ring
   around the control.
@@ -2130,12 +2274,18 @@ here.
   one press target with a muted number at its start. Chosen lines take the
   selected-row colors, a bar at the start edge and a check at the end.
 - **Markdown editor.** The editor shares the reading frame and cover, with
-  the editable title in the cover. The required "In one sentence" field
-  and the expanding Markdown body align with the writing column.
+  the editable title in the cover. While writing a new entry, the list has no
+  selected entry and the hidden heading says "New entry". The required
+  "In one sentence" field and the expanding Markdown body align with the writing
+  column. The title
+  has a `target-touch` hit area on touch screens. The title, sentence, and
+  body show the caret on focus. Buttons and formatting tools show the
+  keyboard focus ring.
   The cover's options hold Preview, Kind, and available file and review
   date actions. On a phone, formatting tools and the folder for an existing
   entry are in the options too. "Publish" or "Send for approval" sits in the
-  cover on a computer and at the foot on a phone.
+  cover on a computer and directly on the writing surface at the foot on a
+  phone.
 - **ManualCopy.** When the clipboard refuses a value the page doesn't show,
   put the value under the action that failed, in CopyField's prompt block,
   at most eight lines tall and scrolling past that. On a sunken host, mix 6%
@@ -2198,6 +2348,25 @@ here.
 
 ```yaml
 components:
+  question-sheet: {width: 820px, padding: 40px}
+  question-sheet-inline: {padding: "{spacing.2xl}"}
+  question-sheet-title: {size: 2.5rem, typography: "600 var(--question-sheet-title-size)/1.08 var(--font-fraunces)"}
+  question-sheet-phone-title: {size: 1.6875rem, typography: "600 var(--question-sheet-phone-title-size)/1.12 var(--font-fraunces)"}
+  question-sheet-slim-min: {width: 480px}
+  question-sheet-slim-max: {width: 664px}
+  question-sheet-fade: {size: 150ms}
+  question-sheet-file: {width: 960px}
+  question-sheet-aside: {width: 372px}
+  question-sheet-file-gap: {size: "{spacing.xl}"}
+  password-input-answer: {height: 56px}
+  large-number: {typography: "600 4rem/1 var(--font-fraunces)"}
+  large-number-phone: {size: 3.75rem}
+  changed-value: {typography: "600 4rem/1 var(--font-fraunces)"}
+  changed-value-phone: {size: 3rem}
+  changed-value-arrow: {size: 20px}
+  amount-figure: {size: 3.5rem, typography: "600 3.5rem/1 var(--font-fraunces)"}
+  amount-figure-long: {size: 2.5rem}
+  agent-quote-display: {typography: "600 2.125rem/1.16 var(--font-fraunces)"}
   knowledge-pane: {width: 1240px}
   knowledge-pane-reading: {width: 740px}
   knowledge-pane-side: {width: 304px}
@@ -2218,6 +2387,7 @@ components:
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
   queue-row-compact: {height: 56px, padding: 8px}
+  queue-row-featured: {height: 92px}
   queue-row-tile: {size: 32px}
   queue-row-badge: {size: 16px}
   queue-row-dot: {size: 7px}
@@ -2282,9 +2452,15 @@ components:
   entity-picker-active-mark: {width: "{spacing.3xs}", height: 18px}
   entity-picker-chip: {height: 26px}
   entity-picker-field-icon: {size: 14px}
-  steps-marker: {size: 22px}
-  steps-current: {size: 1.5px}
-  steps-check: {size: 14px}
+  steps-number: {width: 2.5rem, size: 2.125rem, typography: "600 var(--steps-number-size)/1 var(--font-fraunces)"}
+  steps-row: {padding: 18px}
+  steps-active: {size: 1.75rem, padding: "{spacing.control-sm}", typography: "600 var(--steps-active-size)/1.15 var(--font-fraunces)"}
+  steps-quiet: {typography: "400 1.125rem/1.45 var(--font-instrument-sans)"}
+  steps-body: {padding: 20px}
+  steps-story: {width: 616px}
+  steps-story-phone-title: {size: 2.125rem}
+  steps-story-action: {width: 200px}
+  steps-story-tool: {size: 0.8em}
   copy-field-failed:
     backgroundColor: color-mix(in oklab, var(--color-primary) 18%, var(--color-surface-raised))
   copy-field-touch:
@@ -2707,8 +2883,11 @@ components:
   scan-notice-story-run-border: {size: 1.5px}
   file-thumbnail: {width: 4, height: 3}
   file-thumbnail-draft: {width: 1.5px}
-  file-upload-row: {height: 56px}
-  file-upload-glyph: {size: 36px}
+  task-files-column: {width: 912px}
+  file-upload-row: {height: 68px}
+  file-upload-glyph: {size: 40px}
+  file-upload-gap: {size: 14px}
+  file-upload-end: {size: 36px}
   file-upload-bar: {height: 3px}
   file-tile-row: {height: 52px}
   file-tile-pin: {size: 14px}
@@ -2738,6 +2917,7 @@ components:
   file-preview-toolbar: {height: 56px}
   file-preview-frame: {height: 620px}
   file-preview-rail: {width: 152px}
+  plain-page-strip-item: {width: 76px}
   file-preview-page: {width: 440px, padding: 46px}
   file-preview-paper: {width: 8.5, height: 11}
   file-preview-page-title: {typography: "600 1.0625rem/1.3 var(--font-instrument-sans)"}
@@ -2818,10 +2998,10 @@ components:
   copy-button-phone-preview: {height: 560px}
   copy-button-agent-preview: {height: 52px}
   copy-button-alert: {size: 14px}
-  account-authenticator-qr: {size: 176px}
   form-dialog: {width: 620px}
   access-record-row: {height: 64px}
   secret-once-field: {width: 480px, size: 14px}
+  backup-receipt-code: {typography: "500 1.125rem/1.333 var(--font-ibm-plex-mono)"}
   secret-once-field-value: {width: 180px}
   secret-once-field-reason: {width: 160px}
   secret-once-field-story: {width: 1162px, height: 440px}
@@ -2860,6 +3040,9 @@ components:
   select-sheet-fade: {size: 150ms}
   select-handle: {height: 5px}
   select-chevron: {width: 14px}
+  select-title-chevron: {size: 0.65em}
+  select-title-underline: {size: "{spacing.3xs}"}
+  select-title-underline-offset: {size: 0.15em}
   combobox: {width: 288px, rounded: 12px}
   combobox-trigger: {width: 280px}
   combobox-list: {height: 316px}
@@ -3068,7 +3251,6 @@ components:
   figure-state: {height: 120px}
   figure-skeleton: {height: 72px}
   figure-bar: {width: "{spacing.target-min}"}
-  figure-error: {width: 140px}
   figure-draft: {width: 56px, height: 30px}
   figure-tip: {rounded: 8px}
   figure-tip-value: {size: 0.875rem}
@@ -3376,6 +3558,23 @@ components:
   avatar-stack-sheet-handle: {width: "{spacing.row-table}", height: 5px}
   avatar-stack-sheet-row: {typography: "400 0.9375rem/1.3 var(--font-instrument-sans)"}
   meter: {backgroundColor: "{colors.surface-hover}", height: "{spacing.xs}"}
+  check-summary-count: {size: 2.5rem, typography: "600 var(--check-summary-count-size)/1 var(--font-fraunces)"}
+  check-summary-row: {padding: "{spacing.sm}", typography: "400 0.9375rem/1.4 var(--font-instrument-sans)"}
+  check-summary-row-gap: {size: 14px}
+  check-summary-mark: {size: "{spacing.md}"}
+  check-summary-tick-stroke: {size: 3px}
+  check-summary-ring-stroke: {size: 1.5px}
+  check-summary-dot: {size: "{spacing.sm}"}
+  check-summary-waiting: {textColor: "light-dark(color-mix(in oklab, var(--color-accent) 88%, var(--color-on-surface)), var(--color-accent))"}
+  checks-layout-list: {width: 316px}
+  checks-layout-gap: {size: "{spacing.2xl}"}
+  checks-layout-stack-gap: {size: 20px}
+  gone-page: {width: 640px}
+  gone-page-title: {size: 3rem, typography: "600 var(--gone-page-title-size)/1.08 var(--font-fraunces)"}
+  gone-page-phone-title: {size: 2.25rem, typography: "600 var(--gone-page-phone-title-size)/1.12 var(--font-fraunces)"}
+  gone-page-action: {width: 260px}
+  gone-page-note: {typography: "400 0.9375rem/1.4 var(--font-instrument-sans)"}
+  meter-goal: {height: 6px, backgroundColor: "{colors.outline-subtle}"}
   meter-compact: {backgroundColor: "{colors.outline-subtle}", width: 64px, height: 6px}
   meter-compact-indicator: {backgroundColor: "{colors.on-surface}"}
   meter-default: {backgroundColor: "{colors.primary}"}
@@ -3431,6 +3630,19 @@ components:
   disclosure-story-stage: {width: 390px, height: 300px, rounded: 14px}
   disclosure-story-row: {height: 34px}
   disclosure-story-phone: {height: "{spacing.dialog-max}", rounded: 30px}
+  account-setup: {width: 460px}
+  account-setup-heading: {size: 44px, typography: "600 min(var(--account-setup-title-size), var(--account-setup-heading-size))/1.15 var(--font-fraunces)"}
+  account-setup-title: {size: 2rem}
+  account-setup-title-phone: {size: 1.75rem}
+  account-setup-body: {typography: "400 1rem/1.45 var(--font-instrument-sans)"}
+  account-setup-key: {typography: "500 1.125rem/1.4 var(--font-ibm-plex-mono)"}
+  account-setup-error: {width: 30ch}
+  step-progress: {height: 4px}
+  step-progress-gap: {width: 6px}
+  qr-authenticator: {backgroundColor: "#ffffff", textColor: "#000000", size: 7px, rounded: 14px}
+  qr-authenticator-short: {size: 5px}
+  qr-authenticator-phone: {size: 6px}
+  qr-authenticator-phone-short: {size: 4px}
   qr-code: {size: 168px, rounded: "{rounded.md}"}
   qr-code-paired: {width: 480px}
   qr-code-paired-key: {width: 180px}
@@ -3439,6 +3651,9 @@ components:
   qr-code-story-phone: {width: 390px, height: 620px, rounded: 30px}
   qr-code-story-verification: {height: 52px}
   otp-input: {typography: "500 1.25rem/1 var(--font-ibm-plex-mono)", height: "{spacing.2xl}", rounded: "{rounded.md}"}
+  otp-input-setup: {height: 64px, rounded: "{rounded.lg}", typography: "600 1.75rem/1 var(--font-ibm-plex-mono)"}
+  otp-input-setup-phone: {height: 60px, typography: "600 1.625rem/1 var(--font-ibm-plex-mono)"}
+  otp-input-setup-compact: {height: 52px}
   otp-input-phone: {typography: "500 1.375rem/1 var(--font-ibm-plex-mono)", height: 52px}
   otp-input-dash: {width: 10px, height: 1.5px}
   otp-input-focus: {size: 3px}
@@ -3577,17 +3792,24 @@ components:
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
   confirm-dialog: {width: 460px, padding: 24px}
   confirm-dialog-reading: {width: 560px}
+  confirm-dialog-impact: {padding: 24px}
+  confirm-dialog-impact-sheet: {padding: 20px}
+  impact-summary-figure: {typography: "600 3.75rem/1 var(--font-fraunces)"}
+  impact-summary-phone-figure: {typography: "600 3rem/1 var(--font-fraunces)"}
+  impact-summary-label: {size: 1rem}
+  impact-summary-phone-label: {size: 0.9375rem}
+  impact-summary-face: {size: 52px}
+  impact-summary-face-column: {width: 88px}
+  impact-summary-access-name: {width: 7rem}
+  impact-summary-line: {height: 3px}
+  impact-summary-row: {height: 36px, size: 1rem}
   confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
   confirm-dialog-question: {size: "{spacing.2xl}", typography: "600 2rem/1.1 var(--font-fraunces)"}
-  confirm-dialog-sheet-question: {typography: "600 1.6875rem/1.12 var(--font-fraunces)"}
-  confirm-dialog-loss-number: {typography: "600 2.125rem/1.05 var(--font-fraunces)"}
-  confirm-dialog-loss-text: {typography: "400 1.0625rem/1.35 var(--font-instrument-sans)"}
-  confirm-dialog-loss-before: {padding: 11px}
-  confirm-dialog-loss-after: {padding: "{spacing.sm}"}
-  confirm-dialog-takeover: {height: 58px}
+  confirm-dialog-sheet-question: {size: "{spacing.target-touch}", typography: "600 1.6875rem/1.12 var(--font-fraunces)"}
+  account-deletion-title: {typography: "600 2.1875rem/1.1 var(--font-fraunces)"}
+  account-deletion-phone-title: {typography: "600 1.84375rem/1.1 var(--font-fraunces)"}
   confirm-dialog-scale: {size: 0.97}
   change-summary: {width: 42%}
-  change-summary-group-heading: {typography: "600 0.9375rem/1.35 var(--font-instrument-sans)"}
   change-summary-picker: {width: 14rem}
   confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}
   confirm-dialog-summary-sheet: {size: 1rem}
@@ -3686,43 +3908,45 @@ layout, so they read as the same product.
   It stays legible when a client darkens it: no text but the logo's is set
   in an image, and the logo has a transparent background with a thin edge in
   the light page color, so it stands out on a darkened page.
-- The layout is one column, at most `dialog-max` wide, centered on `surface`.
-  The content sits on `surface-raised` with an `outline-subtle` border,
-  `lg` corners and `lg` padding. Layout uses tables and inline styles,
-  because clients strip stylesheets.
+- The layout is one column, at most 560px wide, centered on `surface`. The
+  content sits on `surface-raised` with an `outline-subtle` border, 16px
+  corners and 28px padding, 40px by 44px from 600px wide. Layout uses tables
+  and inline styles, because clients strip stylesheets.
 - The light lockup sits above the content, 32px tall, linked to Lorebay,
   with the alt text "Lorebay". Email carries no seal.
-- The title is `headline-md` and the body `body-lg`, with sizes in px,
-  because some clients ignore rem. Email loads no font, so they render in
-  the Typography fallbacks.
-- No line repeats another. The title says what happened; the body adds only
-  what is new, and no sentence says what the button says.
-- Near the top, show who asks, one large line and one 52px primary button.
-  Its label says where it goes. Build it with a table cell so it renders
-  without images or stylesheet support. Any list follows the button.
-  Body links use ink with a thin underline. A relay with several recorded
-  answers gives each answer its own “Not me” link.
-- Email has no icons or file pictures. A face or agent mark may identify
-  who asks or acts. The content stays readable with images off.
+- The large line is 36px serif and the body 18px, with sizes in px, because
+  some clients ignore rem. Email loads no font, so they render in fallbacks.
+- No line repeats another. The large line says what happened; the other lines
+  add only what is new, and no sentence says what the button says.
+- A request, sign-in or relay email reads from the top: who asks or acts and
+  where, with the time and its zone; one large line; a short line or two; the
+  reader's or agent's words in quotes with who said them; one button. Other
+  emails read title, body, button. Any list follows the button.
+- A button is a 52px table cell across the content, so it renders without
+  images or stylesheet support. Its label says where it goes or what it
+  undoes. A button that takes something back is white with an outline. Body
+  links use ink with a thin underline.
+- Several recorded answers show their count large, then a row each with its
+  own white “Not me” button.
+- A goal offer says who is asked, then below a rule shows the goal's
+  underlined name and its checks as a figure and a bar.
+- Email has no icons or file pictures. A 40px square in the agent's color,
+  with its initial and its tool's mark, may stand beside who acts. The initial
+  still reads with images off.
 - A digest request or goal row starts with the underlined title link.
   The line below gives the author and quote in `body-lg` and
   `on-surface`. Put the wait beside the title and any spend, time and counts
   after the quote in muted `body-sm`. Use words for spend and time. Separate
   rows with `md` spacing and sections with `lg` spacing and a rule, each
   under a semibold `body-lg` heading.
-- In a relay copy, each entry gives the decision in bold `body-lg`, then
-  its request or entry title (no key), then its provenance in muted
-  `body-sm`. Reported words follow in body ink when they differ beyond
-  case. The one-decision copy uses the navigation button. For several
-  decisions, each entry uses its own underlined text link.
 - An email can supply a hidden preheader for the mail client's inbox
   preview. The digest uses up to 80 characters for the first waiting
   request's asker and words, or its first included update or quiet line
   when nothing waits. A goal's confirmation uses its row's line, since its
   words are the goal's checks and not the asker's.
 - The footer sits below the content, in `body-sm` and `on-surface-muted`.
-- Email Lorebay sends has a plain-text part with the same title, body,
-  action label with its URL, and footer.
+- Email Lorebay sends has a plain-text part with the same lines in the same
+  order, each button's label with its URL, and footer.
 - Images travel inside the message and are addressed by `cid:`, so they show
   when the server can't be reached and load nothing from the network.
 

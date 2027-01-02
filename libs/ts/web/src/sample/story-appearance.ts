@@ -37,9 +37,9 @@ function setRootStyle(property: string, value: string, important = false) {
   };
 }
 
-export function scaleStoryRootText() {
+export function scaleStoryRootText(factor = 1.25) {
   const base = getComputedStyle(document.documentElement).fontSize;
-  return setRootStyle("font-size", `calc(${base} * 1.25)`, true);
+  return setRootStyle("font-size", `calc(${base} * ${String(factor)})`, true);
 }
 
 export function useStoryAppearanceEffects(preferences?: StoryAppearance) {

@@ -30,6 +30,10 @@ import {
   type LinkReport,
   type SpaceFileSummary,
 } from "../../api/files";
+import {
+  plainViewerRendition,
+  type PlainFilePreview,
+} from "../../api/previews";
 import type { RecordPinState } from "../../server/record-pin-read";
 import { isReleased } from "../../capabilities";
 import {
@@ -40,6 +44,7 @@ import {
   type SceneNavigation,
 } from "../../shell/route-navigation";
 import { useAppRefresh } from "../../shell/navigation";
+import { useWebSettings } from "../../shell/web-settings";
 import type {
   FileCopy,
   FileViewRecord,
@@ -51,11 +56,13 @@ import {
   type FileDialog,
 } from "../../views/spaces/files/file-view/file-view";
 import { DeletedFileComparison } from "../../views/spaces/files/file-view/file-comparison";
+import { FileViewActivity } from "../../views/spaces/files/file-view/file-view-activity";
 import type { LinkCardRecord } from "../../views/spaces/files/link-card/link-card-view";
 import { canActInSpace } from "./task-projection";
 import { previewsAsImage } from "../../views/spaces/tasks/task-page/files-model";
 import {
   fileBasename,
+  fileContentUrl,
   fileKindLabel,
   fileVersionHref,
   isSameSpacePanelHref,
@@ -87,6 +94,8 @@ import { useFreshRead } from "./use-fresh-read";
 import { usePhone } from "./use-phone";
 import { useRecordComments } from "./use-record-comments";
 import { useRecordPin, type RecordPinSpace } from "./use-record-pin";
+import { MarkdownSourceError, readMarkdownSource } from "./markdown-source";
+import { renewStillOnce, usePreviewRenewals } from "./use-preview-renewals";
 
 type FileScene = {
   namespace: string;
@@ -320,6 +329,8 @@ export function FileClient({
   const t = useTranslations();
   const locale = useLocale();
   const currentPath = usePathname();
+  const refresh = useAppRefresh();
+  const refusedRead = useRef<string | undefined>(undefined);
   const { v, compare } = selection;
   const search = useSearchParams();
   const selector = fileSelection(search);
@@ -379,7 +390,19 @@ export function FileClient({
     JSON.stringify([readAt, refreshRevision]),
     async (signal) => {
       const startedForAttempt = attemptSeq.current;
-      const data = await readFileDetail(url, signal);
+      const data = await readFileDetail(url, signal).catch((error: unknown) => {
+        if (
+          !signal.aborted &&
+          error instanceof FileReadError &&
+          [401, 403, 404].includes(error.status) &&
+          refusedRead.current !== url.href
+        ) {
+          refusedRead.current = url.href;
+          refresh();
+        }
+        throw error;
+      });
+      if (!signal.aborted) refusedRead.current = undefined;
       return {
         data,
         seq: signal.aborted ? readSeq.current : ++readSeq.current,
@@ -480,6 +503,8 @@ export function FileClient({
       ])}
       pin={matchedPin}
       file={detail.file}
+      previewsReleased={detail.previewsReleased}
+      plainPreview={detail.plainPreview}
       siblings={detail.siblings}
       comparison={detail.comparison}
       restorable={detail.restorable}
@@ -529,6 +554,8 @@ function FileDetailView({
   space,
   pin,
   file,
+  previewsReleased,
+  plainPreview,
   siblings,
   readAt,
   timeZone,
@@ -551,6 +578,8 @@ function FileDetailView({
   space: RecordPinSpace;
   pin?: RecordPinState;
   file: FileDetail;
+  previewsReleased: boolean;
+  plainPreview?: PlainFilePreview;
   siblings?: readonly SpaceFileSummary[];
   readAt: number;
   timeZone: string;
@@ -575,6 +604,75 @@ function FileDetailView({
   const format = useFormats();
   const router = useRouter();
   const refresh = useAppRefresh();
+  const foreground = useContext(FileViewActivity);
+  const { live } = useWebSettings();
+  const token = plainPreview?.grant?.token;
+  const rendition = plainViewerRendition(plainPreview);
+  const activePreview = foreground && !offline;
+  usePreviewRenewals({
+    webBase,
+    namespaceId,
+    tokens: token ? [token] : [],
+    intervalMs: live.previewRenewMs,
+    enabled:
+      activePreview && (rendition === "display" || rendition === "pages"),
+    onRefused: () => {
+      refreshInPlace();
+    },
+  });
+  const imageRenewal = useRef<
+    { controller: AbortController; result: Promise<boolean> } | undefined
+  >(undefined);
+  useEffect(
+    () => () => {
+      imageRenewal.current?.controller.abort();
+      imageRenewal.current = undefined;
+    },
+    [activePreview, token],
+  );
+
+  function renewImage() {
+    if (!activePreview || !token) return Promise.resolve(false);
+    if (imageRenewal.current) return imageRenewal.current.result;
+    const controller = new AbortController();
+    const result = renewStillOnce(
+      webBase,
+      namespaceId,
+      token,
+      controller.signal,
+    ).then((result) => {
+      if (imageRenewal.current?.controller === controller)
+        imageRenewal.current = undefined;
+      if (controller.signal.aborted) return false;
+      if (result === "refused") refreshInPlace();
+      return result === "renewed";
+    });
+    imageRenewal.current = { controller, result };
+    return result;
+  }
+
+  const markdown =
+    plainPreview?.text?.form === "markdown" ? plainPreview.text : undefined;
+  const version = file.version;
+  const source =
+    markdown && version !== undefined
+      ? async (signal: AbortSignal) => {
+          const url = fileContentUrl(
+            { webBase, namespace: namespaceId, space: scene.spaceId },
+            file.id,
+            version,
+          );
+          try {
+            return await readMarkdownSource(url, markdown.cut, signal);
+          } catch (error) {
+            if (!signal.aborted && error instanceof MarkdownSourceError) {
+              if ([401, 403, 404].includes(error.status)) refresh();
+              if ([401, 403, 404, 409].includes(error.status)) refreshInPlace();
+            }
+            throw error;
+          }
+        }
+      : undefined;
   const recordPin = useRecordPin({
     namespaceId,
     spaceId: scene.spaceId,
@@ -601,7 +699,7 @@ function FileDetailView({
     siblings && siblings.some(({ id }) => id === file.id) ? siblings : [file];
 
   const commentsReleased = isReleased("comments", scene.navigation.released);
-  // TODO(#767): LinkCardView has no comments control yet; keep link files quiet until it does.
+  // LinkCardView has no comments control.
   const commentsEnabled = commentsReleased && !file.link;
   const canPostComments =
     commentsEnabled &&
@@ -781,7 +879,7 @@ function FileDetailView({
             recordHref,
             timeZone,
             readAt,
-            showImagePreview && !("tombstone" in version)
+            showImagePreview && comparison && !("tombstone" in version)
               ? spaceFileDownloadHref(webBase, scene, file.id, version.number)
               : undefined,
             review && version.number === review.deliverableVersion
@@ -966,6 +1064,8 @@ function FileDetailView({
         mayReportLink={Boolean(file.link) && !space.closed}
         showVersions={!file.link}
         canCompare={isComparableText(file.kind) || showImagePreview}
+        plainPreview={previewsReleased ? plainPreview : undefined}
+        plainPreviewActions={{ source, renew: token ? renewImage : undefined }}
         namespaceId={namespaceId}
         viewer={reader}
         viewerId={reader}

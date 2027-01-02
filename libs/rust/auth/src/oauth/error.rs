@@ -6,7 +6,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{CallerError, TenantError};
 use lorebay_database::is_database_timeout;
-use lorebay_http::{ProblemResponse, SERVER_TIMEOUT, server_timeout};
+use lorebay_http::{ProblemResponse, SERVER_TIMEOUT, record_server_error, server_timeout};
 use lorebay_types::CALLER_ACCOUNT_DELETED_CODE;
 use sea_orm::DbErr;
 use serde::Serialize;
@@ -20,7 +20,7 @@ use crate::domain::person_sign_in::LoginError;
 use crate::rate_limit::RateLimitError;
 
 #[derive(Debug, Error)]
-pub(super) enum OAuthError {
+pub(crate) enum OAuthError {
     #[error("This account was deleted.")]
     AccountDeleted,
     #[error("{}", CallerError::AccountStopped)]
@@ -172,7 +172,7 @@ impl OAuthError {
             tracing::warn!(%error, "{operation}");
             Self::Timeout
         } else {
-            tracing::error!(%error, "{operation}");
+            record_server_error(operation, error);
             Self::Internal
         }
     }

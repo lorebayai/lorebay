@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::slice::from_ref;
 
 use chrono::{DateTime, FixedOffset, Utc};
@@ -33,6 +33,8 @@ pub(in crate::domain) struct UpdateReads {
     reset_times: HashMap<Uuid, DateTime<FixedOffset>>,
     standing_first: HashMap<Uuid, i64>,
     zones: HashMap<Uuid, String>,
+    #[builder(default = BTreeSet::new())]
+    excluded_agents: BTreeSet<Uuid>,
 }
 
 pub(in crate::domain) async fn load(
@@ -91,6 +93,7 @@ pub(in crate::domain) async fn load(
         updates,
         terms,
         reset_times,
+        excluded_agents: BTreeSet::new(),
     })
 }
 
@@ -131,10 +134,15 @@ pub(super) fn from_cache(row: &space_goal::Model, cache: &super::cache::GoalCach
         updates,
         terms,
         reset_times,
+        excluded_agents: BTreeSet::new(),
     }
 }
 
 impl UpdateReads {
+    /// Suppresses goal-update quotations authored by `agents` while keeping derived health.
+    pub(in crate::domain) fn exclude_agents(&mut self, agents: BTreeSet<Uuid>) {
+        self.excluded_agents = agents;
+    }
     pub(super) fn active_rows(&self, row: &space_goal::Model) -> &[space_goal_period::Model] {
         let rows = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
         let start = self
@@ -206,7 +214,9 @@ impl UpdateReads {
         let ready = first.is_some_and(|due| due <= now);
         let reset_at = self.reset_times.get(&row.id).copied();
         let stated = self.updates.get(&row.id).filter(|u| {
-            pursuer.is_some_and(|p| p.agent.id == u.agent_id && p.since <= api_time(u.created_at))
+            !self.excluded_agents.contains(&u.agent_id)
+                && pursuer
+                    .is_some_and(|p| p.agent.id == u.agent_id && p.since <= api_time(u.created_at))
                 && u.stopped_reason.is_none()
                 && health::update_is_current(u, reset_at)
         });

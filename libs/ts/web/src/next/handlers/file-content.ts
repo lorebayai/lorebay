@@ -10,8 +10,8 @@ import { getViewer } from "../../server/session";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
 const querySchema = z.object({
-  namespace: liveSlug,
-  space: liveSlug,
+  namespace: z.union([z.uuid(), liveSlug]),
+  space: z.union([z.uuid(), liveSlug]),
   file: z.string().min(1),
   v: fileVersionSelector.optional(),
 });

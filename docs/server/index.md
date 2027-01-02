@@ -15,7 +15,7 @@ server.
   users files, usernames, sign-up policy, and OIDC issuers.
 - [Change a setting](set-up/settings.md): edit settings files or `LOREBAY__`
   environment variables, and see
-  [All settings](../reference/server-owners/configuration.md) in Reference.
+  [All settings](../reference/server-owners/configuration.md) in For developers.
 - [Make it secure](set-up/security.md): configure private listeners, file
   permissions, key rotation, and log redaction.
 

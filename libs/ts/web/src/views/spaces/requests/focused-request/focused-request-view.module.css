@@ -168,6 +168,7 @@
   min-inline-size: 0;
 }
 
+a.backLink,
 .backLink {
   display: inline-flex;
   align-items: center;
@@ -295,4 +296,41 @@
 
 :global(:root[data-motion="reduce"]) .backLink {
   transition: none;
+}
+
+.page[data-phone]:has([data-request-end]) {
+  inline-size: 100%;
+  overflow: hidden;
+}
+
+.page[data-phone]:not(:global([data-scroll-phone-workspace]) *):has(
+    [data-request-end]
+  ) {
+  block-size: 100dvh;
+}
+
+.page[data-phone] .pageCard > section[data-request-end] {
+  flex: 1 1 0;
+  max-block-size: 100%;
+}
+
+.page[data-phone]:has([data-request-end="outcome"]) {
+  padding-inline: 0;
+  background: var(--color-surface-raised);
+}
+
+.page[data-phone]:has([data-request-end="outcome"]) .pageHeader {
+  padding-inline: var(--space-md);
+}
+
+.page[data-phone] .pageCard > section[data-request-end="outcome"] {
+  border: 0;
+  border-radius: 0;
+}
+
+@media (height < 30rem) {
+  .page[data-phone]:has([data-request-end="closed"]) {
+    gap: var(--space-2xs);
+    padding-block-start: 0;
+  }
 }

@@ -5,9 +5,10 @@ import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { OtpInput } from "@lorebay/ui/otp-input";
 import { BackupCodesPanel } from "@lorebay/ui/secret-once-field";
+import { StepProgress } from "@lorebay/ui/steps";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { useTranslations } from "#translator";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import {
   AccountAlert,
   AccountFocused,
@@ -26,7 +27,7 @@ type Verification =
   | { kind: "ready" | "checking" | "refused" }
   /** With a `value`, the refusal is about that code and goes once the person changes it. */
   | { kind: "wrong"; value?: string }
-  | { kind: "locked"; retryTime: string }
+  | { kind: "locked"; retryTime?: string }
   | { kind: "lost-phone" | "loading" | "offline" | "unknown" | "no-access" };
 
 export type SecondStepViewProps = {
@@ -101,9 +102,11 @@ export function SecondStepView(props: SecondStepViewProps) {
         description={
           <span dir="auto">
             {verification.kind === "locked"
-              ? t("web.account.secondStep.locked", {
-                  retryTime: verification.retryTime,
-                })
+              ? verification.retryTime
+                ? t("web.account.secondStep.locked", {
+                    retryTime: verification.retryTime,
+                  })
+                : t("web.account.secondStep.lockedLater")
               : t("web.account.secondStep.lostPhone")}
           </span>
         }
@@ -129,58 +132,83 @@ export function SaveBackupCodesView({
   codes,
   copyable,
   nextHref,
+  onContinue,
 }: {
   codes: readonly string[];
   copyable?: boolean;
   nextHref: string;
+  onContinue?: () => void;
 }) {
   const t = useTranslations();
+  const progressId = useId();
   return (
     <AccountFocused
       appearance="outcome"
-      pinPhoneActions
+      variant="leading"
+      align="center"
+      className={styles.backupReceipt}
+      titleDescribedBy={copyable === false ? undefined : progressId}
+      trust={
+        copyable !== false && (
+          <div className={styles.backupProgress}>
+            <span>{t("web.account.security.setup.progress")}</span>
+            <StepProgress step={3} total={3} id={progressId} />
+          </div>
+        )
+      }
       title={t("web.account.secondStep.backupCodesTitle")}
       titleSize="section"
       description={
-        <span dir="auto">{t("web.account.secondStep.backupCodesLead")}</span>
+        <span className={styles.backupLead} dir="auto">
+          {t("web.account.secondStep.backupCodesLead")}
+        </span>
       }
       actionLayout="stack"
+      primaryAction={
+        <Button
+          size="answer"
+          variant="primary"
+          render={<a href={nextHref} />}
+          onClick={
+            onContinue &&
+            ((event) => {
+              event.preventDefault();
+              onContinue();
+            })
+          }
+        >
+          {t("web.account.secondStep.backupCodesSaved")}
+        </Button>
+      }
     >
-      <BackupCodesPanel
-        codes={codes}
-        copyable={copyable}
-        primaryAction={
-          <Button
-            size="page-action"
-            variant="primary"
-            render={<a href={nextHref} />}
-          >
-            {t("web.account.secondStep.backupCodesSaved")}
-          </Button>
-        }
-      />
+      <BackupCodesPanel codes={codes} copyable={copyable} />
     </AccountFocused>
   );
 }
 
 export type SetUpAgainViewProps = {
   busy?: boolean;
+  locked?: boolean;
   notice?: AccountNotice;
   controls: AccountFormControls;
   backHref?: string;
+  formRef?: RefObject<HTMLFormElement | null>;
 };
 
 export function SetUpAgainView({
   busy,
+  locked,
   notice,
   controls,
   backHref,
+  formRef,
 }: SetUpAgainViewProps) {
   const t = useTranslations();
   const formId = useId();
   return (
     <AccountFocused
       appearance="outcome"
+      variant="leading"
       title={t("web.account.secondStep.setupTitle")}
       titleSize="section"
       description={
@@ -194,6 +222,7 @@ export function SetUpAgainView({
           variant="primary"
           form={formId}
           loading={busy}
+          disabled={locked}
         >
           {t("web.account.secondStep.setupSubmit")}
         </Button>
@@ -213,6 +242,7 @@ export function SetUpAgainView({
       <AccountAlert notice={notice} />
       <form
         id={formId}
+        ref={formRef}
         action={controls.action}
         onSubmit={controls.onSubmit}
         hidden

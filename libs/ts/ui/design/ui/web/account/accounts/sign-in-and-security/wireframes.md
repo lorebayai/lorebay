@@ -33,23 +33,60 @@ way's Unlink gives its place to the line saying why.
 
 ## Set up two-step sign-in
 
-Where the account store offers `second_step`, Set up opens two-step
-sign-in. On a desktop dialog, center the QR code and place the manual setup
-key behind a closed “Can’t scan it?” disclosure (leaving the key open in the
-key-only fallback), then enter the code the app shows. On a phone, the
-authenticator link and key come first, with the QR code available for another
-device. The code field is 44px tall with body-large text, and Cancel sits full
-width under the main action as a secondary touch-size button. Turn on and view
-codes opens the backup codes.
+Set up opens a centered 460px dialog on a computer and a bottom sheet on a
+phone. Put Two-step sign-in above the progress bars and use a separate
+heading for each step. At large text sizes the phone scan sheet scrolls as
+one, with the actions below the QR and its disclosure. The first two steps
+can swipe closed. Closing drops the setup key.
+If the store returns a lock before issuing a key, show the retry notice
+by Two-step sign-in and disable Set up until a supplied deadline.
 
-Story: Set up two-step sign-in.
+**Scan.** Show the QR on a white plate in both themes. Can’t scan it? opens
+the grouped key and brings its Copy action into view. On a computer or
+wider touch screen, Open it follows the key. A phone leads with Open my app
+and offers I’ve added it below. Cancel sits at the end of the progress
+label’s first line on a phone. If the store supplies no link, show the key
+plate under Connect an authenticator app and use Cancel and Continue. Back
+from the code step keeps the same key and disclosure state.
 
+**Enter the authenticator code.** Keep the warning about other browsers
+above the input. Six digits start checking automatically and Turn on also
+submits. Back is unavailable while checking. Use a plain field and the
+store’s rule for another format. Put an early press, a wrong code, an
+unanswered change or another refusal below the input. A wrong code clears
+and refocuses the boxes. During a lock replace the boxes with the viewer’s
+retry time, or Try again later, and Close. At the actual deadline restore
+empty boxes for the same key. Show the date if the displayed time is on
+another day.
+
+Stories: Set up two-step sign-in · Scan with the setup key open · Only a
+setup key · Long account name and setup key · Setup key copied on a phone ·
+Scan at 200 percent text size · Enter the authenticator code · Checking the
+authenticator code · Code above the number keyboard on a short phone ·
+Turn on pressed before six digits · Wrong authenticator code · Authenticator
+code refused twice · Authenticator code locked · Authenticator code locked
+without a time · Authenticator code after its lock expires · No answer from the
+account store · Account store refuses the change · Enter a code from a
+store with another format · Setup without backup codes.
 
 ## Save your backup codes
 
-Where the account store offers backup codes with `second_step`, shown
-once, after two-step sign-in turns on, and after New codes.
-Each code works once in place of a code from the app. Save the codes
-manually, with Copy, or with Download. I saved them closes the dialog.
+The one-time receipt shows the codes in two columns when both fit and
+one column when space is tight. Copy and Download form the last row of
+the plate. I saved them advances to Done. Only this
+action closes the receipt. The New codes receipt uses the same plate and
+requires successful Copy or Download before acknowledgement.
 
-Story: Save your backup codes.
+Stories: Save your backup codes · Save replacement backup codes ·
+Save backup codes on a phone at 200 percent text size · Save replacement
+codes on a phone at 200 percent text size.
+
+## Two-step sign-in is on
+
+Done states that signing in now takes a code and that other browsers were
+signed out. Done closes and refreshes the settings page so it shows the
+store’s activation date, remaining backup codes and current browser. A
+store without backup codes shows two progress bars during setup and goes
+directly from a successful code to Done.
+
+Stories: Two-step sign-in is on · Security settings after setup.

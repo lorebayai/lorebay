@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
+
+use crate::helpers;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -8,10 +10,11 @@ use lorebay_core::{
     AllowAll, ApproveRequestOutcome, AskQuestion, Caller, Event, ExportScope, FeedFilters,
     FeedPosition, LibraryState, NewTask, PageOptions, PersonDetails, PersonRequestError,
     PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget,
-    RemovalConfirmation, RequestDecline, SpaceChanges, SpaceHoldScope, SpaceMemberError, SpaceRole,
-    WaitingRequestFilters, add_space_member, archive_space, ask_question, change_agent_member_role,
-    change_person, change_space, change_space_member_role_in, claim_task, decide_agent_join,
-    decline_request, get_goal, list_feed, list_person_requests, list_waiting_requests, plan_task,
+    RemovalConfirmation, RequestApproval, RequestDecline, SpaceChanges, SpaceHoldScope,
+    SpaceMemberError, SpaceRole, WaitingRequestFilters, add_space_member,
+    approve_request_in_namespace, ask_question, change_agent_member_role, change_person,
+    change_space, change_space_member_role_in, claim_task, decide_agent_join, decline_request,
+    get_goal, list_feed, list_person_requests, list_waiting_requests, plan_task,
     read_agent_admissions, read_export_content, read_person_request, read_person_request_by_id,
     read_space, read_space_agent_member, read_space_member, remove_agent, remove_space_member,
     resolve_tenant_person_id, restore_space, set_goal, withdraw_person_request,
@@ -34,8 +37,9 @@ use super::super::helpers::{
 use super::super::space_hold::hold_for_review;
 use super::super::task_claims::StepClock;
 use super::control_changes::{
-    OneMore, approve, approve_as_read, ask_on, assert_resolved, disconnect, lead_with_agent,
-    read_preview, request,
+    OneMore, approve, approve_as_read, ask_on, assert_resolved, browser_session,
+    create_approval_step_up, disconnect, lead_with_agent, read_preview, request, step_up_state,
+    step_up_state_with,
 };
 use super::writes::{member, person};
 
@@ -77,7 +81,7 @@ async fn preview_agent_work(fixture: &Fixture) -> anyhow::Result<()> {
                     &fixture.person,
                     SPACE,
                     ("bob", None),
-                    (SpaceRole::Viewer, false, &empty),
+                    (SpaceRole::Viewer, RemovalConfirmation::Preview, &empty),
                 )
                 .await
             })
@@ -145,7 +149,7 @@ async fn hides_closed_details(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     person(fixture, "lee").await?;
     let id = ask(fixture, "add_member", json!({"person": "lee"})).await?;
-    approve(&fixture.state, &browser(&fixture.person), &id).await?;
+    approve(&step_up_state(fixture), &browser(&fixture.person), &id).await?;
     assert_private_read(fixture, &fixture.person, &id).await?;
     let id = ask(fixture, "remove_member", json!({"member": "lee"})).await?;
     fixture
@@ -309,9 +313,11 @@ async fn reads_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
     member(fixture, "olive", SpaceRole::Owner).await?;
     let wanted = json!({"member": "lee", "role": "admin"});
     let id = ask(fixture, "change_member", wanted).await?;
-    let confirmed = RemovalConfirmation::Confirmed;
-    remove_space_member(&fixture.state, &fixture.person, SPACE, "lee", confirmed).await?;
-    approve(&fixture.state, &browser(&fixture.person), &id).await?;
+    let state = step_up_state(fixture);
+    let approver = browser_session(&fixture.person);
+    create_approval_step_up(&state, &approver, &id).await?;
+    helpers::remove_space_member_confirmed(&fixture.state, &fixture.person, SPACE, "lee").await?;
+    approve(&state, &approver, &id).await?;
 
     for party in [&fixture.person, &fixture.agent] {
         let (read, _) = read_person_request_by_id(&fixture.state, party, &id).await?;
@@ -351,7 +357,7 @@ async fn adds(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
     assert!(role_of(fixture, "lee").await?.is_none());
 
-    approve(&fixture.state, &owner, &id).await?;
+    approve(&step_up_state(fixture), &owner, &id).await?;
     let joined = role_of(fixture, "lee").await?;
     assert_eq!(joined, Some(SpaceRole::Contributor));
     let approved = approval_event(fixture, "member.added", &id).await?;
@@ -398,7 +404,7 @@ async fn changes(fixture: &Fixture) -> anyhow::Result<()> {
     assert_target(fixture, &id, ("person", "lee")).await?;
 
     let owner = browser(&fixture.person);
-    approve(&fixture.state, &owner, &id).await?;
+    approve(&step_up_state(fixture), &owner, &id).await?;
     assert_eq!(role_of(fixture, "lee").await?, Some(SpaceRole::Admin));
     let approved = approval_event(fixture, "member.changed", &id).await?;
     change_space_member_role(&fixture.state, &owner, SPACE, "sam", SpaceRole::Admin).await?;
@@ -421,7 +427,7 @@ async fn changes_agent(fixture: &Fixture) -> anyhow::Result<()> {
     assert_private_read(fixture, &bob, &id).await?;
 
     let owner = browser(&fixture.person);
-    approve(&fixture.state, &owner, &id).await?;
+    approve(&step_up_state(fixture), &owner, &id).await?;
     let changed = read_space_agent_member(
         &fixture.state,
         &fixture.person,
@@ -572,7 +578,7 @@ async fn keeps_date(fixture: &Fixture) -> anyhow::Result<()> {
         clock: Some(clock),
         ..Gates::default()
     });
-    archive_space(&later, owner, SPACE, true).await?;
+    helpers::archive_space_confirmed(&later, owner, SPACE).await?;
     restore_space(&later, owner, SPACE).await?;
     assert_eq!(row(fixture, &ask().await?, "Removed on").await?, removed_on);
     Ok(())
@@ -594,11 +600,10 @@ async fn removes(fixture: &Fixture) -> anyhow::Result<()> {
     assert_private_read(fixture, &sam, &id).await?;
 
     let owner = browser(&fixture.person);
-    approve(&fixture.state, &owner, &id).await?;
+    approve(&step_up_state(fixture), &owner, &id).await?;
     assert!(role_of(fixture, "lee").await?.is_none());
     let approved = approval_event(fixture, "member.removed", &id).await?;
-    let confirmed = RemovalConfirmation::Confirmed;
-    remove_space_member(&fixture.state, &owner, SPACE, "sam", confirmed).await?;
+    helpers::remove_space_member_confirmed(&fixture.state, &owner, SPACE, "sam").await?;
     assert_like_own(fixture, approved, "sam").await
 }
 
@@ -612,10 +617,13 @@ async fn adds_together(fixture: &Fixture) -> anyhow::Result<()> {
     let [first, second] = two_additions(fixture).await?;
     let held = Pause::default();
     let limited = |gates: Gates| {
-        fixture.state_with(Gates {
-            entitlements: Some(Arc::new(OneMore::Person)),
-            ..gates
-        })
+        step_up_state_with(
+            fixture,
+            Gates {
+                entitlements: Some(Arc::new(OneMore::Person)),
+                ..gates
+            },
+        )
     };
     let paused = limited(Gates {
         before_commit: Some(held.gate()),
@@ -626,13 +634,36 @@ async fn adds_together(fixture: &Fixture) -> anyhow::Result<()> {
         report_pid: Some(report_pid),
         ..Gates::default()
     });
-    let owner = browser(&fixture.person);
+    let owner = browser_session(&fixture.person);
+    let plain = step_up_state(fixture);
+    let first_input = RequestApproval {
+        preview: read_preview(&plain, &owner, &first).await,
+        ..RequestApproval::default()
+    };
+    let second_input = RequestApproval {
+        preview: read_preview(&plain, &owner, &second).await,
+        ..RequestApproval::default()
+    };
+    create_approval_step_up(&plain, &owner, &first).await?;
+    create_approval_step_up(&plain, &owner, &second).await?;
     let approval = tokio::spawn({
         let owner = owner.clone();
-        async move { approve(&paused, &owner, &first).await }
+        async move {
+            paused
+                .run_write(async |write| {
+                    approve_request_in_namespace(write, &owner, &first, first_input).await
+                })
+                .await
+        }
     });
     held.reached().await;
-    let refused = tokio::spawn(async move { approve(&watched, &owner, &second).await });
+    let refused = tokio::spawn(async move {
+        watched
+            .run_write(async |write| {
+                approve_request_in_namespace(write, &owner, &second, second_input).await
+            })
+            .await
+    });
     fixture.wait_for_lock(next_pid(&mut pid).await).await;
     held.release();
     approval.await??;
@@ -643,10 +674,13 @@ async fn adds_together(fixture: &Fixture) -> anyhow::Result<()> {
 
 async fn adds_in_turn(fixture: &Fixture) -> anyhow::Result<()> {
     let [first, second] = two_additions(fixture).await?;
-    let limited = fixture.state_with(Gates {
-        entitlements: Some(Arc::new(OneMore::Person)),
-        ..Gates::default()
-    });
+    let limited = step_up_state_with(
+        fixture,
+        Gates {
+            entitlements: Some(Arc::new(OneMore::Person)),
+            ..Gates::default()
+        },
+    );
     let owner = browser(&fixture.person);
     approve(&limited, &owner, &first).await?;
     let error = approve(&limited, &owner, &second).await.unwrap_err();
@@ -686,7 +720,7 @@ async fn refuses_new_name(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |w| change_person(w, TENANT_ID, &lee.person_id, renamed).await)
         .await?;
 
-    let error = approve_as_read(&fixture.state, &approver, (&id, preview))
+    let error = approve_as_read(&step_up_state(fixture), &approver, (&id, preview))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.preview_changed");
@@ -744,7 +778,7 @@ async fn refuses_new_agent(fixture: &Fixture) -> anyhow::Result<()> {
     remove_agent(&fixture.state, &fixture.person, SPACE, old.agent()?, true).await?;
     fixture.agent_named(&lee, "lee agent").await;
 
-    let error = approve_as_read(&fixture.state, &approver, (&id, preview))
+    let error = approve_as_read(&step_up_state(fixture), &approver, (&id, preview))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.preview_changed");
@@ -779,7 +813,7 @@ async fn follows_person(fixture: &Fixture) -> anyhow::Result<()> {
     let words = serde_json::to_value(read.details.words)?;
     assert_eq!(words["action"], "Make old-lee an Admin of Team");
     assert_eq!(words["values"][0]["value"], "old-lee (@old-lee)");
-    approve(&fixture.state, &browser(&fixture.person), &id).await?;
+    approve(&step_up_state(fixture), &browser(&fixture.person), &id).await?;
     assert_eq!(role_of(fixture, "old-lee").await?, Some(SpaceRole::Admin));
     assert_eq!(role_of(fixture, "lee").await?, Some(SpaceRole::Contributor));
     Ok(())
@@ -845,7 +879,7 @@ async fn leaves(fixture: &Fixture) -> anyhow::Result<()> {
     let (bob, bob_agent) = lead_with_agent(fixture, "bob").await?;
     let carol = person(fixture, "carol").await?;
     member(fixture, "carol", SpaceRole::Contributor).await?;
-    let state = &fixture.state;
+    let state = &step_up_state(fixture);
     let goal = state
         .run_write(async |w| set_goal(w, &bob, SPACE, goals::input()).await)
         .await?;
@@ -1016,7 +1050,7 @@ async fn leave_refusals(fixture: &Fixture) -> anyhow::Result<()> {
 
 async fn hold_as_private(fixture: &Fixture) -> anyhow::Result<()> {
     let private = ask(fixture, "change_space", json!({"visibility": "private"})).await?;
-    approve(&fixture.state, &browser(&fixture.person), &private).await?;
+    approve(&step_up_state(fixture), &browser(&fixture.person), &private).await?;
     let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
     let scope = SpaceHoldScope::Space(Uuid::parse_str(&space.id)?);
     hold_for_review(&fixture.state, TENANT_ID, scope).await?;
@@ -1091,7 +1125,7 @@ async fn leave_guards(fixture: &Fixture) -> anyhow::Result<()> {
         .state
         .run_write(async |w| change_person(w, TENANT_ID, &dave.person_id, spoof).await)
         .await?;
-    let invalid = approve(&fixture.state, &browser(&bob), &id)
+    let invalid = approve(&step_up_state(fixture), &browser(&bob), &id)
         .await
         .unwrap_err();
     assert_eq!(invalid.code(), "validation.failed");
@@ -1109,7 +1143,7 @@ async fn leave_guards(fixture: &Fixture) -> anyhow::Result<()> {
     let eve = person(fixture, "eve").await?;
     member(fixture, "eve", SpaceRole::Owner).await?;
     change_space_member_role(&fixture.state, &eve, SPACE, "alice", SpaceRole::Contributor).await?;
-    let changed = approve(&fixture.state, &browser(&bob), &goal_req)
+    let changed = approve(&step_up_state(fixture), &browser(&bob), &goal_req)
         .await
         .unwrap_err();
     assert_eq!(changed.code(), "request.preview_changed");
@@ -1125,7 +1159,7 @@ async fn assert_agent_task_changes_preview(
     let task_asked = ask_on(&fixture.state, bob_agent, SPACE, ("leave_space", json!({}))).await?;
     let task_req = task_asked.request.details.id;
     new_task(&fixture.state, bob_agent, "Working job").await;
-    let task_changed = approve(&fixture.state, &browser(bob), &task_req)
+    let task_changed = approve(&step_up_state(fixture), &browser(bob), &task_req)
         .await
         .unwrap_err();
     assert_eq!(task_changed.code(), "request.preview_changed");

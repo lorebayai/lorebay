@@ -29,7 +29,7 @@ pub(in crate::domain) use change::text_words as gate_wording;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
 pub use confirm::{ConfirmGoalOutcome, GoalConfirm, GoalNotYetAnswer, confirm_goal, not_yet_goal};
-pub(super) use confirmation::AchievementValues;
+pub(in crate::domain) use confirmation::AchievementValues;
 pub use confirmation::{achievement_head, achievement_label};
 pub(in crate::domain) use confirmation::{
     refresh_goal_request, refresh_goal_request_for_removed_file,
@@ -81,6 +81,9 @@ pub(in crate::domain) use pursuit::{
 };
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub(in crate::domain) use requests::reopen as reopen_goal_request;
+pub(in crate::domain) use rounds::{
+    UsedResults, lookup_used_tasks, mark_used_results, validate_used_results,
+};
 pub use rounds::{add_round, read_round};
 pub(super) use spend::AMOUNT_PRECISION;
 pub use spend::{RecordedSpendReport, SpendInput, add_spend_report, read_spend_report};
@@ -94,7 +97,7 @@ pub use write::set_goal;
 
 pub(in crate::domain) use check_state::state_words;
 pub(in crate::domain) use plan::compute_diff;
-pub(in crate::domain) use read::summaries_with_updates;
+pub(in crate::domain) use read::{check_counts, current_checks, summaries_with_updates};
 pub(in crate::domain) use revise::revise as revise_goal_request;
 
 mod ack;
@@ -102,7 +105,7 @@ mod bearings;
 mod block;
 mod cache;
 mod change;
-pub(in crate::domain) use change::require_state as require_goal_state;
+pub(in crate::domain) use change::{draft_at, require_state as require_goal_state};
 mod outline;
 pub use outline::{
     GoalOutline, GoalOutlineChapter, GoalOutlineContent, GoalOutlineHeader, GoalOutlineInput,
@@ -123,12 +126,15 @@ pub use history::{
     get_goal_history,
 };
 mod change_proposal;
+pub(in crate::domain) use change_proposal::drop_line;
 mod check_state;
 mod confirm;
 mod confirmation;
+pub(in crate::domain) use confirmation::is_standing_setter;
 mod decide;
 mod departure;
 mod difference;
+pub(in crate::domain) use difference::named_lines;
 mod draft_serde;
 mod edit_review;
 mod findings;
@@ -551,7 +557,7 @@ pub struct NewRoundFinding {
     pub finding: NewFinding,
 }
 
-/// One planned task result version used during a round.
+/// One planned task result version used during a round or checkpoint.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewRoundUsed {
@@ -1313,6 +1319,10 @@ pub struct Goal {
     pub updated_at: ApiTime,
     /// The revision raised by each write to the goal, its checks or findings.
     pub revision: i64,
+    #[serde(skip)]
+    #[schema(ignore)]
+    #[builder(default = None)]
+    pub raised_request: Option<Uuid>,
 }
 
 /// A goal in a space or namespace list.
@@ -1334,12 +1344,17 @@ pub struct GoalSummary {
     pub state: GoalState,
     /// The contract kind of this record.
     pub kind: GoalKind,
+    /// The finite goal's calendar deadline in YYYY-MM-DD, or null for a standing goal.
+    #[schema(required = true)]
+    pub deadline: Option<String>,
     /// The accountable person, whose effective space role is Contributor or higher.
     pub owner: PersonRef,
     /// The goal's health or its explanation; null before a health rule fires.
     pub health: GoalHealth,
     /// Independent passing checks out of the total, such as Checks 0 of 3.
     pub checks_passed: String,
+    /// Each check's state in the goal's check order: passed, failed, claimed_pass or not_checked.
+    pub check_states: Vec<String>,
     #[serde(skip)]
     #[schema(ignore)]
     #[builder(default = 0)]
@@ -1358,6 +1373,8 @@ pub struct GoalSummary {
     /// How long ago the latest update was recorded, or null.
     #[schema(required = true)]
     pub update_age: Option<String>,
+    /// Requests or tasks currently waiting on people.
+    pub waiting: Vec<RequestRead<GoalWaiting>>,
     /// The reader's confirmation label or the owner's dated Not yet, or null.
     #[schema(required = true)]
     pub confirmation: Option<GoalConfirmation>,

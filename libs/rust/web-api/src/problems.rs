@@ -5,16 +5,15 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     CallerError, CheckpointStepsError, CommentError, HomeError, KnowledgeError,
-    KnowledgeInputError, PersonRequestError, PersonalContextError, PinError, Refusal, SearchError,
-    SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError, SpaceMemberError,
-    TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskPassageError,
-    TaskStateError, TaskTextError, TenantError, ViewChoiceError, WebTaskGroupError,
-    mark_general_role_refusal,
+    KnowledgeInputError, MemberPreviewKind, PersonRequestError, PersonalContextError, PinError,
+    Refusal, SearchError, SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError,
+    SpaceMemberError, TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError,
+    TaskPassageError, TaskStateError, TaskTextError, TenantError, ViewChoiceError,
+    WebTaskGroupError, mark_general_role_refusal,
 };
-use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    AUTH_UNAUTHORIZED, NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, invalid_cursor,
-    invalid_limit, server_internal, server_timeout, validation_failed,
+    AUTH_UNAUTHORIZED, NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, internal_problem,
+    invalid_cursor, invalid_limit, server_timeout, validation_failed,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, ProblemMembers};
@@ -106,6 +105,12 @@ pub(crate) const REQUEST_ALREADY_WITHDRAWN: ErrorCode = ErrorCode {
     code: "request.already_withdrawn",
     status: 409,
     title: "Already withdrawn",
+    exit_code: 1,
+};
+pub(crate) const REQUEST_PREVIEW_CHANGED: ErrorCode = ErrorCode {
+    code: "request.preview_changed",
+    status: 409,
+    title: "Preview changed",
     exit_code: 1,
 };
 pub(crate) const SPACE_LAST_OWNER: ErrorCode = ErrorCode {
@@ -336,13 +341,7 @@ impl ApiProblem {
     }
 
     pub(crate) fn internal(error: &(dyn StdError + 'static)) -> Self {
-        if is_database_timeout(error) {
-            tracing::warn!(%error, "web api operation timed out");
-            server_timeout().into()
-        } else {
-            tracing::error!(%error, "web api operation failed");
-            server_internal().into()
-        }
+        internal_problem(error, "web api operation").into()
     }
 }
 
@@ -531,17 +530,16 @@ impl From<SpaceError> for ApiProblem {
         match error {
             SpaceError::Access(error) => error.into(),
             SpaceError::ArchiveConfirm(preview) => {
-                let mut problem = validation_failed(Vec::new());
-                problem.detail = detail;
-                let record = ArchivePreviewRecord::from(preview);
-                let map = match serde_json::to_value(record) {
-                    Ok(Value::Object(map)) => map.into_iter().collect(),
-                    Ok(_) => BTreeMap::new(),
-                    Err(error) => return Self::internal(&error),
-                };
-                problem.preview = Some(vec![PreviewItem::Record(map)]);
-                problem.into()
+                archive_problem(validation_failed(Vec::new()), detail, preview)
             }
+            SpaceError::PreviewChanged(preview) => archive_problem(
+                Problem::builder()
+                    .code(REQUEST_PREVIEW_CHANGED)
+                    .detail(detail.clone())
+                    .build(),
+                detail,
+                *preview,
+            ),
             SpaceError::DeleteConfirm(preview) => delete_space_preview(preview, detail),
             SpaceError::NameChanged { .. } => Problem::builder()
                 .code(SPACE_NAME_CHANGED)
@@ -587,13 +585,16 @@ impl From<SpaceMemberError> for ApiProblem {
             SpaceMemberError::Access(error) => error.into(),
             SpaceMemberError::Caller(error) => error.into(),
             SpaceMemberError::ConfirmLeavePreview(preview) => {
-                confirm_member_change(detail, render_member_leave_preview(*preview))
+                confirm_member_preview_problem(MemberPreviewKind::Leave, *preview, detail)
             }
             SpaceMemberError::ConfirmPreview(preview) => {
-                confirm_member_change(detail, render_member_removal_preview(*preview))
+                confirm_member_preview_problem(MemberPreviewKind::Removal, *preview, detail)
             }
             SpaceMemberError::ConfirmViewerPreview(preview) => {
-                confirm_member_change(detail, render_member_effects(*preview))
+                confirm_member_preview_problem(MemberPreviewKind::Viewer, *preview, detail)
+            }
+            SpaceMemberError::PreviewChanged { kind, preview } => {
+                preview_changed_member_problem(kind, *preview, detail)
             }
             SpaceMemberError::KeywordTooLong(_) => Self::invalid("q", "invalid", detail),
             SpaceMemberError::InvalidCursor => invalid_cursor().into(),
@@ -631,6 +632,43 @@ impl From<SpaceMemberError> for ApiProblem {
             error => Self::internal(&error),
         }
     }
+}
+
+fn render_member_preview_items(
+    kind: MemberPreviewKind,
+    preview: lorebay_core::MemberRemovalPreview,
+) -> (Vec<PreviewItem>, String) {
+    let confirmation = preview.confirmation.clone();
+    let items = match kind {
+        MemberPreviewKind::Leave => render_member_leave_preview(preview),
+        MemberPreviewKind::Removal => render_member_removal_preview(preview),
+        MemberPreviewKind::Viewer => render_member_effects(preview),
+    };
+    (items, confirmation)
+}
+
+fn confirm_member_preview_problem(
+    kind: MemberPreviewKind,
+    preview: lorebay_core::MemberRemovalPreview,
+    detail: Message,
+) -> ApiProblem {
+    let (items, confirmation) = render_member_preview_items(kind, preview);
+    confirm_member_change(detail, items, Some(confirmation))
+}
+
+fn preview_changed_member_problem(
+    kind: MemberPreviewKind,
+    preview: lorebay_core::MemberRemovalPreview,
+    detail: Message,
+) -> ApiProblem {
+    let (items, confirmation) = render_member_preview_items(kind, preview);
+    let mut problem = Problem::builder()
+        .code(REQUEST_PREVIEW_CHANGED)
+        .detail(detail)
+        .build();
+    problem.preview = Some(items);
+    problem.confirmation = Some(confirmation);
+    problem.into()
 }
 
 impl From<TaskAccessError> for ApiProblem {
@@ -798,6 +836,7 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::EraseConfirm(ref preview) => confirm_member_change(
                 error.message(),
                 preview.words().into_iter().map(PreviewItem::Line).collect(),
+                None,
             ),
             KnowledgeError::KeywordTooLong(_) => Self::invalid("keyword", "invalid", detail),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
@@ -1048,7 +1087,28 @@ fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
     ApiProblem::invalid(field, code, error.message())
 }
 
-fn confirm_member_change(detail: Message, preview: Vec<PreviewItem>) -> ApiProblem {
+fn archive_problem(
+    mut problem: Problem,
+    detail: Message,
+    preview: lorebay_core::ArchivePreview,
+) -> ApiProblem {
+    problem.detail = detail;
+    problem.confirmation = Some(preview.confirmation.clone());
+    let record = ArchivePreviewRecord::from(preview);
+    let map = match serde_json::to_value(record) {
+        Ok(Value::Object(map)) => map.into_iter().collect(),
+        Ok(_) => BTreeMap::new(),
+        Err(error) => return ApiProblem::internal(&error),
+    };
+    problem.preview = Some(vec![PreviewItem::Record(map)]);
+    problem.into()
+}
+
+fn confirm_member_change(
+    detail: Message,
+    preview: Vec<PreviewItem>,
+    confirmation: Option<String>,
+) -> ApiProblem {
     let mut problem = validation_failed(vec![
         InvalidField::builder()
             .field("confirm")
@@ -1057,6 +1117,7 @@ fn confirm_member_change(detail: Message, preview: Vec<PreviewItem>) -> ApiProbl
             .build(),
     ]);
     problem.preview = Some(preview);
+    problem.confirmation = confirmation;
     problem.into()
 }
 

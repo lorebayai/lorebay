@@ -20,24 +20,24 @@ mod plans;
 mod proposed_changes;
 mod proposing;
 mod pursuit;
-mod rounds;
+pub(crate) mod rounds;
 mod spend;
 mod sponsor_questions;
 mod standing;
 mod tasks;
-mod updates;
+pub(crate) mod updates;
 mod verifying;
 
 use lorebay_core::{
-    Caller, Goal, GoalAccept, GoalCheckKind, GoalDecline, GoalDirection, GoalDrop, GoalError,
-    GoalOffer, GoalQuery, GoalState, InboxRecordFact, InboxRecordRef, LeaveRecipients, LinkKind,
-    LinkReadError, NewGoal, NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget,
-    NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision, PageOptions,
-    RemovalConfirmation, SpaceMemberError, SpaceRole, accept_goal, add_space_member,
-    change_space_member_role_in, decline_goal, drop_goal, find_link, get_goal, inbox_scope,
-    list_goals, list_namespace_goals, offer_goal, read_browser_link, read_inbox_record,
-    read_notifications_in, read_space_member, remove_person, remove_space_member,
-    remove_space_member_in, resolve_short_link, set_goal,
+    Caller, Goal, GoalAccept, GoalChanges, GoalCheckChange, GoalCheckKind, GoalDecline,
+    GoalDirection, GoalDrop, GoalError, GoalOffer, GoalQuery, GoalState, InboxRecordFact,
+    InboxRecordRef, LeaveRecipients, LibraryState, LinkKind, LinkReadError, NewGoal, NewGoalBudget,
+    NewGoalCheck, NewGoalGate, NewGoalTarget, NotificationObjectKind, NotificationReadCandidate,
+    NotificationReadDecision, PageOptions, RemovalConfirmation, SpaceMemberError, SpaceRole,
+    accept_goal, add_finding, add_space_member, change_goal, change_space_member_role_in,
+    decline_goal, drop_goal, find_link, get_goal, inbox_scope, list_goals, list_namespace_goals,
+    offer_goal, read_browser_link, read_inbox_record, read_notifications_in, read_space_member,
+    remove_person, remove_space_member_in, resolve_short_link, set_goal,
 };
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
@@ -49,7 +49,7 @@ use super::helpers::{
 use super::isolation::other_tenant;
 use crate::request_reads::RequestReadExt;
 
-async fn databases(run: impl AsyncFn(&Fixture)) {
+pub(super) async fn databases(run: impl AsyncFn(&Fixture)) {
     with_postgres(async |fixture| run(fixture).await).await;
     with_sqlite(async |fixture, _| run(fixture).await).await;
 }
@@ -305,9 +305,7 @@ async fn assert_lists(f: &Fixture) {
     let other = member(f, "other", SpaceRole::Contributor).await;
     let viewer = member(f, "viewer", SpaceRole::Viewer).await;
     let first = set(f, &f.person, SPACE, input()).await.unwrap();
-    let mut earlier = input();
-    earlier.due = "2099-01-01".into();
-    let second = set(f, &other, SPACE, earlier).await.unwrap();
+    let second = set_earlier_two_check_goal(f, &other).await;
     let space = make_space(f, "other-space").await;
     set(f, &f.person, &space.id, input()).await.unwrap();
     let mine = GoalQuery {
@@ -338,16 +336,109 @@ async fn assert_lists(f: &Fixture) {
         order: Some("deadline".into()),
         ..GoalQuery::default()
     };
-    assert_eq!(
-        list_goals(&f.state, &f.person, SPACE, order, page())
-            .await
-            .unwrap()
-            .items[0]
-            .id,
-        second.id
-    );
+    let ordered = list_goals(&f.state, &f.person, SPACE, order, page())
+        .await
+        .unwrap();
+    assert_eq!(ordered.items[0].id, second.id);
+    assert_eq!(ordered.items[0].checks_passed, "Checks 0 of 2");
+    let summary = serde_json::to_value(&ordered.items[0]).unwrap();
+    assert_eq!(summary["deadline"], "2099-01-01");
+    assert_eq!(summary["check_states"], json!(["failed", "not_checked"]));
     assert_namespace_pages(f, first.id).await;
     assert_versions_and_empty_space(f, &viewer).await;
+}
+
+async fn set_earlier_two_check_goal(f: &Fixture, other: &Caller) -> Goal {
+    let mut earlier = input();
+    earlier.due = "2099-01-01".into();
+    earlier.checks.push(NewGoalCheck {
+        wording: Some("Second check".into()),
+        evidence_needed: None,
+        kind: None,
+        target: None,
+        decider: None,
+    });
+    let second = set(f, other, SPACE, earlier).await.unwrap();
+    f.state
+        .run_write(async |write| {
+            add_finding(
+                write,
+                other,
+                pursuit::at(&second.key),
+                "C-1",
+                findings::fail(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    second
+}
+
+async fn assert_list_waiting(state: &LibraryState, caller: &Caller, key: &str) {
+    let expected = serde_json::to_value(
+        &get_goal(state, caller, SPACE, key, None)
+            .await
+            .unwrap()
+            .goal
+            .waiting,
+    )
+    .unwrap();
+    let listed = list_goals(state, caller, SPACE, GoalQuery::default(), page())
+        .await
+        .unwrap();
+    let item = listed.items.iter().find(|item| item.key == key).unwrap();
+    let actual = serde_json::to_value(item).unwrap();
+    assert_eq!(actual["waiting"], expected);
+}
+
+#[tokio::test]
+async fn set_and_change_goal_name_the_wrong_check() {
+    databases(async |f| {
+        f.space().await;
+        let mut two_checks = input();
+        two_checks.checks.push(NewGoalCheck {
+            wording: Some("   ".into()),
+            evidence_needed: None,
+            kind: None,
+            target: None,
+            decider: None,
+        });
+        let problem = set(f, &f.person, SPACE, two_checks)
+            .await
+            .unwrap_err()
+            .problem()
+            .unwrap();
+        assert_eq!(problem.code.code, "validation.failed");
+        assert_eq!(problem.errors[0].field, "checks.1.wording");
+
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let changes = GoalChanges {
+            version: goal.terms.version,
+            checks: vec![
+                GoalCheckChange {
+                    check: Some("C-1".into()),
+                    wording: Some("The release is ready".into()),
+                    ..GoalCheckChange::default()
+                },
+                GoalCheckChange {
+                    wording: Some("   ".into()),
+                    ..GoalCheckChange::default()
+                },
+            ],
+            ..GoalChanges::default()
+        };
+        let problem = f
+            .state
+            .run_write(async |write| change_goal(write, &f.person, SPACE, &goal.key, changes).await)
+            .await
+            .unwrap_err()
+            .problem()
+            .unwrap();
+        assert_eq!(problem.code.code, "validation.failed");
+        assert_eq!(problem.errors[0].field, "checks.1.wording");
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -419,6 +510,30 @@ async fn remove_with_goals(
         .await
 }
 
+async fn remove_with_goals_confirmed(
+    f: &Fixture,
+    actor: &Caller,
+    target: &str,
+    goals: BTreeMap<String, String>,
+) -> Result<(), SpaceMemberError> {
+    let confirmation = match remove_with_goals(
+        f,
+        actor,
+        target,
+        goals.clone(),
+        RemovalConfirmation::Preview,
+    )
+    .await
+    {
+        Ok(()) => return Ok(()),
+        Err(SpaceMemberError::ConfirmPreview(preview)) => {
+            RemovalConfirmation::Confirmed(preview.confirmation)
+        }
+        Err(error) => return Err(error),
+    };
+    remove_with_goals(f, actor, target, goals, confirmation).await
+}
+
 async fn assert_lead_removal_goal_offers(f: &Fixture, lead: &Caller, priya: &Caller) {
     let ana = member(f, "ana", SpaceRole::Admin).await;
     let viewer = member(f, "goal-viewer", SpaceRole::Viewer).await;
@@ -438,7 +553,7 @@ async fn assert_lead_removal_goal_offers(f: &Fixture, lead: &Caller, priya: &Cal
         (&offered.key, &leads_own.key, &goals),
     )
     .await;
-    remove_with_goals(f, lead, "ana", goals, RemovalConfirmation::Confirmed)
+    remove_with_goals_confirmed(f, lead, "ana", goals)
         .await
         .unwrap();
     assert_offered_goals_waiting(
@@ -518,7 +633,7 @@ async fn assert_lead_removal_preview_and_validation(
             "Name only goals owned by the person you're removing.",
         ),
     ] {
-        let err = remove_with_goals(f, lead, "ana", bad_goals, RemovalConfirmation::Confirmed)
+        let err = remove_with_goals_confirmed(f, lead, "ana", bad_goals)
             .await
             .unwrap_err();
         assert!(
@@ -573,12 +688,11 @@ async fn assert_lead_removal_goal_refusals(f: &Fixture, lead: &Caller, priya: &C
         (&dropped.key, "goal.state_invalid"),
         (&offered.key, "goal.offer_not_allowed"),
     ] {
-        let err = remove_with_goals(
+        let err = remove_with_goals_confirmed(
             f,
             lead,
             "ana-refused",
             BTreeMap::from([(goal_key.clone(), priya.person_id().into())]),
-            RemovalConfirmation::Confirmed,
         )
         .await
         .unwrap_err();
@@ -607,6 +721,30 @@ async fn viewer_with_goals(
     goals: BTreeMap<String, String>,
     confirm: bool,
 ) -> Result<(), SpaceMemberError> {
+    let confirmation = if confirm {
+        match f
+            .state
+            .run_write(async |write| {
+                change_space_member_role_in(
+                    write,
+                    actor,
+                    SPACE,
+                    (target, None),
+                    (SpaceRole::Viewer, RemovalConfirmation::Preview, &goals),
+                )
+                .await
+            })
+            .await
+        {
+            Ok(_) => return Ok(()),
+            Err(SpaceMemberError::ConfirmViewerPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        RemovalConfirmation::Preview
+    };
     f.state
         .run_write(async |write| {
             change_space_member_role_in(
@@ -614,7 +752,7 @@ async fn viewer_with_goals(
                 actor,
                 SPACE,
                 (target, None),
-                (SpaceRole::Viewer, confirm, &goals),
+                (SpaceRole::Viewer, confirmation.clone(), &goals),
             )
             .await
         })
@@ -1189,7 +1327,7 @@ async fn depart_owner(f: &Fixture, owner: &Caller, (name, lead): (&str, &Caller)
             .unwrap();
     } else {
         let actor = if cause == "member_left" { owner } else { lead };
-        remove_space_member(&f.state, actor, SPACE, name, RemovalConfirmation::Confirmed)
+        super::helpers::remove_space_member_confirmed(&f.state, actor, SPACE, name)
             .await
             .unwrap();
     }

@@ -24,9 +24,10 @@ import {
 import { knowledgeAddress } from "../health/health-model";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
+import { PreviewChangedNotice } from "../../spaces/remove-someone/preview-changed-notice";
 
 import { Button } from "@lorebay/ui/button";
-import { Cover, type CoverHue } from "@lorebay/ui/cover";
+import { Cover, coverColors, type CoverHue } from "@lorebay/ui/cover";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { Field, FieldLabel } from "@lorebay/ui/field";
@@ -44,6 +45,7 @@ import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { ReadFirstButton, TextEnd } from "@lorebay/ui/read-first";
 import { Notice, type NoticeProps } from "@lorebay/ui/notice";
 import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
+import { Skeleton } from "@lorebay/ui/skeleton";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { Switch, SwitchThumb } from "@lorebay/ui/switch";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -103,6 +105,7 @@ export interface EntryVersion {
 export type EntryDialog =
   | "publish"
   | "discard"
+  | "replace-new-draft"
   | "remove"
   | "restore"
   | "erase"
@@ -363,6 +366,10 @@ export function EntryHistory({
   const chosen = versions.find(({ n }) => n === selected) ?? versions[0];
   const chosenDraft = chosen?.kind === "erased" ? undefined : chosen?.draft;
   const current = versions.find(({ n }) => n === currentVersion);
+  const phoneRemovalVersion =
+    phone && entry.removed && current?.kind === "removed"
+      ? current.n
+      : undefined;
   const isNow = Boolean(chosen && current && chosen.n === current.n);
   const canCompareNow = Boolean(
     chosen &&
@@ -416,7 +423,7 @@ export function EntryHistory({
     <ul className={css.versionList}>
       {versions.map((item) => {
         const status =
-          item.kind === "removed"
+          item.kind === "removed" && item.n !== phoneRemovalVersion
             ? t("web.library.history.statusRemoved")
             : item.kind === "erased"
               ? t("web.library.history.statusErased")
@@ -442,6 +449,11 @@ export function EntryHistory({
               <VisuallyHidden>
                 {t("web.library.history.versionShort", { version: item.n })}
               </VisuallyHidden>
+              {item.n === phoneRemovalVersion && (
+                <VisuallyHidden>
+                  {t("web.library.history.statusRemoved")}
+                </VisuallyHidden>
+              )}
               {status && <span className={css.versionStatus}>{status}</span>}
               {!phone && (
                 <span className={css.versionActor}>
@@ -501,6 +513,21 @@ export function EntryHistory({
       <MarkdownView markdown={chosenDraft.body} entries={entryLinks} />
     ));
 
+  const removalByline = entry.removed && (
+    <p className={css.byline}>
+      {t.rich("web.library.history.removedBy", {
+        name: entry.removed.name,
+        date: entry.removed.date,
+        person: (chunks) => (
+          <>
+            <Face name={entry.removed?.name ?? ""} /> <bdi>{chunks}</bdi>
+          </>
+        ),
+        when: (chunks) => <span>{chunks}</span>,
+      })}
+    </p>
+  );
+
   if (phone && phoneStep === "list") {
     return (
       <section
@@ -510,16 +537,18 @@ export function EntryHistory({
         data-step="list"
       >
         <Cover
-          title={
-            entry.removed
-              ? t("web.library.history.removedEntry")
-              : t("web.library.history.versionsTitle")
-          }
+          title={entry.name}
+          note={t("web.library.history.versionsTitle")}
           hue={hue}
           variant="entry"
-          phoneBack={entry.removed ? undefined : { label: entry.name, onBack }}
+          phoneBack={{
+            label: t("web.library.client.backToEntry"),
+            iconOnly: true,
+            onBack,
+          }}
         />
-        <div className={css.historyListBody}>{rows}</div>
+        {removalByline}
+        {rows}
       </section>
     );
   }
@@ -546,12 +575,14 @@ export function EntryHistory({
         <div className={css.historyPane}>
           <Cover
             title={chosen.date}
+            note={phone ? entry.name : undefined}
             hue={hue}
             variant="entry"
             phoneBack={
               phone
                 ? {
-                    label: t("web.library.history.versionsTitle"),
+                    label: t("web.library.history.backToVersions"),
+                    iconOnly: true,
                     onBack: () => {
                       setPhoneStep("list");
                     },
@@ -638,15 +669,17 @@ export function EntryHistory({
             })}
           >
             <div className={css.historyMain}>
-              <div className={css.versionByline}>
-                <div className={css.versionIdentity}>
-                  {renderBylineAvatar(chosen)}
-                  <div>
-                    <strong>{chosen.person}</strong>
-                    <p>{versionWords(t, chosen)}</p>
+              {chosen.n !== phoneRemovalVersion && (
+                <div className={css.versionByline}>
+                  <div className={css.versionIdentity}>
+                    {renderBylineAvatar(chosen)}
+                    <div>
+                      <strong>{chosen.person}</strong>
+                      <p>{versionWords(t, chosen)}</p>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
               {copiedLink && (
                 <>
                   <Notice
@@ -665,21 +698,7 @@ export function EntryHistory({
                   )}
                 </>
               )}
-              {entry.removed && (
-                <p className={css.byline}>
-                  {t.rich("web.library.history.removedBy", {
-                    name: entry.removed.name,
-                    date: entry.removed.date,
-                    person: (chunks) => (
-                      <>
-                        <Face name={entry.removed?.name ?? ""} />{" "}
-                        <bdi>{chunks}</bdi>
-                      </>
-                    ),
-                    when: (chunks) => <span>{chunks}</span>,
-                  })}
-                </p>
-              )}
+              {removalByline}
               {chosen.kind !== "erased" && chosen.ownParty && (
                 <p>{chosen.ownParty}</p>
               )}
@@ -871,7 +890,68 @@ export type EntryEditorPageProps = SceneNavigation & {
   onBack: () => void;
   onDialog: (dialog: EntryDialog) => void;
   focusTitle?: boolean;
+  draftSaved?: boolean;
+  hasSavedDraft?: boolean;
+  onDeleteDraft?: () => void;
+  waitingBand?: ReactNode;
 };
+
+export function EditorWaitingBand({
+  hue,
+  phone,
+  actor,
+  count = 1,
+  label,
+  onReview,
+}: {
+  hue: CoverHue;
+  phone: boolean;
+  actor?: {
+    name: string;
+    bareName?: string;
+    harness?: string;
+    type?: "agent" | "person";
+  };
+  count?: number;
+  label: string;
+  onReview: () => void;
+}) {
+  const t = useTranslations();
+  return (
+    <div className={[css.waitingBand, coverColors(hue)].join(" ")}>
+      {actor && (
+        <span className={css.waitingBandActor}>
+          {actor.type === "person" ? (
+            <Face name={actor.name} size={phone ? "sm" : undefined} />
+          ) : (
+            <Agent
+              name={actor.name}
+              bareName={actor.bareName}
+              harness={actor.harness}
+              tileSize={phone ? "sm" : undefined}
+            />
+          )}
+        </span>
+      )}
+      <p>
+        {actor
+          ? t.rich("web.library.reading.wantsToChange", {
+              actor: actor.bareName ?? actor.name,
+              name: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : t("web.library.reading.changeWaitingCount", { count })}
+      </p>
+      <Button
+        variant="secondary"
+        size={phone ? "touch" : "md"}
+        density={phone ? "compact" : undefined}
+        onClick={onReview}
+      >
+        {label}
+      </Button>
+    </div>
+  );
+}
 
 export function EntryEditorPage({
   phone,
@@ -910,6 +990,10 @@ export function EntryEditorPage({
   onBack,
   onDialog,
   focusTitle,
+  draftSaved = false,
+  hasSavedDraft = false,
+  onDeleteDraft,
+  waitingBand,
   ...scope
 }: EntryEditorPageProps) {
   const t = useTranslations();
@@ -952,6 +1036,11 @@ export function EntryEditorPage({
           }
         >
           <div className={css.editorControls}>
+            {draftSaved && (
+              <span role="status" className={css.draftSaved}>
+                {t("web.library.editor.draftSaved")}
+              </span>
+            )}
             {options}
             {!phone && actions}
           </div>
@@ -974,6 +1063,10 @@ export function EntryEditorPage({
       namesFolder={namesFolder}
       skipDuplicateCheck={skipDuplicateCheck}
       allowUnchanged={allowUnchanged}
+      hasSavedDraft={hasSavedDraft}
+      onDeleteDraft={onDeleteDraft}
+      waitingBand={waitingBand}
+      folderHue={hue}
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
@@ -1194,6 +1287,7 @@ export type EntryConfirmationProps = SceneNavigation & {
   };
   waitingChanges?: number;
   waitingAuthors?: readonly string[];
+  replaceDraftTitle?: string;
   spaceName: string;
   creating?: boolean;
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -1205,6 +1299,14 @@ export type EntryConfirmationProps = SceneNavigation & {
   disabled?: boolean;
   /** Current Owner authority to erase this record. */
   canErase?: boolean;
+  erasePreview?: {
+    scopeKey: string;
+    generation: number;
+    loading: boolean;
+    items?: readonly string[];
+    changed?: boolean;
+    nameMismatch?: boolean;
+  };
   /** Whether the server sends email (adds email recall warning on erase). */
   emailOffered?: boolean;
   /** Whether the selected version is the only remaining content version. */
@@ -1227,6 +1329,7 @@ export type EntryConfirmationProps = SceneNavigation & {
       operation: EntryDialog;
       revision: string | number;
       version?: number;
+      confirmationName?: string;
       draft: Readonly<Draft>;
     },
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
@@ -1247,6 +1350,7 @@ export function EntryConfirmation({
   publish,
   waitingChanges = 0,
   waitingAuthors = [],
+  replaceDraftTitle,
   spaceName,
   creating = false,
   entryLinks,
@@ -1257,6 +1361,7 @@ export function EntryConfirmation({
   phone,
   disabled,
   canErase,
+  erasePreview,
   emailOffered = false,
   onlyVersion = false,
   entryRemoved = false,
@@ -1278,13 +1383,19 @@ export function EntryConfirmation({
   const frameBase = useContext(FrameWebBase);
   const webBase = scope.webBase ?? frameBase;
   const { namespace, spaceId, navigation } = scope;
-  const key = viewStateKey(
-    sceneScopeKey(scope, recordId),
-    dialog,
-    revision,
-    dialog === "erase-version" ? undefined : version?.n,
+  const key =
+    erasePreview?.scopeKey ??
+    viewStateKey(
+      sceneScopeKey(scope, recordId),
+      dialog,
+      revision,
+      dialog === "erase-version" ? undefined : version?.n,
+    );
+  const submission = useGoalDecisionSubmission(
+    viewStateKey(key, erasePreview?.generation),
+    { retryOnUnknown: true },
   );
-  const submission = useGoalDecisionSubmission(key, { retryOnUnknown: true });
+  const typedName = useRef("");
   const formId = useId();
   const collisionId = useId();
   const [renaming, setPath] = useState<{ key: string; path: string }>();
@@ -1304,17 +1415,19 @@ export function EntryConfirmation({
     dialogScope.key === key && lockScope
       ? dialogScope.onlyVersion
       : onlyVersion;
-  const dialogKey = `${key}:${String(lockedOnlyVersion)}`;
+  const dialogKey = erasePreview ? key : `${key}:${String(lockedOnlyVersion)}`;
   const sendingPublish = publishesDirectly && outcome?.kind === "pending";
   const erasing =
     dialog === "erase" ||
     dialog === "erase-version" ||
     dialog === "erase-proposal";
   const versionAction = dialog === "erase-version" || dialog === "restore";
-  const resolvingErase = erasing && outcome !== undefined;
+  const resolvingErase =
+    erasing && (outcome !== undefined || erasePreview?.changed === true);
   const allowed =
     (sendingPublish ||
       dialog === "discard" ||
+      dialog === "replace-new-draft" ||
       erasing ||
       navigation.permissions?.has("write_content") === true) &&
     (!erasing || canErase === true) &&
@@ -1325,6 +1438,8 @@ export function EntryConfirmation({
   const cannotSubmit =
     !allowed ||
     disabled ||
+    erasePreview?.loading ||
+    erasePreview?.nameMismatch ||
     (outcome !== undefined &&
       outcome.kind !== "refused" &&
       outcome.kind !== "unknown") ||
@@ -1360,6 +1475,7 @@ export function EntryConfirmation({
             operation: dialog,
             revision,
             version: version?.n,
+            ...(erasing && { confirmationName: typedName.current }),
             draft: {
               ...(dialog === "restore" ? (version?.draft ?? draft) : draft),
             },
@@ -1419,30 +1535,56 @@ export function EntryConfirmation({
         description={
           disabled
             ? t("web.library.confirm.eraseReadOnly")
-            : proposal
+            : proposal && !erasePreview?.loading && !erasePreview?.items
               ? t("web.library.confirm.eraseProposalDescription", { brand })
               : undefined
         }
         consequences={
-          <p>
-            {t("web.library.confirm.eraseConsequences", {
-              kind:
-                versionOnly && onlyVersion
-                  ? "onlyVersion"
-                  : versionOnly
-                    ? entryRemoved
-                      ? "removedVersion"
-                      : "version"
-                    : proposal
-                      ? "proposal"
-                      : "entry",
-              email: emailOffered ? "yes" : "no",
-              brand,
-            })}
-          </p>
+          erasePreview?.loading ? (
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label={t("web.library.confirm.eraseChecking")}
+            >
+              <Skeleton />
+            </div>
+          ) : erasePreview?.items ? (
+            <>
+              {erasePreview.items.map((line, index) => (
+                <p key={`${String(index)}:${line}`}>{line}</p>
+              ))}
+              {versionOnly && (
+                <p>{t("web.library.confirm.eraseCurrentVersionWarning")}</p>
+              )}
+              {emailOffered && (
+                <p>{t("web.library.confirm.eraseEmailWarning", { brand })}</p>
+              )}
+            </>
+          ) : (
+            <p>
+              {t("web.library.confirm.eraseConsequences", {
+                kind:
+                  versionOnly && onlyVersion
+                    ? "onlyVersion"
+                    : versionOnly
+                      ? entryRemoved
+                        ? "removedVersion"
+                        : "version"
+                      : proposal
+                        ? "proposal"
+                        : "entry",
+                email: emailOffered ? "yes" : "no",
+                brand,
+              })}
+            </p>
+          )
         }
+        notice={erasePreview?.changed ? <PreviewChangedNotice /> : undefined}
         confirmationText={name}
         exactConfirmation
+        onValueChange={(value) => {
+          typedName.current = value;
+        }}
         confirmationLabel={t.rich("web.library.confirm.typeToConfirm", {
           name,
           value: (chunks) => <bdi>{chunks}</bdi>,
@@ -1467,6 +1609,27 @@ export function EntryConfirmation({
       >
         <OutcomeLine outcome={outcome} />
       </ConfirmDialog>
+    );
+  }
+  if (dialog === "replace-new-draft") {
+    return (
+      <ConfirmDialog
+        open
+        {...presence}
+        presentation={presentation}
+        onOpenChange={close}
+        title={t("web.library.confirm.replaceDraftTitle")}
+        description={t("web.library.confirm.replaceDraftDescription", {
+          hasTitle: replaceDraftTitle ? "yes" : "no",
+          title: replaceDraftTitle ?? "",
+        })}
+        confirmLabel={t("web.library.confirm.replaceDraftVerb")}
+        cancelLabel={t("web.library.confirm.keepSavedDraft")}
+        tone="danger"
+        onConfirm={() => {
+          confirm();
+        }}
+      />
     );
   }
   if (dialog === "remove" || dialog === "discard") {
@@ -1684,7 +1847,6 @@ export function EntryConfirmation({
               })}
             </p>
           )}
-          <p dir="auto">{target.summary}</p>
         </div>
       )}
       {pathTaken && (
@@ -1797,11 +1959,15 @@ export function EntryConfirmation({
     </form>
   );
 
-  return phone ? (
+  return (
     <Modal
-      phone
+      open={presence?.open ?? true}
+      onOpenChangeComplete={presence?.onOpenChangeComplete}
+      phone={phone}
+      size="form"
       scrollBody
       question
+      hideClose
       title={title}
       description={description}
       action={action}
@@ -1809,66 +1975,5 @@ export function EntryConfirmation({
     >
       {details}
     </Modal>
-  ) : (
-    <InlineConfirmation
-      title={title}
-      description={description}
-      action={action}
-      onClose={sendingPublish ? undefined : onClose}
-    >
-      {details}
-    </InlineConfirmation>
-  );
-}
-
-function InlineConfirmation({
-  title,
-  description,
-  action,
-  onClose,
-  children,
-}: {
-  title: string;
-  description: ReactNode;
-  action: ReactNode;
-  onClose?: () => void;
-  children: ReactNode;
-}) {
-  const t = useTranslations();
-  const id = useId();
-  const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => {
-    heading.current?.focus({ preventScroll: true });
-  }, []);
-  return (
-    <section
-      className={css.confirmation}
-      aria-labelledby={id}
-      onKeyDown={(event) => {
-        if (
-          event.key === "Escape" &&
-          !event.nativeEvent.isComposing &&
-          !event.defaultPrevented
-        ) {
-          event.stopPropagation();
-          onClose?.();
-        }
-      }}
-    >
-      <div className={css.confirmationHead}>
-        <h2 id={id} tabIndex={-1} ref={heading}>
-          {title}
-        </h2>
-        <IconButton
-          label={t("web.library.confirm.close")}
-          icon={X}
-          disabled={!onClose}
-          onClick={onClose}
-        />
-      </div>
-      {description && <p>{description}</p>}
-      {children}
-      <div className={css.confirmationActions}>{action}</div>
-    </section>
   );
 }

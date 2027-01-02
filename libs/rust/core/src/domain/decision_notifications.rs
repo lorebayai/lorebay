@@ -33,6 +33,17 @@ use crate::{
     InboxSpace, LibrarySettings, Refs, TargetKind, namespace_slugs_in,
 };
 
+/// The goal a recorded answer offered.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OfferedGoal {
+    /// Who the goal is offered to.
+    pub person_id: Option<Uuid>,
+    pub link: Option<Url>,
+    pub checks_passed: i64,
+    pub checks_total: i64,
+}
+
 /// Current authorized facts for a decision notification. Absent candidates are denied.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -61,6 +72,11 @@ pub struct DecisionNotificationRead {
     pub asker_id: Option<Uuid>,
     #[builder(default = false)]
     pub can_not_me: bool,
+    /// The recorded answer, where an agent recorded it.
+    #[builder(default = None)]
+    pub decision_id: Option<Uuid>,
+    #[builder(default = None)]
+    pub offered_goal: Option<OfferedGoal>,
 }
 
 mod copy;
@@ -298,7 +314,7 @@ async fn authorize_requests(
     Ok(())
 }
 
-async fn request_access(
+pub(crate) async fn request_access(
     tx: &DatabaseTransaction,
     caller: &Caller,
     policy: &dyn CallerPolicy,
@@ -502,6 +518,9 @@ fn build_reads(
                     space_id: row.space_id,
                     decided_at,
                     link,
+                    // Only an answer an agent recorded has one to take back.
+                    decision_id: None,
+                    offered_goal: None,
                 },
             )
         })

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::{replace, take};
@@ -28,6 +29,7 @@ use lorebay_types::{Clock, HashKey, Released, Secret, Surface, SystemClock};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value as JsonValue, json};
 use tokio::sync::{OnceCell, Semaphore};
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
@@ -46,7 +48,7 @@ use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::validate_agent_session_key;
 use crate::domain::{
     ArchiveRule, NewArrival, archive_rule, arrival_active_model, emit_former_owner_returns,
-    live_archived_space, reads_archive_target,
+    flush_outside_reroutes, live_archived_space, reads_archive_target,
 };
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
@@ -55,13 +57,15 @@ use crate::token_policy;
 use crate::{RequestKinds, ServerWords};
 use crate::{StorageOrigin, StorageTotals};
 
+use crate::events::default_event_kind;
 use crate::{
-    AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
-    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, HeldRequest, Limit, LimitSubject,
-    OperationWriteRecord, OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError,
-    SpaceError, SpaceRole, SpaceView, StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind,
-    VendorStrength, WriteAsk, WriteOutcome, WriteSubject, lock_tenant_for_person_change,
-    lock_tenant_for_write, require_live_tenant,
+    AGENT_JOINED, AGENT_OK_GIVEN, AccountCall, AllowAll, Allowance, CallContext, CallOperation,
+    CallTarget, CallerError, CallerPolicy, Entitlements, EventKind, EventLog, EventWake,
+    HeldRequest, Limit, LimitSubject, MEMBER_CHANGED, MEMBER_JOINED, OperationWriteRecord, OrgRole,
+    PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError, SpaceError, SpaceRole, SpaceView,
+    StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind, VendorStrength, WriteAsk,
+    WriteOutcome, WriteSubject, lock_tenant_for_person_change, lock_tenant_for_write,
+    require_live_tenant,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -114,6 +118,16 @@ pub struct AgentVendorMark {
     pub vendor_code: Option<String>,
     pub strength: Option<VendorStrength>,
     /// The person the agent works for.
+    pub sponsor_id: Uuid,
+}
+
+/// Tool, vendor, and sponsor facts attached to agent admission events.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentAdmissionFacts {
+    pub tool_code: Option<String>,
+    pub tool_kind: Option<String>,
+    pub vendor_code: Option<String>,
     pub sponsor_id: Uuid,
 }
 
@@ -516,6 +530,16 @@ pub trait CallerResolver: Send + Sync {
         _agent_ids: &'a [Uuid],
         _now: DateTime<Utc>,
     ) -> BoxFuture<'a, InterfaceResult<HashMap<Uuid, AgentVendorMark>>> {
+        Box::pin(async { Ok(HashMap::new()) })
+    }
+    /// Reads tool, vendor, and sponsor facts for agent admission events in one transaction.
+    fn agent_admission_facts_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _agent_ids: &'a [Uuid],
+        _sign_in_id: Option<Uuid>,
+    ) -> BoxFuture<'a, InterfaceResult<HashMap<Uuid, AgentAdmissionFacts>>> {
         Box::pin(async { Ok(HashMap::new()) })
     }
     fn select_agent<'a>(
@@ -977,6 +1001,19 @@ impl LibraryState {
             .await
     }
 
+    /// Reads tool, vendor, and sponsor facts for agent admission events in one transaction.
+    pub async fn agent_admission_facts(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        agent_ids: &[Uuid],
+        sign_in_id: Option<Uuid>,
+    ) -> InterfaceResult<HashMap<Uuid, AgentAdmissionFacts>> {
+        self.caller
+            .agent_admission_facts_in_transaction(transaction, tenant_id, agent_ids, sign_in_id)
+            .await
+    }
+
     pub(crate) async fn connected_agent_in_space(
         &self,
         tx: &DatabaseTransaction,
@@ -1370,9 +1407,16 @@ impl LibraryState {
                 "personal context erasure journal is not configured"
             ));
         }
+        let records = match enrich_admission_events(self, &transaction, records).await {
+            Ok(records) => records,
+            Err(error) => {
+                self.abandon_on_error(transaction).await;
+                return Err(error);
+            }
+        };
         if let Err(error) = self
             .events()
-            .append_write_events(&transaction, records)
+            .append_write_events(&transaction, &records)
             .await
         {
             self.abandon_on_error(transaction).await;
@@ -1392,7 +1436,7 @@ impl LibraryState {
             }
             Some(reservation) => {
                 let database = self.database.clone();
-                let records = records.to_vec();
+                let records = records.into_owned();
                 let erasures = erasures.to_vec();
                 // Commit, release, and erasure journaling stay together if the request future is dropped.
                 tokio::spawn(async move {
@@ -1431,8 +1475,9 @@ impl LibraryState {
             )
             .into());
         }
+        let records = enrich_admission_events(self, transaction, &outcome.records).await?;
         self.events()
-            .append_write_events(transaction, &outcome.records)
+            .append_write_events(transaction, &records)
             .await?;
         Ok(outcome.value)
     }
@@ -1458,6 +1503,10 @@ impl LibraryState {
             return Err(anyhow::anyhow!("A write must complete every library operation").into());
         }
         if let Err(error) = context.validate_opened_spaces() {
+            context.abandon_rate_limit_savepoint().await;
+            return Err(error.into());
+        }
+        if let Err(error) = boxed(|| flush_outside_reroutes(&mut context)).await {
             context.abandon_rate_limit_savepoint().await;
             return Err(error.into());
         }
@@ -1979,6 +2028,7 @@ pub struct Write<'a> {
     // Boxed: every write future carries `Write`, and a second whole `Caller` overflows its stack.
     setup_link_joiner: Option<Box<Caller>>,
     former_owner_returns: Option<(String, Uuid, Vec<Uuid>)>,
+    outside_reroutes: Vec<(String, Uuid, &'static str)>,
     person_removal_allowed: Option<(Caller, String)>,
     tenant_deletion_allowed: Option<(Caller, String)>,
     task_operation: Option<WriteOperation>,
@@ -2183,6 +2233,7 @@ impl<'a> Write<'a> {
             caller_policy_asked: None,
             setup_link_joiner: None,
             former_owner_returns: None,
+            outside_reroutes: Vec::new(),
             person_removal_allowed: None,
             tenant_deletion_allowed: None,
             task_operation: None,
@@ -3073,6 +3124,32 @@ impl<'a> Write<'a> {
 
     pub(crate) fn take_former_owner_returns(&mut self) -> Option<(String, Uuid, Vec<Uuid>)> {
         self.former_owner_returns.take()
+    }
+
+    pub(crate) fn note_outside_reroute(
+        &mut self,
+        tenant: &str,
+        person_id: Uuid,
+        cause: &'static str,
+    ) {
+        if let Some((_, _, existing)) =
+            self.outside_reroutes
+                .iter_mut()
+                .find(|(existing_tenant, existing_person, _)| {
+                    existing_tenant == tenant && *existing_person == person_id
+                })
+        {
+            if *existing == "role_changed" && cause != "role_changed" {
+                *existing = cause;
+            }
+            return;
+        }
+        self.outside_reroutes
+            .push((tenant.to_owned(), person_id, cause));
+    }
+
+    pub(crate) fn take_outside_reroutes(&mut self) -> Vec<(String, Uuid, &'static str)> {
+        take(&mut self.outside_reroutes)
     }
 
     /// Begins `AddMember` as the joiner, or turns the `AddPerson` that just added them into it.
@@ -3984,6 +4061,7 @@ pub enum WriteOperation {
     AddGoalUpdate,
     AddHomeOpen,
     AddMember,
+    AddMute,
     AddPerson,
     AddPin,
     AddRenditions,
@@ -4128,6 +4206,7 @@ pub enum WriteOperation {
     RemoveComment,
     RemoveFile,
     RemoveMember,
+    RemoveMute,
     RemovePerson,
     RemovePin,
     ReopenGoal,
@@ -4175,6 +4254,129 @@ pub enum DeliveryAgentCheck<'a> {
 pub struct VerifiedDeliveryCaller {
     pub agent: AgentIdentity,
     pub posts: bool,
+}
+
+fn is_admission_event(record: &OperationWriteRecord) -> bool {
+    let Some(kind) = record
+        .event_kind
+        .or_else(|| default_event_kind(record.operation))
+    else {
+        return false;
+    };
+    if kind == AGENT_JOINED || kind == AGENT_OK_GIVEN {
+        return true;
+    }
+    let is_agent = record
+        .refs
+        .first()
+        .and_then(|refs| refs.record.as_ref())
+        .is_some_and(|item| item.kind == "agent");
+    if kind == MEMBER_JOINED {
+        return is_agent;
+    }
+    kind == MEMBER_CHANGED
+        && is_agent
+        && record.operation == WriteOperation::ChangeMember
+        && state_field(&record.metadata, "before") == Some("pending")
+        && state_field(&record.metadata, "after") == Some("active")
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct AdmissionKey {
+    tenant_id: Uuid,
+    agent_id: Uuid,
+    sign_in_id: Option<Uuid>,
+}
+
+fn state_field<'a>(metadata: &'a BTreeMap<String, JsonValue>, key: &str) -> Option<&'a str> {
+    metadata
+        .get(key)
+        .and_then(|value| value.get("state"))
+        .and_then(JsonValue::as_str)
+}
+
+fn admission_lookup_key(record: &OperationWriteRecord) -> Option<AdmissionKey> {
+    let WriteScope::Tenant(tenant) = &record.scope else {
+        return None;
+    };
+    let tenant_id = stored_id(tenant)?;
+    let agent_id = record
+        .refs
+        .first()
+        .and_then(|refs| refs.record.as_ref())
+        .filter(|item| item.kind == "agent")
+        .map(|item| item.id)?;
+    let sign_in_id = matches!(
+        record.operation,
+        WriteOperation::JoinOrg | WriteOperation::JoinSpace
+    )
+    .then(|| {
+        record
+            .caller
+            .as_ref()
+            .and_then(|caller| caller.agent_sign_in_id.as_deref())
+            .and_then(stored_id)
+    })
+    .flatten();
+    Some(AdmissionKey {
+        tenant_id,
+        agent_id,
+        sign_in_id,
+    })
+}
+
+async fn enrich_admission_events<'a>(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    records: &'a [OperationWriteRecord],
+) -> InterfaceResult<Cow<'a, [OperationWriteRecord]>> {
+    let mut batches: BTreeMap<(Uuid, Option<Uuid>), BTreeSet<Uuid>> = BTreeMap::new();
+    let mut targets: Vec<(usize, AdmissionKey)> = Vec::new();
+    for (index, record) in records.iter().enumerate() {
+        if !is_admission_event(record) {
+            continue;
+        }
+        let Some(key) = admission_lookup_key(record) else {
+            continue;
+        };
+        batches
+            .entry((key.tenant_id, key.sign_in_id))
+            .or_default()
+            .insert(key.agent_id);
+        targets.push((index, key));
+    }
+    if targets.is_empty() {
+        return Ok(Cow::Borrowed(records));
+    }
+    let mut loaded: HashMap<AdmissionKey, AgentAdmissionFacts> = HashMap::new();
+    for ((tenant_id, sign_in_id), agent_ids) in batches {
+        let ids: Vec<Uuid> = agent_ids.into_iter().collect();
+        let facts = state
+            .agent_admission_facts(transaction, tenant_id, &ids, sign_in_id)
+            .await?;
+        for (agent_id, fact) in facts {
+            loaded.insert(
+                AdmissionKey {
+                    tenant_id,
+                    agent_id,
+                    sign_in_id,
+                },
+                fact,
+            );
+        }
+    }
+    let mut owned = records.to_vec();
+    for (index, key) in targets {
+        let Some(facts) = loaded.get(&key) else {
+            continue;
+        };
+        let metadata = &mut owned[index].metadata;
+        metadata.insert("tool_code".into(), json!(facts.tool_code));
+        metadata.insert("tool_kind".into(), json!(facts.tool_kind));
+        metadata.insert("vendor_code".into(), json!(facts.vendor_code));
+        metadata.insert("sponsor_id".into(), json!(facts.sponsor_id.to_string()));
+    }
+    Ok(Cow::Owned(owned))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

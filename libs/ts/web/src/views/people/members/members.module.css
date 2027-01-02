@@ -113,6 +113,24 @@
   --side-panel-width: var(--side-panel-member-width);
 }
 
+/* Keep the record mounted for focus return while the confirmation owns the screen. */
+.recordPanel:has(.removalDialog),
+[data-slot="drawer-backdrop"]:has(
+  + [data-slot="drawer-viewport"] > .recordPanel .removalDialog
+) {
+  visibility: hidden;
+}
+
+.recordPanel .removalDialog,
+.recordPanel [data-slot="dialog-backdrop"]:has(+ .removalDialog),
+.recordPanel
+  [data-slot="drawer-backdrop"]:has(
+    + [data-slot="drawer-viewport"] > .removalDialog
+  ),
+.recordPanel [data-slot="drawer-viewport"]:has(> .removalDialog) {
+  visibility: visible;
+}
+
 .recordPanel .pane {
   border: 0;
   background: none;

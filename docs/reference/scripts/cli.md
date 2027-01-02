@@ -19,7 +19,7 @@ Pass these flags with any `lorebay` command.
 | --- | --- |
 | [`lorebay account`](#lorebay-account) | Delete your account through a fresh sign-in in the browser |
 | [`lorebay agent`](#lorebay-agent) | Manage your agents |
-| [`lorebay file`](#lorebay-file) | List, show and download task files |
+| [`lorebay file`](#lorebay-file) | Upload, link, list, show and download task files |
 | [`lorebay audit`](#lorebay-audit) | Read and export the organization's audit log |
 | [`lorebay comment`](#lorebay-comment) | Read and write comments on files, Knowledge and task results |
 | [`lorebay context`](#lorebay-context) | Read, change and share Personal context in a space |
@@ -166,7 +166,7 @@ Conditional requirement: `--sponsor` requires `<AGENT>`.
 
 ## `lorebay file`
 
-List, show and download task files
+Upload, link, list, show and download task files
 
 ### `lorebay file compare`
 
@@ -209,6 +209,32 @@ Usage: `lorebay file download [OPTIONS] <FILE>`
 | `--version <N>` | No | Version to download (defaults to the latest) |
 | `--to <TO>` | No | Existing destination directory [default: .] |
 | `--replace` | No | Replace an existing file of the same name |
+
+### `lorebay file link`
+
+Record or update an external link on a task you hold
+
+Usage: `lorebay file link [OPTIONS] <TASK> <URL>`
+
+Conditional requirements: `--person` requires `--audience people`; `--copy` requires `--taken-at` and `--taken-at` requires `--copy`.
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<TASK>` | Yes | Task key, ID, address or short link |
+| `<URL>` | Yes | External http or https URL |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--title <TITLE>` | No | Title of the linked resource |
+| `--summary <SUMMARY>` | No | Short description of the link |
+| `--source <SOURCE>` | No | Where the link lives, such as Google Drive or GitHub |
+| `--source-kind <SOURCE_KIND>` | No | Kind of source, such as doc, issue or PR |
+| `--role <ROLE>` | No | How the link relates to the task [possible values: evidence, produced, used] |
+| `--version <VERSION>` | No | Version label or 'live' |
+| `--status <STATUS>` | No | Current status of the linked item |
+| `--status-at <STATUS_AT>` | No | RFC 3339 time when status was observed |
+| `--audience <AUDIENCE>` | No | Who can open the link [possible values: org, people, restricted, space, unknown] |
+| `--person <PERSON>` | No | Person with access when --audience is people (repeatable) |
+| `--copy <COPY>` | No | Local file to store as an evidence copy |
+| `--taken-at <TAKEN_AT>` | No | RFC 3339 time the --copy was taken |
 
 ### `lorebay file list`
 
@@ -293,6 +319,21 @@ Usage: `lorebay file storage [OPTIONS]`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+
+### `lorebay file upload`
+
+Store a file on a task
+
+Usage: `lorebay file upload [OPTIONS] <TASK> <PATH>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<TASK>` | Yes | Task key, ID, address or short link |
+| `<PATH>` | Yes | Path to the file to upload |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--description <DESCRIPTION>` | No | Short description of the file (optional for images) |
+| `--role <ROLE>` | No | How the file relates to the task [possible values: requested, supporting] |
+| `--text <TEXT>` | No | Extracted text or transcription for the file |
 
 ### `lorebay file withdraw-report`
 
@@ -502,6 +543,17 @@ Usage: `lorebay export [OPTIONS] --to <TO> <--org|--space <SPACE>>`
 
 Read the Feed in your namespace or one space
 
+### `lorebay feed add-mute`
+
+Mute an agent or a goal in your Feed, Activity, unseen counts and digest
+
+Usage: `lorebay feed add-mute [OPTIONS] <TARGET>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<TARGET>` | Yes | Agent name or ID, or goal key or ID in --space |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+
 ### `lorebay feed list`
 
 Read the newest changes in your spaces
@@ -518,6 +570,27 @@ Usage: `lorebay feed list [OPTIONS]`
 | `--since <SINCE>` | No | Changes since a local YYYY-MM-DD date or RFC 3339 time |
 | `--before <BEFORE>` | No | Changes before this time, from the next-page command |
 | `--before-card <BEFORE_CARD>` | No | Card ID at --before, from the next-page command |
+| `--include-muted` | No | Include changes from muted agents and goals |
+
+### `lorebay feed mutes`
+
+List your muted agents and goals, newest first
+
+Usage: `lorebay feed mutes [OPTIONS]`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--after <AFTER>` | No | Continue after the cursor from a previous part |
+
+### `lorebay feed remove-mute`
+
+Unmute a previously muted agent or goal
+
+Usage: `lorebay feed remove-mute [OPTIONS] <MUTE>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<MUTE>` | Yes | Mute ID from `lorebay feed mutes` |
 
 ## `lorebay goal`
 
@@ -1497,6 +1570,7 @@ Usage: `lorebay member change [OPTIONS] --role <ROLE> <MEMBER>`
 | `--sponsor <SPONSOR>` | No | Username or ID of the agent's sponsor |
 | `--role <ROLE>` | Yes | New space role for the member [possible values: admin, contributor, owner, viewer] |
 | `--yes` | No | Confirm making a person a Viewer without prompting |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview when making a member a Viewer |
 
 ### `lorebay member list`
 
@@ -1520,6 +1594,7 @@ Usage: `lorebay member remove [OPTIONS] <USERNAME>`
 | `<USERNAME>` | Yes | Username of the person to remove |
 | `--space <SPACE>` | No | Space to remove the person from |
 | `--yes` | No | Confirm removal without prompting |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ## `lorebay namespace`
 
@@ -2008,6 +2083,7 @@ Usage: `lorebay space archive [OPTIONS] <SPACE>`
 | --- | --- | --- |
 | `<SPACE>` | Yes | Space to archive |
 | `--yes` | No | Confirm the archive without a prompt |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ### `lorebay space change`
 
@@ -2099,6 +2175,7 @@ Repeatability: `--goal <GOAL=PERSON>` may be repeated.
 | `--goal <GOAL=PERSON>` | No | Goal ID or key and the person ID or username to take it |
 | `--requests <REQUESTS>` | No | Person ID or username to take your open requests |
 | `--yes` | No | Confirm after printing the preview |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ### `lorebay space list`
 

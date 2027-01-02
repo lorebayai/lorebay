@@ -3,21 +3,22 @@ use anyhow::Context;
 use lorebay_core::{IdenticalQuestionAsk, identical_questions_in};
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration as StdDuration;
+use std::time::{Duration as StdDuration, SystemTime};
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
     ActorChannel, AllowAll, ApproveRequestOutcome, AskApproval, AskQuestion, AskedRequest, Caller,
-    CallerPolicy, CancelTaskInput, CreatedTask, DecidedRequest, Event, PageOptions, PersonRequest,
-    PersonRequestError, PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position,
-    RequestAnswer, RequestApproval, RequestDecline, RequestNotificationFacts,
-    RequestNotificationRead, SettleHeldDecisionsJob, SpaceRole, TargetKind, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, WaitingRequestFilters, answer_request, approve_request, ask_approval,
-    ask_question, cancel_task, change_task, decline_request, delete_task, finish_task,
+    CallerPolicy, CancelTaskInput, CreatedTask, DecidedRequest, Event, FileAt, FileDetailBody,
+    FileVersion, LibraryState, PageOptions, PersonRequest, PersonRequestError,
+    PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer,
+    RequestApproval, RequestDecline, RequestNotificationFacts, RequestNotificationRead,
+    RequestWords, SettleHeldDecisionsJob, SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason,
+    TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskResultDraft, TaskResultInput,
+    WaitingRequestFilters, answer_request, approve_request, ask_approval, ask_question,
+    cancel_task, change_task, decline_request, delete_task, finish_task,
     list_agent_waiting_requests, list_person_requests, list_waiting_requests, plan_task,
-    read_agent_waiting, read_events, read_person_request, record_pickup_if_needed,
-    record_request_pickup, remove_agent, withdraw_person_request,
+    read_agent_waiting, read_events, read_person_request, read_space_file_detail,
+    record_pickup_if_needed, record_request_pickup, remove_agent, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use lorebay_jobs::{
@@ -34,9 +35,11 @@ use uuid::Uuid;
 use super::super::declined_duplicates::RefuseReadTarget;
 use super::super::helpers::{
     Fixture, Gates, SPACE, browser, change_space_member_role, notification_reads, page, target,
-    title, wait_for_events, with_postgres, with_sqlite,
+    title, wait_for_events, with_local_blob_stores, with_postgres, with_sqlite,
 };
 use super::writes::{member, person, proposal};
+use crate::agent_file_stores::uploaded_as;
+use crate::isolation::other_tenant;
 use crate::request_reads::RequestReadExt;
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
@@ -116,244 +119,381 @@ async fn notification_facts(
 }
 
 #[tokio::test]
-async fn ask_question_and_approval_preserve_words_and_enforce_asking_roles() {
+async fn ask_question_preserves_words_and_holds_task() {
     with_postgres(async |fixture| asking(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| asking(fixture).await.unwrap()).await;
 }
 
 #[tokio::test]
-async fn answer_and_approval_bind_first_decision_and_stale_task_result() {
-    with_postgres(async |fixture| decisions_and_stale(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| decisions_and_stale(fixture).await.unwrap()).await;
+async fn ask_approval_and_knowledge_proposal_coexist_on_waiting_task() {
+    with_postgres(async |fixture| asking_approval_and_proposal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| asking_approval_and_proposal(fixture).await.unwrap()).await;
 }
 
 #[tokio::test]
-async fn held_pick_supports_undo_beating_and_expired_read_settlement() {
-    with_postgres(async |fixture| held_picks(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| held_picks(fixture).await.unwrap()).await;
+async fn ask_question_and_approval_do_not_hold_when_wait_false_or_caller_not_holder() {
+    with_postgres(async |fixture| nonholding_callers(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| nonholding_callers(fixture).await.unwrap()).await;
 }
 
 #[tokio::test]
-async fn ending_task_withdraws_open_questions_and_approvals() {
-    with_postgres(async |fixture| ending_task(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| ending_task(fixture).await.unwrap()).await;
+async fn ask_question_and_approval_do_not_hold_when_task_is_done_or_planned() {
+    with_postgres(async |fixture| nonholding_task_states(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| nonholding_task_states(fixture).await.unwrap()).await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "ending held work verifies withdrawal, receipts, Knowledge survival and events"
-)]
-async fn ending_task(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    for state in [
-        lorebay_core::TaskState::Done,
-        lorebay_core::TaskState::Failed,
-        lorebay_core::TaskState::Canceled,
-    ] {
-        let task = fixture.task("End waiting work").await;
-        let q = question(fixture, &fixture.agent, &fixture.person, json!({"question":"Which route?","task_id":task.task_id,"wait":true,"options":[{"label":"East"}]})).await?;
-        let approval = approval(fixture, &fixture.agent, &fixture.person, Some(&task)).await?;
-        let linked = question(
-            fixture,
-            &fixture.person,
-            &fixture.person,
-            json!({"question":"Related?","task_id":task.task_id}),
-        )
+#[tokio::test]
+async fn ask_question_and_approval_refuse_invalid_recipients_and_inputs() {
+    with_postgres(async |fixture| asking_refusals(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| asking_refusals(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn answer_and_approve_last_blocker_resumes_task_and_routes_event() {
+    with_postgres(async |fixture| answer_and_resume(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| answer_and_resume(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn answer_request_replays_identical_answer_and_refuses_conflict() {
+    with_postgres(async |fixture| answer_replay_and_conflict(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| answer_replay_and_conflict(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn record_request_pickup_records_asker_once_without_event() {
+    with_postgres(async |fixture| pickup_records_once(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| pickup_records_once(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn answer_request_refuses_wrong_caller_and_invalid_text() {
+    with_postgres(async |fixture| decision_refusals(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| decision_refusals(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn approve_request_resumes_waiting_task_and_routes_event() {
+    with_postgres(async |fixture| approve_resumes_task(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| approve_resumes_task(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn decline_request_resumes_waiting_task_with_reason_or_default() {
+    with_postgres(async |fixture| decline_resumes_task(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| decline_resumes_task(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn change_task_result_stales_open_requests_and_keeps_knowledge_open() {
+    with_postgres(async |fixture| stale_requests_on_result_change(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| stale_requests_on_result_change(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn answer_request_refuses_stale_version_and_allows_withdrawing_stale() {
+    with_postgres(async |fixture| stale_version_and_withdraw(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| stale_version_and_withdraw(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn record_pickup_if_needed_works_when_sponsor_demoted_to_viewer() {
+    with_postgres(async |fixture| viewer_pickup(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| viewer_pickup(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn hold_pick_requires_browser_hides_from_agent_and_refuses_duplicate_hold() {
+    with_postgres(async |fixture| hold_pick_visibility(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| hold_pick_visibility(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn hold_pick_undo_refuses_under_space_hold_and_succeeds_after_lift() {
+    with_postgres(async |fixture| hold_pick_undo(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| hold_pick_undo(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn hold_pick_beaten_by_cli_resumes_task_with_channel_attribution() {
+    with_postgres(async |fixture| hold_pick_beaten(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| hold_pick_beaten(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn withdraw_held_question_takes_back_hold_and_skips_settlement_event() {
+    with_postgres(async |fixture| withdraw_held_pick(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| withdraw_held_pick(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn expired_held_pick_settles_on_read_and_settlement_job() {
+    with_postgres(async |fixture| expired_hold(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| expired_hold(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn task_waits_for_last_blocker_and_refuses_manual_working() {
+    with_postgres(async |fixture| task_waits_last_blocker(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| task_waits_last_blocker(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn renew_task_claim_succeeds_without_events_while_task_waits() {
+    with_postgres(async |fixture| renew_while_waiting(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| renew_while_waiting(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn task_resumes_on_application_clock_when_last_hold_expires() {
+    with_postgres(async |fixture| task_resumes_clock_order(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| task_resumes_clock_order(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn space_hold_lift_extends_claim_lapses_at() {
+    with_postgres(async |fixture| space_hold_lift_claim(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| space_hold_lift_claim(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn renew_task_claim_clears_lapsed_flag_without_claimed_event() {
+    with_postgres(async |fixture| lapse_flag_and_renewal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| lapse_flag_and_renewal(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn finish_task_done_withdraws_approval_and_keeps_open_questions() {
+    with_postgres(async |fixture| ending_task_done(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| ending_task_done(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn finish_task_failed_withdraws_open_questions_and_approvals() {
+    with_postgres(async |fixture| ending_task_failed(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| ending_task_failed(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn cancel_task_withdraws_open_questions_and_approvals() {
+    with_postgres(async |fixture| ending_task_canceled(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| ending_task_canceled(fixture).await.unwrap()).await;
+}
+
+async fn ending_task_setup(
+    fixture: &Fixture,
+    knowledge_name: &str,
+) -> anyhow::Result<(
+    CreatedTask,
+    AskedRequest,
+    AskedRequest,
+    AskedRequest,
+    lorebay_core::SubmittedPersonRequest,
+)> {
+    let task = fixture.task("End waiting work").await;
+    let q = question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question":"Which route?","task_id":task.task_id,"wait":true,"options":[{"label":"East"}]}),
+    )
+    .await?;
+    let approval = approval(fixture, &fixture.agent, &fixture.person, Some(&task)).await?;
+    let linked = question(
+        fixture,
+        &fixture.person,
+        &fixture.person,
+        json!({"question":"Related?","task_id":task.task_id}),
+    )
+    .await?;
+    let knowledge = fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::submit_person_request(
+                write,
+                &fixture.agent,
+                lorebay_core::PersonRequestSource::Task(target(&task)),
+                super::writes::create(knowledge_name)?,
+            )
+            .await
+        })
         .await?;
-        let knowledge = fixture
-            .state
-            .run_write(async |write| {
-                lorebay_core::submit_person_request(
-                    write,
-                    &fixture.agent,
-                    lorebay_core::PersonRequestSource::Task(target(&task)),
-                    super::writes::create(&format!("Knowledge {}", state.as_str()))?,
-                )
-                .await
-            })
-            .await?;
-        assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
-        let holder = Caller {
-            channel: Some(ActorChannel::Web),
-            ..fixture.person.clone()
-        };
-        let option = serde_json::to_value(q.request.details.words.as_ref().unwrap())?["options"][0]
-            ["id"]
+    assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
+    let option =
+        serde_json::to_value(q.request.details.words.as_ref().unwrap())?["options"][0]["id"]
             .clone();
-        answer(
-            fixture,
-            &holder,
-            &q.request.details.id,
-            json!({"option":option,"hold":true}),
-        )
+    answer(
+        fixture,
+        &browser(&fixture.person),
+        &q.request.details.id,
+        json!({"option":option,"hold":true}),
+    )
+    .await?;
+    Ok((task, q, approval, linked, knowledge))
+}
+
+async fn ending_task_done(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (task, q, approval, linked, _) = ending_task_setup(fixture, "Knowledge done").await?;
+    let finish = TaskFinishInput {
+        spend: None,
+        title: None,
+        result: Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Done".to_owned()))
+                .build(),
+        )?),
+        review: None,
+        reviewer: None,
+        ending: TaskEnding::Done,
+    };
+    let changed = fixture
+        .state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(&task), finish).await)
         .await?;
-        let changed = fixture
-            .state
-            .run_write(async |write| match state {
-                lorebay_core::TaskState::Done => {
-                    finish_task(
-                        write,
-                        &fixture.agent,
-                        target(&task),
-                        TaskFinishInput {
-                            spend: None,
-                            title: None,
-                            result: Some(TaskResultInput::try_new(
-                                TaskResultDraft::builder()
-                                    .headline(Some("Done".to_owned()))
-                                    .build(),
-                            )?),
-                            review: None,
-                            reviewer: None,
-                            ending: TaskEnding::Done,
-                        },
-                    )
-                    .await
-                }
-                lorebay_core::TaskState::Failed => {
-                    finish_task(
-                        write,
-                        &fixture.agent,
-                        target(&task),
-                        TaskFinishInput {
-                            spend: None,
-                            title: None,
-                            result: None,
-                            review: None,
-                            reviewer: None,
-                            ending: TaskEnding::Failed(TaskFailureInput {
-                                reason: "Stopped".to_owned().try_into().unwrap(),
-                                tried: None,
-                                needs: None,
-                                next: None,
-                            }),
-                        },
-                    )
-                    .await
-                }
-                _ => {
-                    cancel_task(
-                        write,
-                        &fixture.agent,
-                        target(&task),
-                        CancelTaskInput {
-                            reason: TaskCancelReason::Agent {
-                                code: TaskCancelCode::Stopped,
-                                words: "Stopped".to_owned().try_into().unwrap(),
-                                of: None,
-                            },
-                            side_effects: None,
-                            confirm: true,
-                        },
-                    )
-                    .await
-                }
-            })
-            .await?;
-        assert_eq!(changed.read.task.state, state);
-        if state == lorebay_core::TaskState::Done {
-            assert_done_task_requests(fixture, &changed, (&q, &linked, &approval)).await?;
-            continue;
-        }
-        assert!(changed.read.waiting_requests.is_empty());
-        for id in [
-            &q.request.details.id,
-            &approval.request.details.id,
-            &linked.request.details.id,
-        ] {
-            let read = read_person_request(&fixture.state, &fixture.person, SPACE, id).await?;
-            assert_eq!(read.details.status, PersonRequestStatus::Withdrawn);
-            assert_eq!(read.details.cause.as_deref(), Some("task_ended"));
-            assert!(read.details.waits_on.is_none());
-            let events = wait_for_events(&fixture.database, 1, |event| {
-                event.kind == "request.withdrawn"
-                    && event
-                        .refs
-                        .record
-                        .as_ref()
-                        .is_some_and(|record| record.id.to_string() == *id)
-            })
-            .await?;
-            let event = events
-                .iter()
-                .find(|event| {
-                    event.kind == "request.withdrawn"
-                        && event
-                            .refs
-                            .record
-                            .as_ref()
-                            .is_some_and(|record| record.id.to_string() == *id)
-                })
-                .unwrap();
-            assert!(event.recipients.is_empty());
-            assert_eq!(
-                event.states.as_ref().unwrap().before.as_deref(),
-                Some("pending")
-            );
-            assert_eq!(
-                event.states.as_ref().unwrap().after.as_deref(),
-                Some("withdrawn")
-            );
-        }
-        assert_eq!(
-            read_person_request(
-                &fixture.state,
-                &fixture.person,
-                SPACE,
-                &q.request.details.id
-            )
-            .await?
-            .details
-            .hold
-            .unwrap()
-            .state,
-            "taken_back"
-        );
-        let late = answer(
-            fixture,
-            &fixture.person,
-            &q.request.details.id,
-            json!({"text":"Late"}),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(late.code(), "request.already_withdrawn");
-        assert!(late.to_string().contains(&format!("{} ended", task.key)));
-        assert_eq!(
-            read_person_request(
-                &fixture.state,
-                &fixture.person,
-                SPACE,
-                &knowledge.person_request.details.id
-            )
-            .await?
-            .details
-            .status,
-            PersonRequestStatus::Pending
-        );
-        let waiting = list_waiting_requests(
-            &fixture.state,
-            &fixture.person,
-            PageOptions::new(None, None, PageSizes::default())?,
-            WaitingRequestFilters::default(),
-            None,
-        )
+    assert_eq!(changed.read.task.state, lorebay_core::TaskState::Done);
+    assert_done_task_requests(fixture, &changed, (&q, &linked, &approval)).await
+}
+
+async fn ending_task_failed(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (task, q, approval, linked, knowledge) =
+        ending_task_setup(fixture, "Knowledge failed").await?;
+    let finish = TaskFinishInput {
+        spend: None,
+        title: None,
+        result: None,
+        review: None,
+        reviewer: None,
+        ending: TaskEnding::Failed(TaskFailureInput {
+            reason: "Stopped".to_owned().try_into().unwrap(),
+            tried: None,
+            needs: None,
+            next: None,
+        }),
+    };
+    let changed = fixture
+        .state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(&task), finish).await)
         .await?;
-        assert!(
-            waiting
-                .items
-                .iter()
-                .all(|request| request.id != q.request.details.id
-                    && request.id != approval.request.details.id)
+    assert_eq!(changed.read.task.state, lorebay_core::TaskState::Failed);
+    assert!(changed.read.waiting_requests.is_empty());
+    assert_ended_task_withdrawn_events(fixture, (&q, &approval, &linked)).await?;
+    assert_ended_task_followups(fixture, &task, (&q, &approval, &knowledge)).await
+}
+
+async fn ending_task_canceled(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (task, q, approval, linked, knowledge) =
+        ending_task_setup(fixture, "Knowledge canceled").await?;
+    let cancel = CancelTaskInput {
+        reason: TaskCancelReason::Agent {
+            code: TaskCancelCode::Stopped,
+            words: "Stopped".to_owned().try_into().unwrap(),
+            of: None,
+        },
+        side_effects: None,
+        confirm: true,
+    };
+    let changed = fixture
+        .state
+        .run_write(async |write| cancel_task(write, &fixture.agent, target(&task), cancel).await)
+        .await?;
+    assert_eq!(changed.read.task.state, lorebay_core::TaskState::Canceled);
+    assert!(changed.read.waiting_requests.is_empty());
+    assert_ended_task_withdrawn_events(fixture, (&q, &approval, &linked)).await?;
+    assert_ended_task_followups(fixture, &task, (&q, &approval, &knowledge)).await
+}
+
+async fn assert_ended_task_withdrawn_events(
+    fixture: &Fixture,
+    (q, approval, linked): (&AskedRequest, &AskedRequest, &AskedRequest),
+) -> anyhow::Result<()> {
+    for id in [
+        &q.request.details.id,
+        &approval.request.details.id,
+        &linked.request.details.id,
+    ] {
+        let read = read_person_request(&fixture.state, &fixture.person, SPACE, id).await?;
+        assert_eq!(read.details.status, PersonRequestStatus::Withdrawn);
+        assert_eq!(read.details.cause.as_deref(), Some("task_ended"));
+        assert!(read.details.waits_on.is_none());
+        let is_withdrawn = |event: &Event| {
+            event.kind == "request.withdrawn"
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|r| r.id.to_string() == *id)
+        };
+        let events = wait_for_events(&fixture.database, 1, is_withdrawn).await?;
+        let event = events.iter().find(|e| is_withdrawn(e)).unwrap();
+        assert!(event.recipients.is_empty());
+        let states = event.states.as_ref().unwrap();
+        assert_eq!(
+            (states.before.as_deref(), states.after.as_deref()),
+            (Some("pending"), Some("withdrawn"))
         );
     }
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the asking contract includes exact words, holding requests and bulk task readback"
-)]
+async fn assert_ended_task_followups(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    (q, approval, knowledge): (
+        &AskedRequest,
+        &AskedRequest,
+        &lorebay_core::SubmittedPersonRequest,
+    ),
+) -> anyhow::Result<()> {
+    let q_read = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &q.request.details.id,
+    )
+    .await?;
+    assert_eq!(q_read.details.hold.unwrap().state, "taken_back");
+    let late = answer(
+        fixture,
+        &fixture.person,
+        &q.request.details.id,
+        json!({"text":"Late"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(late.code(), "request.already_withdrawn");
+    assert!(late.to_string().contains(&format!("{} ended", task.key)));
+    assert_eq!(
+        read_person_request(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            &knowledge.person_request.details.id
+        )
+        .await?
+        .details
+        .status,
+        PersonRequestStatus::Pending
+    );
+    let waiting = list_waiting_requests(
+        &fixture.state,
+        &fixture.person,
+        page(),
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    assert!(
+        waiting
+            .items
+            .iter()
+            .all(|r| r.id != q.request.details.id && r.id != approval.request.details.id)
+    );
+    Ok(())
+}
+
 async fn asking(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let bob = person(fixture, "bob").await?;
@@ -399,6 +539,21 @@ async fn asking(fixture: &Fixture) -> anyhow::Result<()> {
             .unwrap()
             .contains("R-1 is waiting on bob, and no agent of bob's here brings it.")
     );
+    Ok(())
+}
+
+async fn asking_approval_and_proposal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let task = fixture.task("Explore deployment").await;
+    let asked = question(
+        fixture,
+        &fixture.agent,
+        &bob,
+        json!({"question":"Which region?","task_id":task.task_id,"wait":true}),
+    )
+    .await?;
     let approval = approval(fixture, &fixture.agent, &bob, Some(&task)).await?;
     assert_eq!(
         serde_json::to_value(&approval.request.details.words)?["values"][0]["value"],
@@ -417,7 +572,6 @@ async fn asking(fixture: &Fixture) -> anyhow::Result<()> {
             approval.request.details.id.as_str()
         ]
     );
-    nonholding_asks(fixture, &bob).await?;
     // These asks leave the Knowledge proposal's one-open-task slot available.
     let knowledge = fixture
         .state
@@ -432,14 +586,13 @@ async fn asking(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .await?;
     assert_eq!(knowledge.person_request.details.kind, "proposal");
-    asking_refusals(fixture, &bob).await
+    Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the holder matrix covers other callers and unheld tasks"
-)]
-async fn nonholding_asks(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+async fn nonholding_callers(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
     let task = fixture.task("Linked without waiting").await;
     let other = fixture.agent_named(&fixture.person, "Other asker").await;
     for (caller, wait) in [
@@ -450,87 +603,73 @@ async fn nonholding_asks(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> 
         let asked = question(
             fixture,
             caller,
-            bob,
+            &bob,
             json!({"question":"Which route?", "task_id":task.task_id, "wait":wait}),
         )
         .await?;
         assert!(!asked.request.details.blocking);
         assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
     }
-    let asked = approval(fixture, &other, bob, Some(&task)).await?;
+    let asked = approval(fixture, &other, &bob, Some(&task)).await?;
     assert!(!asked.request.details.blocking);
-    for state in [
-        lorebay_core::TaskState::Done,
-        lorebay_core::TaskState::Planned,
-    ] {
-        if state == lorebay_core::TaskState::Done {
-            fixture
-                .state
-                .run_write(async |write| {
-                    finish_task(
-                        write,
-                        &fixture.agent,
-                        target(&task),
-                        TaskFinishInput {
-                            spend: None,
-                            title: None,
-                            result: Some(TaskResultInput::try_new(
-                                TaskResultDraft::builder()
-                                    .headline(Some("Done".to_owned()))
-                                    .build(),
-                            )?),
-                            review: None,
-                            reviewer: None,
-                            ending: TaskEnding::Done,
-                        },
-                    )
-                    .await
-                })
-                .await?;
-        } else {
-            let parent = fixture.task("Planning work").await;
-            let released = fixture
-                .state
-                .run_write(async |write| {
-                    plan_task(
-                        write,
-                        &fixture.agent,
-                        SPACE,
-                        parent.task_id.expose(),
-                        title("Unheld task"),
-                    )
-                    .await
-                })
-                .await?;
-            let asked = approval(fixture, &fixture.agent, bob, Some(&released)).await?;
-            assert!(!asked.request.details.blocking);
-            let q = question(
-                fixture,
+    Ok(())
+}
+
+async fn nonholding_task_states(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let done_task = fixture.task("Done task").await;
+    let finish = TaskFinishInput {
+        spend: None,
+        title: None,
+        result: Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Done".to_owned()))
+                .build(),
+        )?),
+        review: None,
+        reviewer: None,
+        ending: TaskEnding::Done,
+    };
+    fixture
+        .state
+        .run_write(async |w| finish_task(w, &fixture.agent, target(&done_task), finish).await)
+        .await?;
+    let parent = fixture.task("Planning work").await;
+    let planned = fixture
+        .state
+        .run_write(async |w| {
+            plan_task(
+                w,
                 &fixture.agent,
-                bob,
-                json!({"question":"Later?", "task_id":released.task_id,"wait":true}),
+                SPACE,
+                parent.task_id.expose(),
+                title("Unheld task"),
             )
-            .await?;
-            assert!(!q.request.details.blocking);
-            assert_eq!(fixture.read(&released).await.task.state.as_str(), "planned");
-            continue;
-        }
-        let asked = approval(fixture, &fixture.agent, bob, Some(&task)).await?;
-        assert!(!asked.request.details.blocking);
+            .await
+        })
+        .await?;
+    for (task, expected) in [(&done_task, "done"), (&planned, "planned")] {
+        let a = approval(fixture, &fixture.agent, &bob, Some(task)).await?;
+        assert!(!a.request.details.blocking);
         let q = question(
             fixture,
             &fixture.agent,
-            bob,
+            &bob,
             json!({"question":"Later?", "task_id":task.task_id,"wait":true}),
         )
         .await?;
         assert!(!q.request.details.blocking);
-        assert_eq!(fixture.read(&task).await.task.state.as_str(), "done");
+        assert_eq!(fixture.read(task).await.task.state.as_str(), expected);
     }
     Ok(())
 }
 
-async fn asking_refusals(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+async fn asking_refusals(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
     let viewer = person(fixture, "viewer").await?;
     member(fixture, "viewer", SpaceRole::Viewer).await?;
     for recipient in [
@@ -551,7 +690,7 @@ async fn asking_refusals(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> 
         assert_eq!(error.code(), "validation.failed");
         assert!(error.to_string().contains("Owner, Admin, or Contributor"));
     }
-    let error = question(fixture, &viewer, bob, json!({"question":"A question"}))
+    let error = question(fixture, &viewer, &bob, json!({"question":"A question"}))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "access.role_not_allowed");
@@ -571,24 +710,20 @@ async fn asking_refusals(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> 
         ),
         (json!({"question":"Wait?", "wait":true}), "requires task_id"),
     ] {
-        let error = question(fixture, &fixture.agent, bob, body)
+        let error = question(fixture, &fixture.agent, &bob, body)
             .await
             .unwrap_err();
         assert_eq!(error.code(), "validation.failed");
         assert!(error.to_string().contains(expected), "{error}");
     }
-    let error = approval(fixture, &fixture.person, bob, None)
+    let error = approval(fixture, &fixture.person, &bob, None)
         .await
         .unwrap_err();
     assert_eq!(error.code(), "task.agent_only");
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one request lifecycle includes its required refusals and readback"
-)]
-async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
+async fn answer_and_resume(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let bob = person(fixture, "bob").await?;
     member(fixture, "bob", SpaceRole::Contributor).await?;
@@ -603,10 +738,9 @@ async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
     .await?;
     let id = question.request.details.id;
     let words = serde_json::to_value(question.request.details.words.as_ref().unwrap())?;
-    let picked = words["options"][0]["id"].as_str().unwrap();
-    let picked = json!({"option":picked});
+    let picked = json!({"option": words["options"][0]["id"].as_str().unwrap()});
     assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
-    let first = answer(fixture, &bob, &id, picked.clone()).await?;
+    answer(fixture, &bob, &id, picked).await?;
     let waiting = fixture.read(&task).await;
     assert_eq!(waiting.task.state.as_str(), "waiting");
     assert_eq!(
@@ -630,12 +764,36 @@ async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(resumed.task.state.as_str(), "working");
     assert_eq!(resumed.task.holder_id, Some(fixture.agent.agent()?.into()));
     assert!(resumed.waiting_requests.is_empty());
+    let events = resolved_request_events(fixture, &id).await?;
+    assert_routing_and_decision(
+        &events,
+        (&id, "question", true),
+        (&fixture.agent, &bob),
+        Some(task.task_id.expose()),
+    )?;
+    Ok(())
+}
+
+async fn answer_replay_and_conflict(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let task = fixture.task("Replay and conflict").await;
+    let question = question(
+        fixture,
+        &fixture.agent,
+        &bob,
+        json!({"question":"Where?", "options":[{"label":"East"},{"label":"West"}], "task_id":task.task_id, "wait":true}),
+    )
+    .await?;
+    let id = question.request.details.id;
+    let words = serde_json::to_value(question.request.details.words.as_ref().unwrap())?;
+    let picked = json!({"option": words["options"][0]["id"].as_str().unwrap()});
+    let first = answer(fixture, &bob, &id, picked.clone()).await?;
     let repeated = answer(fixture, &bob, &id, picked).await?;
-    let mut first_json = serde_json::to_value(first.request)?;
+    let first_json = serde_json::to_value(first.request)?;
     let repeated_json = serde_json::to_value(repeated.request)?;
-    assert_eq!(first_json["task"]["state"], "waiting");
-    assert_eq!(repeated_json["task"]["state"], "working");
-    first_json["task"]["state"] = repeated_json["task"]["state"].clone();
+    assert_eq!(first_json["task"]["state"], "working");
     assert_eq!(first_json, repeated_json);
     let conflict = answer(fixture, &bob, &id, json!({"text":"Another answer"}))
         .await
@@ -646,23 +804,31 @@ async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
             .to_string()
             .contains("already answered by bob CLI at")
     );
-    let first_read = read_person_request(&fixture.state, &fixture.agent, SPACE, &id).await?;
-    assert!(
-        first_read
-            .details
-            .receipts
-            .as_ref()
-            .unwrap()
-            .picked_up_at
-            .is_none()
-    );
+    Ok(())
+}
+
+async fn pickup_records_once(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let asked = question(
+        fixture,
+        &fixture.agent,
+        &bob,
+        json!({"question":"Where?", "options":[{"label":"East"}]}),
+    )
+    .await?;
+    let id = &asked.request.details.id;
+    answer(fixture, &bob, id, json!({"text":"East"})).await?;
+    let first_read = read_person_request(&fixture.state, &fixture.agent, SPACE, id).await?;
+    assert!(first_read.details.receipts.unwrap().picked_up_at.is_none());
     let other_pickup = fixture
         .state
-        .run_write(async |write| record_request_pickup(write, &bob, &id).await)
+        .run_write(async |write| record_request_pickup(write, &bob, id).await)
         .await?;
     assert!(other_pickup.is_none());
     assert!(
-        read_person_request(&fixture.state, &fixture.agent, SPACE, &id)
+        read_person_request(&fixture.state, &fixture.agent, SPACE, id)
             .await?
             .details
             .receipts
@@ -672,20 +838,20 @@ async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
     );
     let pickup = fixture
         .state
-        .run_write(async |write| record_request_pickup(write, &fixture.agent, &id).await)
+        .run_write(async |write| record_request_pickup(write, &fixture.agent, id).await)
         .await?;
     let again = fixture
         .state
-        .run_write(async |write| record_request_pickup(write, &fixture.agent, &id).await)
+        .run_write(async |write| record_request_pickup(write, &fixture.agent, id).await)
         .await?;
     assert!(pickup.is_some());
     assert_eq!(pickup, again);
     fixture
         .state
-        .run_write(async |write| record_request_pickup(write, &bob, &id).await)
+        .run_write(async |write| record_request_pickup(write, &bob, id).await)
         .await?;
     assert_eq!(
-        read_person_request(&fixture.state, &fixture.agent, SPACE, &id)
+        read_person_request(&fixture.state, &fixture.agent, SPACE, id)
             .await?
             .details
             .receipts
@@ -693,18 +859,9 @@ async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
             .picked_up_at,
         pickup
     );
-    decision_refusals(fixture, &bob).await?;
-    approval_decisions(fixture, &bob).await?;
-    stale_requests(fixture, &bob).await?;
-    let events = resolved_request_events(fixture, &id).await?;
-    assert_routing_and_decision(
-        &events,
-        (&id, "question", true),
-        (&fixture.agent, &bob),
-        Some(task.task_id.expose()),
-    )?;
+    let events = resolved_request_events(fixture, id).await?;
     assert!(events.iter().all(|event| event.kind != "request.picked_up"));
-    viewer_pickup(fixture, &bob).await
+    Ok(())
 }
 
 fn assert_routing_and_decision<'a>(
@@ -762,8 +919,11 @@ fn assert_routing_and_decision<'a>(
     Ok(events[1])
 }
 
-async fn viewer_pickup(fixture: &Fixture, sponsor: &Caller) -> anyhow::Result<()> {
-    let agent = fixture.agent_named(sponsor, "Reader").await;
+async fn viewer_pickup(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let sponsor = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let agent = fixture.agent_named(&sponsor, "Reader").await;
     let asked = question(
         fixture,
         &agent,
@@ -800,11 +960,14 @@ async fn viewer_pickup(fixture: &Fixture, sponsor: &Caller) -> anyhow::Result<()
     Ok(())
 }
 
-async fn decision_refusals(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+async fn decision_refusals(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
     let asked = question(
         fixture,
         &fixture.agent,
-        bob,
+        &bob,
         json!({"question":"Write an answer"}),
     )
     .await?;
@@ -827,19 +990,19 @@ async fn decision_refusals(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()
     let wrong_kind = fixture
         .state
         .run_write(async |write| {
-            approve_request(write, bob, SPACE, id, RequestApproval::default()).await
+            approve_request(write, &bob, SPACE, id, RequestApproval::default()).await
         })
         .await
         .unwrap_err();
     assert_eq!(wrong_kind.code(), "validation.failed");
     assert!(wrong_kind.to_string().contains("answer_request"));
     for text in ["\u{200b}".into(), "x".repeat(20_001)] {
-        let error = answer(fixture, bob, id, json!({"text":text}))
+        let error = answer(fixture, &bob, id, json!({"text":text}))
             .await
             .unwrap_err();
         assert_eq!(error.code(), "validation.failed");
     }
-    let written = answer(fixture, bob, id, json!({"text":"x".repeat(20_000)})).await?;
+    let written = answer(fixture, &bob, id, json!({"text":"x".repeat(20_000)})).await?;
     assert_eq!(
         written.request.details.resolution.unwrap().outcome.len(),
         20_000
@@ -847,16 +1010,19 @@ async fn decision_refusals(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()
     Ok(())
 }
 
-async fn approval_decisions(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+async fn approve_resumes_task(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
     let task = fixture.task("Approval decisions").await;
-    let one = approval(fixture, &fixture.agent, bob, Some(&task)).await?;
+    let one = approval(fixture, &fixture.agent, &bob, Some(&task)).await?;
     assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
     let ApproveRequestOutcome::Done(approved) = fixture
         .state
         .run_write(async |write| {
             approve_request(
                 write,
-                &browser(bob),
+                &browser(&bob),
                 SPACE,
                 &one.request.details.id,
                 RequestApproval::default(),
@@ -875,18 +1041,26 @@ async fn approval_decisions(fixture: &Fixture, bob: &Caller) -> anyhow::Result<(
     assert_routing_and_decision(
         &resolved_request_events(fixture, &one.request.details.id).await?,
         (&one.request.details.id, "approval", true),
-        (&fixture.agent, bob),
+        (&fixture.agent, &bob),
         Some(task.task_id.expose()),
     )?;
+    Ok(())
+}
+
+async fn decline_resumes_task(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let task = fixture.task("Decline decisions").await;
     for reason in [None, Some("Keep it paused".into())] {
-        let asked = approval(fixture, &fixture.agent, bob, Some(&task)).await?;
+        let asked = approval(fixture, &fixture.agent, &bob, Some(&task)).await?;
         assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
         let declined = fixture
             .state
             .run_write(async |write| {
                 decline_request(
                     write,
-                    bob,
+                    &bob,
                     SPACE,
                     &asked.request.details.id,
                     RequestDecline {
@@ -908,63 +1082,46 @@ async fn approval_decisions(fixture: &Fixture, bob: &Caller) -> anyhow::Result<(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one request lifecycle includes its required refusals and readback"
-)]
-async fn stale_requests(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+async fn stale_requests_on_result_change(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
     let task = fixture.task("New result").await;
     let q = question(
         fixture,
         &fixture.agent,
-        bob,
+        &bob,
         json!({"question":"Which result?", "task_id":task.task_id, "wait":true}),
     )
     .await?;
     change_result(fixture, &task, "First result").await?;
     assert_eq!(
-        read_person_request(&fixture.state, bob, SPACE, &q.request.details.id)
+        read_person_request(&fixture.state, &bob, SPACE, &q.request.details.id)
             .await?
             .details
             .status,
         PersonRequestStatus::Pending
     );
-    let a = approval(fixture, &fixture.agent, bob, Some(&task)).await?;
+    let a = approval(fixture, &fixture.agent, &bob, Some(&task)).await?;
     let knowledge = proposal(fixture, &fixture.person, "Knowledge remains open").await?;
     assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
     change_result(fixture, &task, "Newer result").await?;
     assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
     assert!(fixture.read(&task).await.waiting_requests.is_empty());
     for id in [&q.request.details.id, &a.request.details.id] {
-        let read = read_person_request(&fixture.state, bob, SPACE, id).await?;
+        let read = read_person_request(&fixture.state, &bob, SPACE, id).await?;
         assert_eq!(read.details.status, PersonRequestStatus::Stale);
-        assert!(read.details.resolution.is_none());
-        assert!(read.details.decisions.is_empty());
+        assert!(read.details.resolution.is_none() && read.details.decisions.is_empty());
     }
-    let error = answer(fixture, bob, &q.request.details.id, json!({"text":"Late"}))
+    let error = answer(fixture, &bob, &q.request.details.id, json!({"text":"Late"}))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.already_stale");
     assert!(error.to_string().contains("result is at v2"));
-    let error = fixture
-        .state
-        .run_write(async |write| {
-            approve_request(
-                write,
-                bob,
-                SPACE,
-                &a.request.details.id,
-                RequestApproval::default(),
-            )
-            .await
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(error.code(), "request.already_stale");
     assert_eq!(
         read_person_request(
             &fixture.state,
-            bob,
+            &bob,
             SPACE,
             &knowledge.person_request.details.id
         )
@@ -973,16 +1130,42 @@ async fn stale_requests(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
         .status,
         PersonRequestStatus::Pending
     );
+    Ok(())
+}
+
+async fn stale_version_and_withdraw(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let task = fixture.task("Versioned result").await;
+    let q = question(
+        fixture,
+        &fixture.agent,
+        &bob,
+        json!({"question":"Which result?", "task_id":task.task_id, "wait":true}),
+    )
+    .await?;
+    change_result(fixture, &task, "First result").await?;
+    let a = approval(fixture, &fixture.agent, &bob, Some(&task)).await?;
+    change_result(fixture, &task, "Newer result").await?;
+    let err = fixture
+        .state
+        .run_write(async |w| {
+            approve_request(w, &bob, SPACE, &a.request.details.id, Default::default()).await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "request.already_stale");
     let newer = question(
         fixture,
         &fixture.agent,
-        bob,
+        &bob,
         json!({"question":"Newer version?", "task_id":task.task_id}),
     )
     .await?;
     let error = answer(
         fixture,
-        bob,
+        &bob,
         &newer.request.details.id,
         json!({"text":"Old answer", "version":1}),
     )
@@ -996,9 +1179,8 @@ async fn stale_requests(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
     for id in [&q.request.details.id, &a.request.details.id] {
         let withdrawn = fixture
             .state
-            .run_write(async |write| {
-                withdraw_person_request(write, &fixture.agent, PersonRequestTarget::Id(id), None)
-                    .await
+            .run_write(async |w| {
+                withdraw_person_request(w, &fixture.agent, PersonRequestTarget::Id(id), None).await
             })
             .await?;
         assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
@@ -1006,17 +1188,9 @@ async fn stale_requests(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one held-pick lifecycle checks undo, withdrawal and settlement together"
-)]
-async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
+async fn hold_pick_visibility(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
-    task_waits_for_last_blocker(fixture).await?;
-    let holder = Caller {
-        channel: Some(ActorChannel::Web),
-        ..fixture.person.clone()
-    };
+    let holder = browser(&fixture.person);
     let asked = hold_question(fixture, &holder).await?;
     let id = &asked.request.details.id;
     let words = serde_json::to_value(asked.request.details.words.as_ref().unwrap())?;
@@ -1048,7 +1222,7 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
     let waiting = list_agent_waiting_requests(
         &fixture.state,
         &fixture.agent,
-        PageOptions::new(None, None, PageSizes::default())?,
+        page(),
         WaitingRequestFilters::default(),
     )
     .await?;
@@ -1065,6 +1239,21 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.held_changed");
+    Ok(())
+}
+
+async fn hold_pick_undo(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let holder = browser(&fixture.person);
+    let asked = hold_question(fixture, &holder).await?;
+    let id = &asked.request.details.id;
+    let words = serde_json::to_value(asked.request.details.words.as_ref().unwrap())?;
+    let option = words["options"][0]["id"].as_str().unwrap();
+    let held = answer(fixture, &holder, id, json!({"option":option,"hold":true})).await?;
+    let task_id = serde_json::to_value(&asked.request)?["task"]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let scope = lorebay_core::SpaceHoldScope::Tenant;
     hold_for_review(&fixture.state, &holder.tenant_id, scope).await?;
     let hold_id = held.request.details.hold.as_ref().unwrap().id.clone();
@@ -1089,6 +1278,20 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
             .as_str(),
         "waiting"
     );
+    Ok(())
+}
+
+async fn hold_pick_beaten(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let holder = browser(&fixture.person);
+    let asked = hold_question(fixture, &holder).await?;
+    let id = &asked.request.details.id;
+    let words = serde_json::to_value(asked.request.details.words.as_ref().unwrap())?;
+    let option = words["options"][0]["id"].as_str().unwrap();
+    let task_id = serde_json::to_value(&asked.request)?["task"]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let reheld = answer(fixture, &holder, id, json!({"option":option,"hold":true})).await?;
     let held_id = reheld.request.details.hold.as_ref().unwrap().id.clone();
     let beaten = answer(
@@ -1108,33 +1311,30 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
     );
     let hold = beaten.request.details.hold.unwrap();
     assert_eq!(hold.state, "beaten");
+    let beaten = hold.beaten_by.unwrap();
+    assert_eq!(beaten.channel, "CLI");
+    assert_eq!(beaten.channel_code.as_deref(), Some("cli_sign_in"));
+    assert!(beaten.channel_values.is_empty());
+    Ok(())
+}
+
+async fn withdraw_held_pick(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let holder = browser(&fixture.person);
     let withdrawn = hold_question(fixture, &holder).await?;
     let withdrawn_id = &withdrawn.request.details.id;
     let withdrawn_task = serde_json::to_value(&withdrawn.request)?["task"]["task_id"]
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(
-        lorebay_core::read_task_by_id(&fixture.state, &fixture.agent, &withdrawn_task, None)
-            .await?
-            .task
-            .state
-            .as_str(),
-        "waiting"
-    );
     let words = serde_json::to_value(withdrawn.request.details.words.as_ref().unwrap())?;
-    answer(
-        fixture,
-        &holder,
-        withdrawn_id,
-        json!({"option":words["options"][0]["id"],"hold":true}),
-    )
-    .await?;
-    let withdrawn = fixture
+    let body = json!({"option": words["options"][0]["id"], "hold": true});
+    answer(fixture, &holder, withdrawn_id, body).await?;
+    let res = fixture
         .state
-        .run_write(async |write| {
+        .run_write(async |w| {
             withdraw_person_request(
-                write,
+                w,
                 &fixture.agent,
                 PersonRequestTarget::Id(withdrawn_id),
                 None,
@@ -1142,26 +1342,22 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
             .await
         })
         .await?;
-    assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
-    assert_eq!(
-        read_person_request(&fixture.state, &holder, SPACE, withdrawn_id)
-            .await?
-            .details
-            .hold
-            .unwrap()
-            .state,
-        "taken_back"
-    );
-    assert_eq!(
-        lorebay_core::read_task_by_id(&fixture.state, &fixture.agent, &withdrawn_task, None)
-            .await?
-            .task
-            .state
-            .as_str(),
-        "working"
-    );
+    assert_eq!(res.details.status, PersonRequestStatus::Withdrawn);
+    let read = read_person_request(&fixture.state, &holder, SPACE, withdrawn_id).await?;
+    assert_eq!(read.details.hold.unwrap().state, "taken_back");
+    let task = lorebay_core::read_task_by_id(&fixture.state, &fixture.agent, &withdrawn_task, None)
+        .await?;
+    assert_eq!(task.task.state.as_str(), "working");
+    let control = hold_question(fixture, &holder).await?;
+    let control_id = &control.request.details.id;
+    let control_words = serde_json::to_value(control.request.details.words.as_ref().unwrap())?;
+    let control_body = json!({"option": control_words["options"][0]["id"], "hold": true});
+    answer(fixture, &holder, control_id, control_body).await?;
     backdate(fixture, withdrawn_id).await?;
-    expired_hold(fixture, &holder).await?;
+    backdate(fixture, control_id).await?;
+    let jobs = settlement_job(fixture).await?;
+    resolved_request_events(fixture, control_id).await?;
+    jobs.stop().await;
     assert!(request_events(fixture).await?.iter().all(|event| {
         event.kind != "request.resolved"
             || event
@@ -1170,14 +1366,12 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
                 .as_ref()
                 .is_none_or(|record| record.id.to_string() != *withdrawn_id)
     }));
-    let beaten = hold.beaten_by.unwrap();
-    assert_eq!(beaten.channel, "CLI");
-    assert_eq!(beaten.channel_code.as_deref(), Some("cli_sign_in"));
-    assert!(beaten.channel_values.is_empty());
     Ok(())
 }
 
-async fn expired_hold(fixture: &Fixture, holder: &Caller) -> anyhow::Result<()> {
+async fn expired_hold(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let holder = &browser(&fixture.person);
     let agent_id = expired_agent_pickup(fixture, holder).await?;
     let asker = person(fixture, "bob").await?;
     member(fixture, "bob", SpaceRole::Contributor).await?;
@@ -1639,16 +1833,10 @@ async fn request_budget(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one blocker lifecycle keeps undo, overlap and late settlement in their actual order"
-)]
-async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
+async fn task_waits_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
     let task = fixture.task("Overlapping blockers").await;
-    let holder = Caller {
-        channel: Some(ActorChannel::Web),
-        ..fixture.person.clone()
-    };
+    let holder = browser(&fixture.person);
     let body = json!({"question":"Choose route", "task_id":task.task_id, "wait":true, "options":[{"label":"East"},{"label":"West"}]});
     let first = question(fixture, &fixture.agent, &holder, body.clone()).await?;
     let second = question(fixture, &fixture.agent, &holder, body.clone()).await?;
@@ -1657,56 +1845,52 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     let waiting = fixture.read(&task).await.task;
     assert_eq!(waiting.state, lorebay_core::TaskState::Waiting);
     assert!(waiting.claim.is_none() && waiting.flags.is_empty());
+    let changes = TaskChanges::builder()
+        .title(None)
+        .state(Some(lorebay_core::TaskState::Working))
+        .result(None)
+        .build();
     let refused = fixture
         .state
-        .run_write(async |w| {
-            change_task(
-                w,
-                &fixture.agent,
-                target(&task),
-                TaskChanges::builder()
-                    .title(None)
-                    .state(Some(lorebay_core::TaskState::Working))
-                    .result(None)
-                    .build(),
-            )
-            .await
-        })
+        .run_write(async |w| change_task(w, &fixture.agent, target(&task), changes).await)
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "task.state_invalid");
     let words = serde_json::to_value(first.request.details.words.as_ref().unwrap())?;
-    let id = &first.request.details.id;
     let pick = json!({"option":words["options"][0]["id"],"hold":true});
-    let picked = answer(fixture, &holder, id, pick.clone()).await?;
-    let hold_id = picked.request.details.hold.as_ref().unwrap().id.clone();
-    answer(fixture, &holder, id, json!({"undo":true,"held":hold_id})).await?;
-    let skewed = fixture.state_with(Gates {
-        clock: Some(Arc::new(StepClock::at(
-            (Utc::now() + Duration::minutes(1)).into(),
-        ))),
-        ..Default::default()
-    });
-    let pick_input = serde_json::from_value(pick)?;
-    let held = skewed
-        .run_write(async |w| answer_request(w, &holder, SPACE, id, pick_input).await)
-        .await?;
-    let undo_deadline = held.request.details.hold.context("held answer")?.deadline.0;
-    let second_clock = undo_deadline + Duration::seconds(10);
-    let resolve_second = fixture.state_with(Gates {
-        clock: Some(Arc::new(StepClock::at(second_clock.into()))),
-        ..Default::default()
-    });
-    let second_input = serde_json::from_value(json!({"text":"Proceed"}))?;
-    resolve_second
-        .run_write(async |w| {
-            answer_request(w, &holder, SPACE, &second.request.details.id, second_input).await
-        })
-        .await?;
+    answer(fixture, &holder, &first.request.details.id, pick).await?;
+    answer(
+        fixture,
+        &holder,
+        &second.request.details.id,
+        json!({"text":"Proceed"}),
+    )
+    .await?;
     assert_eq!(
         fixture.read(&task).await.task.state,
         lorebay_core::TaskState::Waiting
     );
+    fixture
+        .state
+        .run_write(async |w| {
+            withdraw_person_request(
+                w,
+                &other,
+                PersonRequestTarget::Id(&unrelated.request.details.id),
+                None,
+            )
+            .await
+        })
+        .await?;
+    Ok(())
+}
+
+async fn renew_while_waiting(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let task = fixture.task("Waiting renewal").await;
+    let holder = browser(&fixture.person);
+    let body = json!({"question":"Choose route", "task_id":task.task_id, "wait":true});
+    question(fixture, &fixture.agent, &holder, body).await?;
     let waiting_reads = super::super::helpers::Records::default();
     let waiting_state = fixture.state_with(Gates {
         records: Some(waiting_reads.clone()),
@@ -1721,18 +1905,41 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
         lorebay_core::TaskState::Waiting
     );
     assert!(waiting_renew.task.task.claim.is_none());
-    {
-        let committed = waiting_reads.lock().unwrap();
-        assert_eq!(committed.len(), 1);
-        assert!(committed[0].is_empty());
-    }
+    assert!(waiting_reads.lock().unwrap()[0].is_empty());
+    Ok(())
+}
+
+async fn task_resumes_clock_order(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let task = fixture.task("Clock-ordered blockers").await;
+    let holder = browser(&fixture.person);
+    let body = json!({"question":"Choose route", "task_id":task.task_id, "wait":true, "options":[{"label":"East"},{"label":"West"}]});
+    let first = question(fixture, &fixture.agent, &holder, body.clone()).await?;
+    let second = question(fixture, &fixture.agent, &holder, body).await?;
+    let words = serde_json::to_value(first.request.details.words.as_ref().unwrap())?;
+    let id = &first.request.details.id;
+    let pick_input: RequestAnswer =
+        serde_json::from_value(json!({"option":words["options"][0]["id"],"hold":true}))?;
+    let state_at = |at: DateTime<Utc>, records| {
+        fixture.state_with(Gates {
+            records,
+            clock: Some(Arc::new(StepClock::at(at.into()))),
+            ..Default::default()
+        })
+    };
+    let held = state_at(Utc::now() + Duration::minutes(1), None)
+        .run_write(async |w| answer_request(w, &holder, SPACE, id, pick_input).await)
+        .await?;
+    let undo_deadline = held.request.details.hold.context("held answer")?.deadline.0;
+    let second_clock = undo_deadline + Duration::seconds(10);
+    let second_input = serde_json::from_value(json!({"text":"Proceed"}))?;
+    state_at(second_clock, None)
+        .run_write(async |w| {
+            answer_request(w, &holder, SPACE, &second.request.details.id, second_input).await
+        })
+        .await?;
     let reads = super::super::helpers::Records::default();
-    let renew_at = undo_deadline + Duration::seconds(80);
-    let delayed = fixture.state_with(Gates {
-        records: Some(reads.clone()),
-        clock: Some(Arc::new(StepClock::at(renew_at.into()))),
-        ..Default::default()
-    });
+    let delayed = state_at(undo_deadline + Duration::seconds(80), Some(reads.clone()));
     let inside_undo =
         lorebay_core::read_task_by_id(&delayed, &fixture.person, task.task_id.expose(), None)
             .await?
@@ -1751,35 +1958,36 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
             .task;
     assert_eq!(resumed.state, lorebay_core::TaskState::Working);
     assert!(reads.lock().unwrap().is_empty());
-
     assert_eq!(resumed.state_changed_at, deadline.timestamp_millis());
     assert_eq!(
         resumed.claim.unwrap().lapses_at,
         lease_start.timestamp_millis() + 1_800_000
     );
-    let space_scope = lorebay_core::SpaceHoldScope::Tenant;
-    let hold_clock = Arc::new(StepClock::at(renew_at.into()));
+    let jobs = settlement_job_with(fixture, delayed).await?;
+    resolved_request_events(fixture, id).await?;
+    jobs.stop().await;
+    Ok(())
+}
+
+async fn space_hold_lift_claim(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
     let holding = fixture.state_with(Gates {
-        clock: Some(hold_clock.clone()),
+        clock: Some(clock.clone()),
         ..Default::default()
     });
-    hold_for_review(&holding, &holder.tenant_id, space_scope).await?;
-    hold_clock.advance(3600);
-    let lift = lorebay_types::unix_millis(lorebay_types::Clock::now(hold_clock.as_ref()))?;
-    lorebay_core::change_space_hold(&holding, &holder.tenant_id, space_scope, None).await?;
+    let task = new_task(&holding, &fixture.agent, "Hold and lapse").await;
+    let space_scope = lorebay_core::SpaceHoldScope::Tenant;
+    hold_for_review(&holding, &fixture.person.tenant_id, space_scope).await?;
+    clock.advance(3600);
+    let lift = lorebay_types::unix_millis(lorebay_types::Clock::now(clock.as_ref()))?;
+    lorebay_core::change_space_hold(&holding, &fixture.person.tenant_id, space_scope, None).await?;
     let lapse_at = DateTime::from_timestamp_millis(lift).unwrap() + Duration::minutes(30);
     let delayed = fixture.state_with(Gates {
-        records: Some(reads.clone()),
-        clock: Some(hold_clock.clone()),
-        task_timers: Some(lorebay_core::TaskSettings {
-            claim_lease: StdDuration::from_secs(5),
-            quiet: StdDuration::from_secs(2),
-            quiet_early: StdDuration::from_secs(2),
-            ..Default::default()
-        }),
+        clock: Some(clock.clone()),
         ..Default::default()
     });
-    hold_clock.advance(1);
+    clock.advance(1);
     let claim =
         lorebay_core::read_task_by_id(&delayed, &fixture.person, task.task_id.expose(), None)
             .await?
@@ -1788,8 +1996,29 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
             .context("lifted claim")?;
     assert!(!claim.lapsed);
     assert_eq!(claim.lapses_at, lapse_at.timestamp_millis());
-    hold_clock.advance(1800);
-    let renew_at = lapse_at + Duration::seconds(1);
+    Ok(())
+}
+
+async fn lapse_flag_and_renewal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let start = DateTime::from_timestamp(1_796_000_000, 0).unwrap();
+    let clock = Arc::new(StepClock::at(start.into()));
+    let reads = super::super::helpers::Records::default();
+    let delayed = fixture.state_with(Gates {
+        records: Some(reads.clone()),
+        clock: Some(clock.clone()),
+        task_timers: Some(lorebay_core::TaskSettings {
+            claim_lease: StdDuration::from_secs(5),
+            quiet: StdDuration::from_secs(2),
+            quiet_early: StdDuration::from_secs(2),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let task = new_task(&delayed, &fixture.agent, "Lapse and renew").await;
+    let lapse_at = start + Duration::seconds(5);
+    clock.advance(1800);
+    let renew_at = start + Duration::seconds(1800);
     delayed
         .run_write(async |w| lorebay_core::change_lapsed_claims(w, None).await)
         .await?;
@@ -1826,21 +2055,6 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
             .flatten()
             .all(|fact| fact.event_kind != Some(lorebay_core::TASK_CLAIMED))
     );
-    let jobs = settlement_job_with(fixture, delayed).await?;
-    resolved_request_events(fixture, id).await?;
-    jobs.stop().await;
-    fixture
-        .state
-        .run_write(async |w| {
-            withdraw_person_request(
-                w,
-                &other,
-                PersonRequestTarget::Id(&unrelated.request.details.id),
-                None,
-            )
-            .await
-        })
-        .await?;
     Ok(())
 }
 
@@ -2114,4 +2328,239 @@ async fn withdrawn_under_resolved(fixture: &Fixture) -> anyhow::Result<()> {
             .all(|item| item.request.id != asked.request.details.id)
     );
     Ok(())
+}
+
+async fn approve_and_verify_non_party_resolution(
+    fixture: &Fixture,
+    bob: &Caller,
+    request_id: &str,
+) -> anyhow::Result<()> {
+    fixture
+        .state
+        .run_write(async |write| {
+            approve_request(
+                write,
+                &browser(bob),
+                SPACE,
+                request_id,
+                RequestApproval::default(),
+            )
+            .await
+        })
+        .await?;
+    let carol = person(fixture, "carol").await?;
+    member(fixture, "carol", SpaceRole::Viewer).await?;
+    let seen = read_person_request(&fixture.state, &carol, SPACE, request_id).await?;
+    let res = seen
+        .details
+        .resolution
+        .as_ref()
+        .context("non-party should read approval resolution")?;
+    anyhow::ensure!(res.by.is_some());
+    anyhow::ensure!(!res.outcome.is_empty());
+    Ok(())
+}
+
+async fn live_version_one_id(
+    state: &LibraryState,
+    reader: &Caller,
+    file_id: &str,
+) -> anyhow::Result<String> {
+    let at = FileAt {
+        space: SPACE,
+        file: file_id,
+    };
+    let FileDetailBody::Live(detail) = read_space_file_detail(state, reader, at, None).await?
+    else {
+        anyhow::bail!("expected live file detail");
+    };
+    detail
+        .versions
+        .iter()
+        .find_map(|version| match version {
+            FileVersion::Live { id, number: 1, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .context("expected live version 1")
+}
+
+#[tokio::test]
+async fn ask_approval_attaches_accessible_file_version() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let bob = person(fixture, "bob").await.unwrap();
+        member(fixture, "bob", SpaceRole::Contributor)
+            .await
+            .unwrap();
+        let task = fixture.task("Publish release notes").await;
+        let file = uploaded_as(
+            store,
+            (&fixture.agent, SPACE),
+            &task,
+            "release-notes.md",
+            b"# Release notes\nReady to publish.\n",
+        )
+        .await;
+        let input: AskApproval = serde_json::from_value(json!({
+            "to": bob.person_id,
+            "action": "Publish release notes page",
+            "values": [{"name": "Address", "value": "example.org/release"}],
+            "file": {"id": file.file_id}
+        }))
+        .unwrap();
+        let asked = fixture
+            .state
+            .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        let words = match asked.request.details.words.as_ref().unwrap() {
+            RequestWords::Approval(words) => words,
+            other => panic!("expected approval words, got {other:?}"),
+        };
+        let attached = words.file.as_ref().expect("approval should include file");
+        let live_v1 = live_version_one_id(&fixture.state, &bob, &file.file_id)
+            .await
+            .unwrap();
+        assert_eq!(attached.id, file.file_id);
+        assert_eq!(attached.version_number, 1);
+        assert_eq!(attached.version_id, live_v1);
+        assert_eq!(attached.name, "release-notes.md");
+        assert_eq!(attached.file_kind.as_deref(), Some("markdown"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn approval_resolution_visible_to_non_party() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let bob = person(fixture, "bob").await.unwrap();
+        member(fixture, "bob", SpaceRole::Contributor)
+            .await
+            .unwrap();
+        let input: AskApproval = serde_json::from_value(json!({
+            "to": bob.person_id,
+            "action": "Publish release notes page"
+        }))
+        .unwrap();
+        let asked = fixture
+            .state
+            .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        approve_and_verify_non_party_resolution(fixture, &bob, &asked.request.details.id)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ask_approval_rejects_file_from_other_org() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let other = other_tenant(fixture).await;
+        let other_agent = fixture.agent_named(&other, "other-agent").await;
+        let other_task = new_task(&fixture.state, &other_agent, "Other tenant notes").await;
+        let other_file = uploaded_as(
+            store,
+            (&other_agent, SPACE),
+            &other_task,
+            "secret-notes.md",
+            b"# Secret\nOwned by another organization.\n",
+        )
+        .await;
+        let input: AskApproval = serde_json::from_value(json!({
+            "to": fixture.person.person_id,
+            "action": "Publish foreign file",
+            "file": {"id": other_file.file_id}
+        }))
+        .unwrap();
+        let err = fixture
+            .state
+            .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PersonRequestError::NotFound));
+    })
+    .await;
+}
+
+async fn assert_listed_approval_omits_file(
+    denied: &LibraryState,
+    reader: &Caller,
+    request_id: &str,
+) -> anyhow::Result<()> {
+    let listed = list_person_requests(
+        denied,
+        reader,
+        SPACE,
+        page(),
+        PersonRequestFilters::new(None, None)?,
+    )
+    .await?;
+    let item = listed
+        .items
+        .iter()
+        .find(|item| item.id == request_id)
+        .context("reader can still list the request")?;
+    let Some(RequestWords::Approval(words)) = item.words.as_ref() else {
+        anyhow::bail!("expected approval words");
+    };
+    anyhow::ensure!(words.file.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn ask_approval_hides_file_when_get_file_is_denied() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let bob = person(fixture, "bob").await.unwrap();
+        member(fixture, "bob", SpaceRole::Contributor)
+            .await
+            .unwrap();
+        let task = fixture.task("Publish gated notes").await;
+        let file = uploaded_as(
+            store,
+            (&fixture.agent, SPACE),
+            &task,
+            "gated-notes.md",
+            b"# Gated\nRestricted file.\n",
+        )
+        .await;
+        let denied = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseReadTarget {
+                operation: "get_file",
+                target: file.file_id.clone(),
+                agent_only: false,
+            })),
+            ..Gates::default()
+        });
+        let input: AskApproval = serde_json::from_value(json!({
+            "to": bob.person_id,
+            "action": "Publish gated notes",
+            "file": {"id": file.file_id}
+        }))
+        .unwrap();
+        let err = denied
+            .run_write(async |write| {
+                ask_approval(write, &fixture.agent, SPACE, input.clone()).await
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PersonRequestError::NotFound));
+        let asked = fixture
+            .state
+            .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        assert_listed_approval_omits_file(&denied, &bob, &asked.request.details.id)
+            .await
+            .unwrap();
+    })
+    .await;
 }

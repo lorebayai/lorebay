@@ -1,7 +1,6 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useFormats } from "@lorebay/ui/format";
 import {
   Accordion,
   AccordionHeader,
@@ -13,14 +12,12 @@ import { Button } from "@lorebay/ui/button";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { DotValues } from "@lorebay/ui/ltr-value";
 import { QueueRow } from "@lorebay/ui/queue-row";
-import { ChoiceChip } from "@lorebay/ui/toggle-chips";
 import type { Receipt, Request } from "../../../spaces/requests/request";
 import { AskerLine } from "../../../spaces/requests/request-byline";
 import type { ReactNode, RefObject } from "react";
 import type { Activity } from "./activity";
 import { defaultInboxDisplay, type InboxDisplayChoice } from "./inbox-controls";
 import {
-  countLabel,
   isTakenBack,
   lowerInitial,
   quietOutcome,
@@ -106,7 +103,6 @@ export function WaitingList({
   receipt: (activity: Activity) => Receipt;
 }) {
   const t = useTranslations();
-  const fmt = useFormats();
   const { phone, actors, outcomes, unavailable, takenBack, errors } = view;
 
   const shownWords = new Map(
@@ -119,7 +115,7 @@ export function WaitingList({
     .filter((row) => !outcomes[row.id] && !unavailable?.[row.id])
     .map((row) => shownWords.get(row.id) ?? "");
 
-  function queueRow(row: Request, otherwise: ReactNode) {
+  function queueRow(row: Request, otherwise: ReactNode, featured = false) {
     const outcome = outcomes[row.id];
     const error = errors?.[row.id];
     const phoneLine = (phone && error && view.shortErrors?.[row.id]) || error;
@@ -130,6 +126,8 @@ export function WaitingList({
         id={row.id}
         kind={row.kind}
         variant="compact"
+        data-inbox-row=""
+        data-featured={featured || undefined}
         phone={phone}
         actor={requestActor(row, actors)}
         when={row.age}
@@ -166,10 +164,8 @@ export function WaitingList({
   function band(
     id: string,
     title: string,
-    count: ReactNode,
     children: ReactNode,
     footer?: ReactNode,
-    control?: ReactNode,
   ) {
     return (
       <AccordionItem
@@ -178,26 +174,11 @@ export function WaitingList({
         data-also={id === "also" || undefined}
         data-resolved={id === "resolved" || undefined}
       >
-        {control ? (
-          <div className={css.resolvedHeadRow}>
-            <AccordionHeader render={<h2 />}>
-              <AccordionTrigger className={css.resolvedHead}>
-                {title}
-                {count !== undefined && (
-                  <span className={css.headCount}>{count}</span>
-                )}
-              </AccordionTrigger>
-            </AccordionHeader>
-            {control}
-          </div>
-        ) : (
-          <AccordionHeader render={<h2 />}>
-            <AccordionTrigger className={css.resolvedHead}>
-              {title}
-              <span className={css.headCount}>{count}</span>
-            </AccordionTrigger>
-          </AccordionHeader>
-        )}
+        <AccordionHeader render={<h2 />}>
+          <AccordionTrigger className={css.resolvedHead}>
+            {title}
+          </AccordionTrigger>
+        </AccordionHeader>
         <AccordionPanel className={css.resolvedPanel}>
           {children}
           {footer}
@@ -206,7 +187,7 @@ export function WaitingList({
     );
   }
   const queue = (
-    <div ref={list} className={css.queueScroll}>
+    <div ref={list} className={css.queueScroll} data-waiting-list="">
       {top}
       {rows.length > 0 && (
         <div className={css.index}>
@@ -215,6 +196,10 @@ export function WaitingList({
               (row) => Boolean(row.blocking) === blocking,
             );
             if (!group.length) return null;
+            const featured =
+              phone &&
+              blocking &&
+              group.find((row) => !outcomes[row.id] && !unavailable?.[row.id]);
             return (
               <section className={css.group} key={String(blocking)}>
                 <h2 data-queue-heading>
@@ -235,6 +220,7 @@ export function WaitingList({
                       ) : (
                         <bdi>{requestActor(row, actors).name}</bdi>
                       ),
+                      featured === row,
                     ),
                   )}
                 </div>
@@ -243,6 +229,7 @@ export function WaitingList({
           })}
         </div>
       )}
+      {end}
       {(also.length > 0 ||
         resolved.length > 0 ||
         Boolean(view.onResolvedFilterChange)) && (
@@ -256,9 +243,6 @@ export function WaitingList({
             band(
               "also",
               t("web.catchUp.inbox.alsoDecide"),
-              view.head?.alsoDecide === undefined
-                ? undefined
-                : countLabel(t, fmt, view.head.alsoDecide),
               also.map((request) =>
                 queueRow(
                   request,
@@ -273,117 +257,20 @@ export function WaitingList({
               ),
               alsoEnd,
             )}
-          {(resolved.length > 0 || Boolean(view.onResolvedFilterChange)) &&
+          {((view.resolvedFilter !== "relayed" && resolved.length > 0) ||
+            Boolean(view.head?.resolved)) &&
             band(
               "resolved",
               t("web.catchUp.inbox.resolved"),
-              view.resolvedFilter === "relayed" || !view.head?.resolved
-                ? undefined
-                : t("web.catchUp.inbox.resolvedToday", {
-                    count: countLabel(t, fmt, view.head.resolved),
-                  }),
-              resolved.length === 0 ? (
-                view.resolvedFilter === "relayed" ? (
-                  <div className={css.resolvedEmptyWrap}>
-                    <p className={css.resolvedEmpty}>
-                      {orgName
-                        ? t("web.catchUp.inbox.nothingRecordedInOrg", {
-                            org: `\u2068${orgName}\u2069`,
-                          })
-                        : t("web.catchUp.inbox.nothingRecordedInYou")}
-                    </p>
-                    {hasFilters && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          view.onFiltersChange({});
-                        }}
-                      >
-                        {t("web.catchUp.inbox.clearFilter")}
-                      </Button>
-                    )}
-                  </div>
-                ) : (
-                  <p className={css.resolvedEmpty}>
-                    {t("web.catchUp.inbox.nothingResolvedToday")}
-                  </p>
-                )
+              resolved.length === 0 || view.resolvedFilter === "relayed" ? (
+                <p className={css.resolvedEmpty}>
+                  {t("web.catchUp.inbox.nothingResolvedToday")}
+                </p>
               ) : (
                 resolved.flatMap((item) => {
                   const snapshot = receipt(item);
                   const request = item.request;
-                  if (!request) {
-                    if (view.resolvedFilter !== "relayed") return [];
-                    const actor: KindActor = {
-                      name: item.actor ?? "",
-                      initial: item.actorInitial,
-                      type: item.actorType ?? "agent",
-                    };
-                    const held = isTakenBack(takenBack, item.id);
-                    const voided = item.receipt?.verb === "Taken back";
-                    const outcomeLabel =
-                      item.receipt?.verb && !voided
-                        ? item.receipt.verb
-                        : undefined;
-                    const channelLabel = item.receipt?.channel
-                      ? lowerInitial(item.receipt.channel)
-                      : undefined;
-                    const channelCode = item.receipt?.channelCode;
-                    const showActor =
-                      Boolean(item.actor) &&
-                      channelCode !== "chat_relay" &&
-                      channelCode !== "cli_relay" &&
-                      !(channelLabel && /relayed by /iu.test(channelLabel));
-                    return (
-                      <QueueRow
-                        key={item.id}
-                        id={item.id}
-                        kind={item.kind ?? "Question"}
-                        variant="compact"
-                        phone={phone}
-                        actor={actor}
-                        when={snapshot.when}
-                        minutes={item.minutes}
-                        space={
-                          item.spaceName ??
-                          (item.space
-                            ? view.spaces[item.space]?.name
-                            : undefined)
-                        }
-                        showSpace={display.space}
-                        showKind={display.kind}
-                        showAge={display.age}
-                        outcomeCue={phone && (held || voided)}
-                        words={item.title || item.text || item.object || ""}
-                        detail={
-                          held ? (
-                            t("web.catchUp.inbox.takenBack")
-                          ) : (
-                            <DotValues
-                              leads
-                              values={[
-                                voided
-                                  ? t("web.catchUp.inbox.takenBack")
-                                  : outcomeLabel,
-                                showActor ? item.actor : undefined,
-                                channelLabel,
-                              ]}
-                            />
-                          )
-                        }
-                        pressed={!phone && selected === item.id}
-                        choose={(keyboard) => {
-                          pick(item.id, "resolved", keyboard);
-                        }}
-                        onUndo={
-                          !phone && held && !view.lostReplies?.has(item.id)
-                            ? undoTakeBack(item)
-                            : undefined
-                        }
-                      />
-                    );
-                  }
+                  if (!request) return [];
                   const outcome = outcomes[item.id];
                   const knowledgeDecisions = outcome?.knowledgeDecisions;
                   return (
@@ -392,6 +279,7 @@ export function WaitingList({
                       id={item.id}
                       kind={request.kind}
                       variant="compact"
+                      data-inbox-row=""
                       phone={phone}
                       actor={requestActor(request, actors)}
                       when={snapshot.when}
@@ -450,27 +338,110 @@ export function WaitingList({
                   );
                 })
               ),
+            )}
+          {Boolean(view.onResolvedFilterChange) &&
+            band(
+              "relayed",
+              t("web.catchUp.inbox.recordedByAgents"),
+              view.resolvedFilter !== "relayed" ||
+                view.status === "loading" ? null : resolved.length === 0 ? (
+                <div className={css.resolvedEmptyWrap}>
+                  <p className={css.resolvedEmpty}>
+                    {orgName
+                      ? t("web.catchUp.inbox.nothingRecordedInOrg", {
+                          org: `\u2068${orgName}\u2069`,
+                        })
+                      : t("web.catchUp.inbox.nothingRecordedInYou")}
+                  </p>
+                  {hasFilters && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        view.onFiltersChange({});
+                      }}
+                    >
+                      {t("web.catchUp.inbox.clearFilter")}
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                resolved.flatMap((item) => {
+                  const snapshot = receipt(item);
+                  if (item.request) return [];
+                  const actor: KindActor = {
+                    name: item.actor ?? "",
+                    initial: item.actorInitial,
+                    type: item.actorType ?? "agent",
+                  };
+                  const held = isTakenBack(takenBack, item.id);
+                  const voided = item.receipt?.verb === "Taken back";
+                  const outcomeLabel =
+                    item.receipt?.verb && !voided
+                      ? item.receipt.verb
+                      : undefined;
+                  const channelLabel = item.receipt?.channel
+                    ? lowerInitial(item.receipt.channel)
+                    : undefined;
+                  const channelCode = item.receipt?.channelCode;
+                  const showActor =
+                    Boolean(item.actor) &&
+                    channelCode !== "chat_relay" &&
+                    channelCode !== "cli_relay" &&
+                    !(channelLabel && /relayed by /iu.test(channelLabel));
+                  return (
+                    <QueueRow
+                      key={item.id}
+                      id={item.id}
+                      kind={item.kind ?? "Question"}
+                      variant="compact"
+                      data-inbox-row=""
+                      phone={phone}
+                      actor={actor}
+                      when={snapshot.when}
+                      minutes={item.minutes}
+                      space={
+                        item.spaceName ??
+                        (item.space ? view.spaces[item.space]?.name : undefined)
+                      }
+                      showSpace={display.space}
+                      showKind={display.kind}
+                      showAge={display.age}
+                      outcomeCue={phone && (held || voided)}
+                      words={item.title || item.text || item.object || ""}
+                      detail={
+                        held ? (
+                          t("web.catchUp.inbox.takenBack")
+                        ) : (
+                          <DotValues
+                            leads
+                            values={[
+                              voided
+                                ? t("web.catchUp.inbox.takenBack")
+                                : outcomeLabel,
+                              showActor ? item.actor : undefined,
+                              channelLabel,
+                            ]}
+                          />
+                        )
+                      }
+                      pressed={!phone && selected === item.id}
+                      choose={(keyboard) => {
+                        pick(item.id, "resolved", keyboard);
+                      }}
+                      onUndo={
+                        !phone && held && !view.lostReplies?.has(item.id)
+                          ? undoTakeBack(item)
+                          : undefined
+                      }
+                    />
+                  );
+                })
+              ),
               view.resolvedFilter === "relayed" ? relayedEnd : undefined,
-              view.onResolvedFilterChange ? (
-                <ChoiceChip
-                  className={css.resolvedFilterChip}
-                  size={phone ? "phone" : "default"}
-                  pressed={view.resolvedFilter === "relayed"}
-                  onPressedChange={(pressed) => {
-                    if (pressed && !zones.includes("resolved"))
-                      toggle([...zones, "resolved"]);
-                    view.onResolvedFilterChange?.(
-                      pressed ? "relayed" : "recent",
-                    );
-                  }}
-                >
-                  {t("web.catchUp.inbox.recordedByAgents")}
-                </ChoiceChip>
-              ) : undefined,
             )}
         </Accordion>
       )}
-      {end}
     </div>
   );
   return (

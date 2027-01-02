@@ -49,10 +49,7 @@ export const achievementRequestFor = (
       )
     : undefined;
 
-export const hasGoalBackedWait = (goal: GoalRead) =>
-  goal.confirmation !== null &&
-  "label" in goal.confirmation &&
-  !goal.waiting.some((w) => isFull(w) && w.kind === "achievement");
+export { hasGoalBackedWait } from "../../api/goals";
 
 export const otherWaitingRequestFor = (
   goal: GoalRead,

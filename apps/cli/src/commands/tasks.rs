@@ -336,7 +336,11 @@ pub(super) async fn suggestion_named(
     .await
 }
 
-async fn task_named(store: &Store, space: Option<&str>, task: &str) -> Result<(Space, String)> {
+pub(super) async fn task_named(
+    store: &Store,
+    space: Option<&str>,
+    task: &str,
+) -> Result<(Space, String)> {
     let named = records::named(store, space, task, RecordKind::Task).await?;
     let store = &named.store;
     Space::task(store, named.space.as_deref(), &named.item).await

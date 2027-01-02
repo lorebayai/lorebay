@@ -58,6 +58,7 @@ pub struct Model {
     pub host_target_kind: Option<String>,
     pub target_version: i64,
     pub blocking: bool,
+    pub words_removed: bool,
     pub if_no_answer_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub options: Option<Json>,

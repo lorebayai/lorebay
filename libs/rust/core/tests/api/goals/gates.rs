@@ -1,16 +1,19 @@
+use crate::helpers;
 use std::sync::Arc;
 use std::time::Duration;
 
 use lorebay_core::{
-    AskApproval, AskedRequest, GoalAccept, GoalGateChanges, GoalGateEdit, GoalHealthValue,
-    GoalOffer, GoalOutlineInput, LibraryState, PersonRequest, PersonRequestError,
-    PersonRequestStatus, PersonRequestTarget, RequestApproval, RequestDecline, RequestWords,
-    SpendInput, TaskChanges, TaskGoalChange, TaskSettings, WaitingRequestFilters, accept_goal,
-    add_spend_report, approve_request, ask_approval, change_goal_gates, change_task,
-    count_waiting_requests, decline_request, get_goal_outline, list_waiting_requests,
-    not_me_request, offer_goal, read_person_request, read_pursuit,
+    ActorChannel, AskApproval, AskedRequest, CreateStepUpInput, DecisionPages, GoalAccept,
+    GoalGateChanges, GoalGateEdit, GoalHealthValue, GoalOffer, GoalOutlineInput, LibraryState,
+    PersonRequest, PersonRequestError, PersonRequestStatus, PersonRequestTarget, RequestApproval,
+    RequestDecline, RequestWords, SpendInput, StepUpTarget, TaskChanges, TaskGoalChange,
+    TaskSettings, WaitingRequestFilters, accept_goal, add_spend_report, approve_request,
+    ask_approval, change_goal_gates, change_task, count_waiting_requests, create_step_up,
+    decline_request, get_goal_outline, list_waiting_requests, not_me_request, offer_goal,
+    read_person_request, read_pursuit,
 };
 use lorebay_types::Clock;
+use uuid::Uuid;
 
 use super::*;
 use crate::catch_up::shared_channel_state;
@@ -78,15 +81,9 @@ async fn gate_names_who_decides_in_its_persons_place() {
             format!("{owner} decides in {named}'s place · {named} became a Viewer of {space}"),
         )
         .await;
-        remove_space_member(
-            &f.state,
-            &f.person,
-            SPACE,
-            "morgan",
-            RemovalConfirmation::Confirmed,
-        )
-        .await
-        .unwrap();
+        helpers::remove_space_member_confirmed(&f.state, &f.person, SPACE, "morgan")
+            .await
+            .unwrap();
         assert_gate_in_place(
             f,
             format!("{owner} decides in {named}'s place · {named} left {space}"),
@@ -114,15 +111,9 @@ async fn assert_gate_in_place(f: &Fixture, words: String) {
 async fn ask_under_gate_whose_person_left_waits_on_the_reads_decider() {
     databases(async |f| {
         setup(f).await;
-        remove_space_member(
-            &f.state,
-            &f.person,
-            SPACE,
-            "morgan",
-            RemovalConfirmation::Confirmed,
-        )
-        .await
-        .unwrap();
+        helpers::remove_space_member_confirmed(&f.state, &f.person, SPACE, "morgan")
+            .await
+            .unwrap();
         let read = serde_json::to_value(goal(f).await).unwrap();
         let deciding = &read["terms"]["gates"][0]["in_place"]["by"]["id"];
         assert_eq!(deciding, &read["owner"]["id"]);
@@ -213,7 +204,41 @@ async fn approve_request_under_gate_opens_only_that_request() {
         let second = ask(f, json!({"goal":"G-1", "gate":"1", "action":"Send November print order"})).await.unwrap();
         let other = ask(f, json!({"goal":"G-1", "gate":"2", "action":"Publish launch announcement"})).await.unwrap();
         let key = first.request.details.key.as_deref().unwrap();
-        f.state.run_write(async |write| approve_request(write, &browser(&decider), SPACE, key, RequestApproval::default()).await).await.unwrap();
+        let state = f.state_with(Gates {
+            decision_pages: DecisionPages {
+                step_up: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let browser_decider = Caller {
+            channel: Some(ActorChannel::Web),
+            person_sign_in_id: Some(Uuid::now_v7().to_string()),
+            ..decider.clone()
+        };
+        let request_id = Uuid::parse_str(&first.request.details.id).unwrap();
+        state
+            .run_write(async |write| {
+                create_step_up(
+                    write,
+                    &browser_decider,
+                    CreateStepUpInput::builder()
+                        .request_id(request_id)
+                        .goal_id(None)
+                        .target(StepUpTarget::Approval)
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        state
+            .run_write(async |write| {
+                approve_request(write, &browser_decider, SPACE, key, RequestApproval::default())
+                    .await
+            })
+            .await
+            .unwrap();
         assert_eq!(read(f, key).await.details.status, PersonRequestStatus::Resolved);
         for asked in [&second, &other] {
             assert_eq!(read(f, asked.request.details.key.as_deref().unwrap()).await.details.status, PersonRequestStatus::Pending);
@@ -428,6 +453,7 @@ async fn change_goal_gates_refreshes_goal_health_after_staling_gate_ask() {
         assert_eq!(before_ask.spend.coverage, Some(false));
         assert_ne!(before_ask.health.health, Some(GoalHealthValue::AtRisk));
         ask_gate_with_task(&state, &worker, &task).await;
+        super::assert_list_waiting(&state, &f.person, "G-1").await;
         let waiting = get_goal(&state, &f.person, SPACE, "G-1", None)
             .await
             .unwrap()
@@ -752,6 +778,7 @@ async fn expired_held_not_me_projects_fallback_gate_approval_for_current_goal_ow
             waiting[0].expect_full().waits_on.id.to_string(),
             priya.person_id
         );
+        super::assert_list_waiting(&f.state, &f.person, "G-1").await;
         assert_eq!(
             count_waiting_requests(&f.state, &priya)
                 .await

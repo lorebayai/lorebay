@@ -5,12 +5,16 @@ import {
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ComponentProps } from "react";
 import { action } from "storybook/actions";
+import { expect, within } from "storybook/test";
 import {
   authenticatorCodeRule,
+  codeSetup,
+  previewCode,
   previewFirstCodes,
   setupData,
 } from "../../../../sample/account";
 import { AuthenticatorSetupView } from "../sign-in-and-security/security-dialogs";
+import { scaleStoryRootText } from "../../../../sample/story-appearance";
 import {
   SaveBackupCodesView,
   SecondStepView,
@@ -218,10 +222,7 @@ export const SetUpAgainRefused: Story = {
   ),
 };
 
-const setup = {
-  ...setupData,
-  authenticatorHref: `otpauth://totp/Lorebay:elena?secret=${setupData.key}&issuer=Lorebay`,
-};
+const setup = setupData;
 const keyOnly = {
   setup: { ...setup, qrPayload: undefined, authenticatorHref: undefined },
 };
@@ -239,7 +240,6 @@ function setUpStory(
         setup={setup}
         controls={controls}
         backHref={signIn}
-        onQrOpenChange={action("Show the QR code")}
         onClose={action("Close")}
         onVerify={action("Verify")}
         {...props}
@@ -257,8 +257,8 @@ export const NewAuthenticatorPhone: Story = {
   name: "New authenticator on a phone",
 };
 export const NewAuthenticatorQrPhone: Story = {
-  ...setUpStory(true, { setup: { ...setup, qrOpen: true } }),
-  name: "New authenticator, the QR code open on a phone",
+  ...setUpStory(true, { setup: { ...setup, initialManual: true } }),
+  name: "New authenticator, the key open on a phone",
 };
 export const NewAuthenticatorKeyOnly: Story = {
   ...setUpStory(false, keyOnly),
@@ -270,19 +270,26 @@ export const NewAuthenticatorKeyOnlyPhone: Story = {
 };
 export const NewAuthenticatorRefused: Story = {
   ...setUpStory(false, {
-    notice: {
-      message: "That code didn’t work. Enter the newest code from your app.",
-    },
+    setup: { ...codeSetup, verification: { status: "wrong" } },
   }),
   name: "New authenticator, wrong code",
 };
-export const NewAuthenticatorEmptyPhone: Story = {
+export const NewAuthenticatorRefusedPhone: Story = {
   ...setUpStory(true, {
-    setup: {
-      ...setup,
-      verification: { status: "wrong", value: "", message: "Enter a code." },
-    },
+    setup: { ...codeSetup, verification: { status: "wrong" } },
   }),
+  name: "New authenticator, wrong code on a phone",
+};
+
+export const NewAuthenticatorCode: Story = {
+  ...setUpStory(false, {
+    setup: { ...codeSetup, verification: { value: previewCode.slice(0, 4) } },
+  }),
+  name: "New authenticator, code entered",
+};
+
+export const NewAuthenticatorEmptyPhone: Story = {
+  ...setUpStory(true, { setup: codeSetup }),
   name: "New authenticator, no code typed on a phone",
 };
 
@@ -308,4 +315,49 @@ export const SaveBackupCodesWithoutScript: Story = {
       nextHref="#home"
     />
   ),
+};
+
+export const SaveBackupCodesWithoutScriptAtDoubleText: Story = {
+  ...SaveBackupCodesWithoutScript,
+  name: "Save backup codes without script on a phone at 200 percent text size",
+  globals: phoneGlobals,
+  beforeEach: () => scaleStoryRootText(2),
+};
+
+export const NewAuthenticatorNoScript: Story = {
+  ...setUpStory(false, { native: true }),
+  name: "New authenticator without script",
+};
+
+export const NewAuthenticatorLocked: Story = {
+  ...setUpStory(false, {
+    setup: {
+      ...codeSetup,
+      verification: { status: "locked", retryTime: "Jan 2, 12:01 AM" },
+    },
+  }),
+  name: "New authenticator locked",
+};
+
+export const NewAuthenticatorLockWithoutTime: Story = {
+  ...setUpStory(true, {
+    setup: { ...codeSetup, verification: { status: "locked" } },
+  }),
+  name: "New authenticator locked without a time",
+};
+
+export const LockedWithoutTime: Story = {
+  ...story("locked-no-time"),
+  name: "Locked without a retry time",
+};
+
+export const NewAuthenticatorUnlocked: Story = {
+  ...story("setup-unlocked"),
+  name: "New authenticator after its lock expires",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    const code = await page.findByLabelText("Code from your authenticator app");
+    await expect(code).toHaveValue("");
+    await expect(code).toHaveFocus();
+  },
 };

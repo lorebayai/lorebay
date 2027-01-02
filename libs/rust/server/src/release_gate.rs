@@ -13,7 +13,7 @@ use lorebay_core::{
     TRIM_SURFACE, entry_comment_address,
 };
 use lorebay_database::is_database_timeout;
-use lorebay_http::{ProblemResponse, feature_unsupported};
+use lorebay_http::{ProblemResponse, feature_unsupported, record_server_error};
 use lorebay_mcp::McpState;
 use lorebay_types::{Released, Surface};
 use lorebay_web_api::WebApiError;
@@ -323,10 +323,11 @@ fn verification_refusal(error: anyhow::Error) -> Response {
         Ok(other) => anyhow::Error::from(other),
         Err(error) => error,
     };
-    tracing::error!(%error, "release gate caller resolution failed");
     let refusal = if is_database_timeout(error.as_ref()) {
+        tracing::warn!(%error, "release gate caller resolution timed out");
         WebApiError::Timeout
     } else {
+        record_server_error("release gate caller resolution", error);
         WebApiError::Internal
     };
     refusal.into_response()

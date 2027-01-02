@@ -30,6 +30,8 @@ for (const phone of [false, true]) {
             page,
             origin,
           }) => {
+            if (story.shortPhone)
+              await page.setViewportSize({ width: 390, height: 667 });
             await checkStory(browser, page, origin, story, theme, direction);
           });
         }

@@ -112,6 +112,12 @@ Stories in Storybook
 - Add people, a member found
 - Add people, a member found on a phone
 
+## Leaving as the only owner
+
+The box asks the reader to give the space a new owner before leaving. Close
+returns to Members. Choose an owner opens the People list so the reader can
+select a person. On a phone the question appears in a bottom sheet.
+
 ## Members on a phone
 
 ```

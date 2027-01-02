@@ -5,6 +5,7 @@ import { SettingsStorySection } from "./settings";
 
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { settingsCompactViewport } from "../shell/settings-frame";
+import { useSecondStepLock } from "../views/account/accounts/use-second-step-lock";
 
 import {
   storyAppearance,
@@ -27,6 +28,7 @@ import {
 } from "../views/account/accounts/appearance/appearance-view";
 import { DeletedAccountView } from "../views/account/accounts/sign-in/deleted-account-view";
 import {
+  SaveBackupCodesView,
   SecondStepView,
   type SecondStepViewProps,
 } from "../views/account/accounts/sign-in/second-step-view";
@@ -69,10 +71,12 @@ import {
   accountTerminals,
   appearanceFor,
   browsersFor,
+  expiredSetup,
   initialSecurityDialogs,
   lockedAuthenticator,
   longAccountEmail,
   previewCode,
+  previewWrongCode,
   previewBackup,
   previewFirstCodes,
   previewRotatedCodes,
@@ -131,6 +135,37 @@ export function AccountStoryPhone({ children }: { children: ReactNode }) {
   return (
     <div className={styles.phoneCanvas}>
       <div className={styles.phone}>{children}</div>
+    </div>
+  );
+}
+
+export function AccountStoryNumberKeys() {
+  const keyboard = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    const element = keyboard.current;
+    if (!viewport || !element) return;
+    const height = Object.getOwnPropertyDescriptor(viewport, "height");
+    Object.defineProperty(viewport, "height", {
+      configurable: true,
+      get: () => window.innerHeight - element.offsetHeight,
+    });
+    const resize = () => viewport.dispatchEvent(new Event("resize"));
+    const frame = requestAnimationFrame(resize);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (height) Object.defineProperty(viewport, "height", height);
+      else Reflect.deleteProperty(viewport, "height");
+      resize();
+    };
+  }, []);
+  return (
+    <div className={styles.numberKeys} ref={keyboard} aria-hidden="true">
+      {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫"].map(
+        (key) => (
+          <kbd key={key}>{key}</kbd>
+        ),
+      )}
     </div>
   );
 }
@@ -443,6 +478,8 @@ function initialSecondStep(state: string): SecondStepViewProps["verification"] {
     case "wrong-code":
     case "invalid-backup":
       return { kind: "wrong" };
+    case "locked-no-time":
+      return { kind: "locked" };
     case "locked":
       return { kind: "locked", retryTime: "2:45 PM" };
     case "lost-phone":
@@ -461,8 +498,20 @@ export function SecondStepStory({ state }: Args) {
   const [verification, setVerification] = useState(() =>
     initialSecondStep(state),
   );
-  const [recovery, setRecovery] = useState(false);
-  const [setup, setSetup] = useState(setupData);
+  const [recovery, setRecovery] = useState(state === "setup-unlocked");
+  const [receipt, setReceipt] = useState(false);
+  const [setup, setSetup] = useState(
+    state === "setup-unlocked" ? expiredSetup : setupData,
+  );
+  const lock =
+    setup.verification?.status === "locked" ? setup.verification : undefined;
+  useSecondStepLock(lock?.retryAt, lock, (expired) => {
+    setSetup((current) =>
+      current.verification === expired
+        ? { ...current, verification: undefined }
+        : current,
+    );
+  });
   const [destination, setDestination] = useState<string>();
   const attempts = useRef(verification.kind === "wrong" ? 1 : 0);
   const href =
@@ -480,30 +529,35 @@ export function SecondStepStory({ state }: Args) {
         }}
       />
     );
+  if (receipt)
+    return (
+      <SaveBackupCodesView
+        codes={previewFirstCodes}
+        nextHref={href}
+        onContinue={() => {
+          setDestination(href);
+        }}
+      />
+    );
   if (recovery) {
     return (
       <AuthenticatorSetupView
         setup={setup}
         phone={phone}
         recovery
+        backHref={accountLinks.signIn}
         onClose={() => {
           setDestination(accountLinks.signIn);
         }}
-        onQrOpenChange={(qrOpen) => {
-          setSetup((current) => ({ ...current, qrOpen }));
-        }}
         onVerify={(code) => {
-          if (code === previewCode) setDestination(href);
-          else
+          if (code === previewCode) setReceipt(true);
+          else {
+            const attempt = ++attempts.current;
             setSetup((current) => ({
               ...current,
-              verification: {
-                value: code,
-                status: "wrong",
-                message:
-                  "That code didn't work. Enter the newest code from your app.",
-              },
+              verification: { status: "wrong", attempt },
             }));
+          }
         }}
       />
     );
@@ -519,7 +573,7 @@ export function SecondStepStory({ state }: Args) {
       }
       initialCode={
         state === "wrong-code"
-          ? "173902"
+          ? previewWrongCode
           : state === "invalid-backup"
             ? "demo-oops"
             : state === "verifying"
@@ -569,11 +623,20 @@ export function SecondStepStory({ state }: Args) {
 
 function verificationFeedback(code: string, tries: number): CodeFeedback {
   return tries >= 6
-    ? { value: code, status: "locked", message: lockedAuthenticator }
-    : { value: code, status: "wrong", message: wrongAuthenticator };
+    ? {
+        status: "locked",
+        retryTime: "9:58 AM",
+        message: lockedAuthenticator,
+        attempt: tries,
+      }
+    : {
+        value: code,
+        status: "wrong",
+        message: wrongAuthenticator,
+        attempt: tries,
+      };
 }
-const recoveredFeedback =
-  "Authenticator set up. A security email is on its way.";
+const recoveredFeedback = "Authenticator set up.";
 
 export function SecurityStory({
   state,
@@ -632,11 +695,17 @@ export function SecurityStory({
     browsersFor(state),
   );
   const browsers = security?.browsers ?? localBrowsers;
-  const [localAuthenticator, setAuthenticator] = useState(() => {
+  const [localAuthenticator, setAuthenticator] = useState<
+    Parameters<typeof SecurityView>[0]["authenticator"]
+  >(() => {
+    if (state === "setup-complete")
+      return { since: "Jan 1", backupCodesLeft: 10 };
     if (
       state === "recovered" ||
       state === "recovered-last" ||
       state === "backup-codes" ||
+      state === "setup-done" ||
+      state === "replacement-codes" ||
       state === "backup-continuity"
     )
       return {
@@ -651,6 +720,7 @@ export function SecurityStory({
         "remove-required",
         "new-codes",
         "fresh-sign-in",
+        "fresh-locked",
       ].includes(state)
     )
       return { since: "Nov 19", backupCodesLeft: 8 };
@@ -679,20 +749,40 @@ export function SecurityStory({
         provider: accountProviders.google,
         change: "unlink",
       });
+    if (state === "fresh-locked")
+      return {
+        ...fresh({ kind: "setup" }),
+        step: "code",
+        verification: verificationFeedback(previewCode, 6),
+      };
     if (state === "session-ended") return fresh({ kind: "setup" });
     return initialSecurityDialogs[
       state === "backup-continuity" ? "backup-codes" : state
     ];
   });
+  const setupLock =
+    dialog?.kind === "setup" && dialog.setup.verification?.status === "locked"
+      ? dialog.setup.verification
+      : undefined;
+  useSecondStepLock(setupLock?.retryAt, setupLock, (expired) => {
+    setDialog((current) =>
+      current?.kind === "setup" && current.setup.verification === expired
+        ? { ...current, setup: { ...current.setup, verification: undefined } }
+        : current,
+    );
+  });
   const [recovery, setRecovery] = useState(
     state === "recover" || state === "recover-last",
   );
+  const [recoveryReceipt, setRecoveryReceipt] = useState(false);
   const [setup, setSetup] = useState(setupData);
   const tries = useRef(
     state === "wrong-code" ? 1 : state === "locked-code" ? 6 : 0,
   );
 
-  function fresh(change: SecurityChange): SecurityDialog {
+  function fresh(
+    change: SecurityChange,
+  ): Extract<SecurityDialog, { kind: "fresh" }> {
     let summary: string;
     switch (change.kind) {
       case "setup":
@@ -803,6 +893,21 @@ export function SecurityStory({
         }
         switch (action.kind) {
           case "setup":
+            if (
+              dialog.kind === "setup" &&
+              dialog.setup.backupCodesOffered === false
+            ) {
+              updateAuthenticator(
+                () => ({
+                  since: "today",
+                  backupCodesLeft: 0,
+                  backupCodesOffered: false,
+                }),
+                true,
+              );
+              setDialog({ kind: "setup-done" });
+              return;
+            }
             updateAuthenticator(
               () => ({ since: "today", backupCodesLeft: 10 }),
               true,
@@ -843,8 +948,14 @@ export function SecurityStory({
         return;
       }
       case "backup-saved":
-        if (dialog.kind === "backup" && dialog.codes.id === action.id)
-          finish("A security email is on its way.");
+        if (dialog.kind === "backup" && dialog.codes.id === action.id) {
+          if (dialog.stage === "authenticator-setup")
+            setDialog({ kind: "setup-done" });
+          else finish("A security email is on its way.");
+        }
+        return;
+      case "setup-done":
+        setDialog(undefined);
         return;
       case "sign-out":
         if (reader && session) session.account.signOutOtherSessions(reader);
@@ -987,6 +1098,17 @@ export function SecurityStory({
     return (
       <SettingsStoryDestination href={destination} onBack={clearDestination} />
     );
+  if (recoveryReceipt)
+    return (
+      <SaveBackupCodesView
+        codes={previewFirstCodes}
+        nextHref={accountLinks.home}
+        onContinue={() => {
+          setRecoveryReceipt(false);
+          frame.onNavigate(accountLinks.home);
+        }}
+      />
+    );
   if (recovery) {
     return (
       <AuthenticatorSetupView
@@ -996,12 +1118,11 @@ export function SecurityStory({
         onClose={() => {
           frame.onNavigate(accountLinks.signIn);
         }}
-        onQrOpenChange={(qrOpen) => {
-          setSetup((value) => ({ ...value, qrOpen }));
-        }}
+        backHref={accountLinks.signIn}
         onVerify={(code) => {
           if (code === previewCode) {
             setRecovery(false);
+            setRecoveryReceipt(true);
             updateAuthenticator(
               () => ({
                 since: "today",
@@ -1076,13 +1197,6 @@ export function SecurityStory({
             setDialog(undefined);
           }}
           onSubmit={submit}
-          onQrOpenChange={(qrOpen) => {
-            setDialog((value) =>
-              value?.kind === "setup"
-                ? { ...value, setup: { ...value.setup, qrOpen } }
-                : value,
-            );
-          }}
         />
       )}
     </SettingsStorySection>

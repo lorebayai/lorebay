@@ -126,6 +126,17 @@ const words = z.intersection(
       action: z.string(),
       values: z.array(z.object({ name: z.string(), value: z.string() })),
       gate: z.string().optional(),
+      gate_wording: z.string().optional(),
+      file: z
+        .object({
+          id,
+          version_id: id,
+          version_number: z.number().int().positive(),
+          name: z.string(),
+          size_bytes: z.number().int().nonnegative().optional(),
+          file_kind: z.string().optional(),
+        })
+        .optional(),
       preview: maybePreview.optional(),
       server_worded: z.boolean().optional(),
       server_acted: z.boolean().optional(),
@@ -868,14 +879,32 @@ export const createStepUp = {
       decision: z.literal("confirm"),
       password: z.string().min(1).optional(),
     }),
+    z.object({
+      namespace: z.string().min(1),
+      space: z.string().min(1),
+      goal: z.string().min(1),
+      decision: z.literal("confirm"),
+      password: z.string().min(1).optional(),
+    }),
+    z.object({
+      namespace: z.string().min(1),
+      request: z.string().min(1),
+      decision: z.literal("approve"),
+      password: z.string().min(1).optional(),
+    }),
   ]),
-  answer: z.object({
-    outcome: z.literal("done"),
-    id: z.string(),
-    decision: z.string(),
-    request: z.string(),
-    expires_at: z.iso.datetime({ offset: true }),
-  }),
+  answer: z
+    .object({
+      outcome: z.literal("done"),
+      id: z.string(),
+      decision: z.string(),
+      request: z.string().optional(),
+      goal: z.string().optional(),
+      expires_at: z.iso.datetime({ offset: true }),
+    })
+    .refine(
+      ({ request, goal }) => (request === undefined) !== (goal === undefined),
+    ),
   surface: "step_up",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

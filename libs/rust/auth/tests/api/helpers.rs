@@ -25,13 +25,14 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_auth::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
     AgentSignInTimers, AgentsConfig, AuthState, Config, DatabaseAccounts, EmailChange,
-    EmailChangeReason, EndedCounts, FlowMode, HistoryConfig, Identity, MCP_SURFACE, NewAccount,
-    OrgTenant, OutsideIdentity, PasswordChangeReason, PeopleSource, SecondStep, Settings,
-    SignInConfig, TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
-    WaysToSignIn, add_identity_route, caller_resolver, cli_sign_in_routes, consent_decision_route,
-    consent_request_routes, default_account_store, default_sign_up_policy, jobs, link_routes,
-    list_identities_route, oauth_routes, password_route, profile_routes, remove_identity_route,
-    routes, session_routes, state as auth_state, token_verifier,
+    EmailChangeAddress, EmailChangeReason, EndedCounts, FlowMode, HistoryConfig, Identity,
+    MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, PasswordChangeReason, PeopleSource,
+    SecondStep, Settings, SignInConfig, TokenVerifier, UsersFileAccountMap, UsersFileAccounts,
+    Verified, WEB_API_SURFACE, WaysToSignIn, add_identity_route, caller_resolver,
+    cli_sign_in_routes, consent_decision_route, consent_request_routes, default_account_store,
+    default_sign_up_policy, jobs, link_routes, list_identities_route, oauth_routes, password_route,
+    profile_routes, remove_identity_route, routes, session_routes, state as auth_state,
+    token_verifier,
 };
 use lorebay_config::Checks;
 use lorebay_core::{
@@ -39,10 +40,10 @@ use lorebay_core::{
     CliSignInEndReason, DatabaseTransactions, Entitlements, EventLog, EventWake, IneligibleReason,
     LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord,
     PERSONAL_SPACES_SURFACE, Person, PersonalContextAccess, PersonalContextJournal, RecordRef,
-    Refs, RequestKinds, SHORT_LINKS_SURFACE, Tenant, TenantDetails, TenantKind, TenantSlug,
-    WriteOperation, WriteRecord, WriteScope, change_space_member_role_in, create_tenant,
-    delete_tenant, people_in_tenant, personal_context_purge_function, resolve_tenant,
-    tenants_by_id,
+    Refs, RemovalConfirmation, RequestKinds, SHORT_LINKS_SURFACE, Space, SpaceError, Tenant,
+    TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteRecord, WriteScope, archive_space,
+    change_space_member_role_in, create_tenant, delete_tenant, leave_space, people_in_tenant,
+    personal_context_purge_function, remove_space_member, resolve_tenant, tenants_by_id,
 };
 use lorebay_core::{SpaceMember, SpaceMemberError, SpaceRole};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
@@ -53,7 +54,7 @@ use lorebay_http::{
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
-use lorebay_messages::{Catalogs, Locale, Message, Value as MessageValue};
+use lorebay_messages::{Catalogs, Locale, Value as MessageValue};
 use lorebay_problem::ExitCodes;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig, ErasureRecord,
@@ -63,6 +64,7 @@ use lorebay_storage::{
 };
 use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate, sqlite};
 use lorebay_testkit::fixture_password_hash;
+pub(super) use lorebay_testkit::{PKCE_CHALLENGE, PKCE_VERIFIER, verbatim};
 use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Secret, Surface};
 use sea_orm::sea_query::{
     Alias, Asterisk, Cond, Expr, ExprTrait, Func, LockBehavior, LockType, Query,
@@ -83,10 +85,8 @@ use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
 use uuid::{NoContext, Timestamp, Uuid};
 
-pub(super) const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 pub(super) const UNVERIFIED: PersonalContextAccess =
     PersonalContextAccess::Ineligible(IneligibleReason::Unverified);
-pub(super) const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 pub(super) const OAUTH_REDIRECT: &str = "http://127.0.0.1:49152/callback";
 pub(super) const MAX_RESPONSE_BODY_BYTES: usize = 65_536;
 
@@ -178,6 +178,10 @@ pub(super) struct RecordingAccountStore {
     #[builder(default = Arc::default())]
     email_changes: Arc<Mutex<Vec<RecordedEmailChange>>>,
     #[builder(default = Arc::default())]
+    email_change_confirmation_reads: Arc<Mutex<Vec<bool>>>,
+    #[builder(default = Arc::default())]
+    email_change_confirmed: Arc<Mutex<Option<Vec<EmailChangeAddress>>>>,
+    #[builder(default = Arc::default())]
     email_change_hold: Arc<Mutex<CallHold>>,
     #[builder(default = Arc::default())]
     email_change_limit: Arc<Mutex<Option<(Duration, ApiTime)>>>,
@@ -231,6 +235,9 @@ pub(super) struct AuthHarness {
     /// The `sign_in` keys the next `configure` builds from.
     #[builder(default = SignInConfig::default())]
     pub sign_in: SignInConfig,
+    /// Whether `configure` turns `decision_pages.step_up` on.
+    #[builder(default = false)]
+    pub step_up: bool,
 }
 
 // Stateful one-shot commit gate shared via Arc; Clone/TypedBuilder would split synchronization state.
@@ -417,6 +424,27 @@ impl RecordingAccountStore {
             .clone()
     }
 
+    pub fn email_change_confirmation_reads(&self) -> Vec<bool> {
+        self.email_change_confirmation_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set_email_change_confirmed(&self, confirmed: Vec<EmailChangeAddress>) {
+        *self
+            .email_change_confirmed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(confirmed);
+    }
+
+    pub fn set_email_change_mode(&self, mode: FlowMode) {
+        *self
+            .email_change_mode
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(mode);
+    }
+
     pub fn password_changes(&self) -> Vec<IdempotencyKey> {
         self.password_changes
             .lock()
@@ -541,6 +569,28 @@ impl AccountStore for RecordingAccountStore {
             }
             Ok(())
         })
+    }
+
+    fn email_change_confirmed<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account_id: &'a str,
+        new_address: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<EmailChangeAddress>>> {
+        self.email_change_confirmation_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(credential.is_some());
+        if let Some(confirmed) = self
+            .email_change_confirmed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return Box::pin(ready(Ok(confirmed)));
+        }
+        self.inner
+            .email_change_confirmed(credential, account_id, new_address)
     }
 
     fn end_other_sessions<'a>(
@@ -766,7 +816,7 @@ impl AuthHarness {
             records.clone(),
             hold.clone(),
             Vec::new(),
-            &parts,
+            (&parts, false),
         )?);
         parts.insert(default_sign_up_policy(&config));
         Ok(Self::builder()
@@ -858,6 +908,8 @@ impl AuthHarness {
                 personal_context_erasure: Some(auth_personal_context_erasure(&self.parts)?),
                 account_store: self.parts.get::<Arc<dyn AccountStore>>(),
                 people_source: Some(state.people_source),
+                released: Some(state.library.settings().released.clone()),
+                step_up: state.library.settings().decision_pages.step_up,
                 settings: Some(state.settings.clone()),
                 ..Default::default()
             },
@@ -920,6 +972,7 @@ impl AuthHarness {
                 policy: Some(policy),
                 request_kinds: Some(request_kinds),
                 released: Some(state.library.settings().released.clone()),
+                step_up: state.library.settings().decision_pages.step_up,
                 ..Default::default()
             },
         )
@@ -1000,7 +1053,7 @@ impl AuthHarness {
             self.records.clone(),
             self.hold.clone(),
             consumers,
-            parts,
+            (parts, self.step_up),
         )?);
         self.state = auth_state(parts)?;
         Ok(())
@@ -1251,10 +1304,6 @@ impl AuthHarness {
         Ok(id)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "existing account erasure privacy check includes retained org and purged Personal agent scope"
-    )]
     pub async fn count_account_rows(
         &self,
         account_id: Uuid,
@@ -1264,94 +1313,40 @@ impl AuthHarness {
     ) -> Result<i64> {
         let conn = self.state.database.connection();
         let mut total = 0_i64;
-        for (table, column) in [
-            ("account", "id"),
-            ("account_identity", "account_id"),
-            ("account_person", "account_id"),
-            ("account_change", "account_id"),
-            ("session", "account_id"),
-            ("device", "account_id"),
-            ("person_sign_in", "account_id"),
-            ("oauth_code", "account_id"),
-            ("device_sign_in_request", "account_id"),
-            ("hand_off", "account_id"),
-        ] {
-            total += count_where(
-                conn,
-                table,
-                Cond::all().add(Expr::col(Alias::new(column)).eq(account_id)),
-            )
-            .await?;
+        let eq = |col: &str, val: Uuid| Cond::all().add(Expr::col(Alias::new(col)).eq(val));
+        for &(table, column) in ACCOUNT_ID_TABLES {
+            total += count_where(conn, table, eq(column, account_id)).await?;
         }
-        total += count_where(
-            conn,
-            "agent_sign_in",
-            Cond::all()
-                .add(Expr::col(Alias::new("account_id")).eq(account_id))
-                .add(
-                    Cond::any()
-                        .add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id))
-                        .add(Expr::col(Alias::new("ended_at")).is_null()),
-                ),
-        )
-        .await?;
-        total += count_where(
-            conn,
-            "agent",
-            Cond::all().add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id)),
-        )
-        .await?;
-        total += count_where(
-            conn,
-            "agent_departure_notice",
-            Cond::all().add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id)),
-        )
-        .await?;
-        for table in [
-            "agent_arrival_ack",
-            "agent_arrival",
-            "agent_arrival_counter",
-        ] {
-            total += count_where(
-                conn,
-                table,
-                Cond::all().add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id)),
-            )
-            .await?;
+        for &table in PERSONAL_TENANT_TABLES {
+            total += count_where(conn, table, eq("tenant_id", personal_tenant_id)).await?;
         }
-        total += count_where(
-            conn,
-            "account_deletion",
-            Cond::all()
-                .add(Expr::col(Alias::new("issuer")).eq(issuer))
-                .add(Expr::col(Alias::new("subject")).eq(subject)),
-        )
-        .await?;
-        total += count_where(
-            conn,
-            "refresh_token_history",
+        let agent_sign_in = eq("account_id", account_id).add(
             Cond::any()
-                .add(Expr::col(Alias::new("session_id")).eq(session_id))
-                .add(
-                    Expr::col(Alias::new("person_sign_in_id")).in_subquery(
-                        Query::select()
-                            .column(Alias::new("id"))
-                            .from(Alias::new("person_sign_in"))
-                            .and_where(Expr::col(Alias::new("account_id")).eq(account_id))
-                            .to_owned(),
-                    ),
-                )
-                .add(
-                    Expr::col(Alias::new("agent_sign_in_id")).in_subquery(
-                        Query::select()
-                            .column(Alias::new("id"))
-                            .from(Alias::new("agent_sign_in"))
-                            .and_where(Expr::col(Alias::new("account_id")).eq(account_id))
-                            .to_owned(),
-                    ),
-                ),
-        )
-        .await?;
+                .add(eq("tenant_id", personal_tenant_id))
+                .add(Expr::col(Alias::new("ended_at")).is_null()),
+        );
+        total += count_where(conn, "agent_sign_in", agent_sign_in).await?;
+        let deletion = Cond::all()
+            .add(Expr::col(Alias::new("issuer")).eq(issuer))
+            .add(Expr::col(Alias::new("subject")).eq(subject));
+        total += count_where(conn, "account_deletion", deletion).await?;
+        let sign_in_ids = |table: &str| {
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new(table))
+                .and_where(Expr::col(Alias::new("account_id")).eq(account_id))
+                .to_owned()
+        };
+        let history = Cond::any()
+            .add(Expr::col(Alias::new("session_id")).eq(session_id))
+            .add(
+                Expr::col(Alias::new("person_sign_in_id"))
+                    .in_subquery(sign_in_ids("person_sign_in")),
+            )
+            .add(
+                Expr::col(Alias::new("agent_sign_in_id")).in_subquery(sign_in_ids("agent_sign_in")),
+            );
+        total += count_where(conn, "refresh_token_history", history).await?;
         Ok(total)
     }
 }
@@ -1491,12 +1486,6 @@ async fn migrate_schema(url: &str) -> Result<()> {
     admin.close().await?;
     migrated?;
     Ok(())
-}
-
-/// Test fixture text that reads the same in every language.
-pub(crate) fn verbatim(text: impl Into<String>) -> Message {
-    #[expect(clippy::disallowed_methods, reason = "test fixture text")]
-    Message::verbatim(text.into())
 }
 
 #[expect(
@@ -1998,8 +1987,16 @@ pub(super) async fn response_json(response: Response, expected: StatusCode) -> R
 }
 
 pub(super) async fn cli_sign_in(state: &AuthState, username: &str) -> Result<Value> {
+    cli_sign_in_named(state, username, None).await
+}
+
+pub(super) async fn cli_sign_in_named(
+    state: &AuthState,
+    username: &str,
+    name: Option<&str>,
+) -> Result<Value> {
     let session = create_browser_session(state, username).await?;
-    let code = approved_device_code(state, token(&session)?, None).await?;
+    let code = approve_device_code(state, token(&session)?, None, name).await?;
     let tokens = response_json(
         auth_request(
             state,
@@ -2240,10 +2237,21 @@ pub(super) async fn join_agent_setup(
 }
 
 pub(super) async fn pending_device_code(state: &AuthState) -> Result<(String, String)> {
+    pending_named_device_code(state, None).await
+}
+
+async fn pending_named_device_code(
+    state: &AuthState,
+    name: Option<&str>,
+) -> Result<(String, String)> {
+    let mut form = json!({ "client_id": "lorebay-cli" });
+    if let Some(name) = name {
+        form["device_name"] = json!(name);
+    }
     let codes = auth_json(
         state,
         (Method::POST, "/oauth/device"),
-        json!({ "client_id": "lorebay-cli" }),
+        form,
         None,
         StatusCode::OK,
     )
@@ -2261,7 +2269,16 @@ pub(super) async fn approved_device_code(
     bearer: &str,
     cli: Option<&str>,
 ) -> Result<String> {
-    let (path, device_code) = pending_device_code(state).await?;
+    approve_device_code(state, bearer, cli, None).await
+}
+
+async fn approve_device_code(
+    state: &AuthState,
+    bearer: &str,
+    cli: Option<&str>,
+    name: Option<&str>,
+) -> Result<String> {
+    let (path, device_code) = pending_named_device_code(state, name).await?;
     let details = response_json(
         auth_request(state, Method::GET, &path, Value::Null, Some(bearer)).await?,
         StatusCode::OK,
@@ -2631,7 +2648,7 @@ fn build_library_state_with_consumers(
     records: Records,
     hold: Arc<CommitHold>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
-    parts: &Parts,
+    (parts, step_up): (&Parts, bool),
 ) -> Result<LibraryState> {
     build_library_state_with(
         database,
@@ -2652,6 +2669,7 @@ fn build_library_state_with_consumers(
             personal_context_erasure: Some(auth_personal_context_erasure(parts)?),
             account_store: parts.get::<Arc<dyn AccountStore>>(),
             people_source: parts.get::<PeopleSource>(),
+            step_up,
             settings: parts.get::<lorebay_auth::Settings>(),
             ..Default::default()
         },
@@ -2893,13 +2911,101 @@ pub(super) async fn change_space_member_role(
     username: &str,
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
+    let confirmation = if role == SpaceRole::Viewer {
+        match state
+            .run_retrying_write(async |write| {
+                change_space_member_role_in(
+                    write,
+                    caller,
+                    slug,
+                    (username, None),
+                    (role, RemovalConfirmation::Preview, &BTreeMap::new()),
+                )
+                .await
+            })
+            .await
+        {
+            Ok(member) => return Ok(member),
+            Err(SpaceMemberError::ConfirmViewerPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        RemovalConfirmation::Preview
+    };
     state
         .run_retrying_write(async |write| {
             let empty = BTreeMap::new();
-            change_space_member_role_in(write, caller, slug, (username, None), (role, true, &empty))
-                .await
+            change_space_member_role_in(
+                write,
+                caller,
+                slug,
+                (username, None),
+                (role, confirmation.clone(), &empty),
+            )
+            .await
         })
         .await
+}
+
+pub(super) async fn remove_space_member_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    username: &str,
+) -> Result<(), SpaceMemberError> {
+    let confirmation =
+        match remove_space_member(state, caller, space, username, RemovalConfirmation::Preview)
+            .await
+        {
+            Ok(()) => return Ok(()),
+            Err(SpaceMemberError::ConfirmPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(error) => return Err(error),
+        };
+    remove_space_member(state, caller, space, username, confirmation).await
+}
+
+pub(super) async fn leave_space_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<(), SpaceMemberError> {
+    let recipients = Default::default();
+    let confirmation = match leave_space(
+        state,
+        caller,
+        space,
+        &recipients,
+        RemovalConfirmation::Preview,
+    )
+    .await
+    {
+        Ok(()) => return Ok(()),
+        Err(SpaceMemberError::ConfirmLeavePreview(preview)) => {
+            RemovalConfirmation::Confirmed(preview.confirmation)
+        }
+        Err(error) => return Err(error),
+    };
+    leave_space(state, caller, space, &recipients, confirmation).await
+}
+
+pub(super) async fn archive_space_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<Space, SpaceError> {
+    let confirmation = match archive_space(state, caller, space, RemovalConfirmation::Preview).await
+    {
+        Ok(already) => return Ok(already),
+        Err(SpaceError::ArchiveConfirm(preview)) => {
+            RemovalConfirmation::Confirmed(preview.confirmation)
+        }
+        Err(error) => return Err(error),
+    };
+    archive_space(state, caller, space, confirmation).await
 }
 
 async fn journaling_blobs(dir: &Path) -> Result<JournalingBlobStore> {
@@ -2914,3 +3020,24 @@ fn released_tokens() -> Released {
         .surfaces(HashSet::from([Surface("tokens")]))
         .build()
 }
+
+const ACCOUNT_ID_TABLES: &[(&str, &str)] = &[
+    ("account", "id"),
+    ("account_identity", "account_id"),
+    ("account_person", "account_id"),
+    ("account_change", "account_id"),
+    ("session", "account_id"),
+    ("device", "account_id"),
+    ("person_sign_in", "account_id"),
+    ("oauth_code", "account_id"),
+    ("device_sign_in_request", "account_id"),
+    ("hand_off", "account_id"),
+];
+
+const PERSONAL_TENANT_TABLES: &[&str] = &[
+    "agent",
+    "agent_departure_notice",
+    "agent_arrival_ack",
+    "agent_arrival",
+    "agent_arrival_counter",
+];

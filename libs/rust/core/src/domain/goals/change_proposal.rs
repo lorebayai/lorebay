@@ -43,7 +43,7 @@ pub(super) async fn open(
     caller: &Caller,
     (space, goal): (&AuthorizedSpace, &space_goal::Model),
     (input, mut proposed, reversal): (&ProposedGoalChange, Draft, Option<uuid::Uuid>),
-) -> Result<(), GoalError> {
+) -> Result<uuid::Uuid, GoalError> {
     proposed.terms.edited = false;
     let mut row = confirmation::new_request(write, caller, goal, (&[], 1)).await?;
     row.kind = "goal_change".into();
@@ -101,7 +101,7 @@ pub(super) async fn open(
             ),
         );
     }
-    Ok(())
+    Ok(row.id)
 }
 
 pub(super) fn stale_reason(goal: &space_goal::Model) -> StoredReason {
@@ -297,7 +297,7 @@ async fn store_version(
     .await
 }
 
-pub(super) fn drop_line(goal: &space_goal::Model, reason: &str) -> String {
+pub(in crate::domain) fn drop_line(goal: &space_goal::Model, reason: &str) -> String {
     message!(
         messages,
         "goal-change-drop",

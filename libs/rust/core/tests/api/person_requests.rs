@@ -197,29 +197,83 @@ async fn change(state: &LibraryState, caller: &Caller) -> Result<KnowledgeEntry,
 }
 
 #[tokio::test]
+async fn list_knowledge_versions_enforces_read_policy_and_hides_deleted_entry() {
+    with_postgres(async |fixture| history_visibility(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| history_visibility(fixture).await.unwrap()).await;
+}
+
+async fn history_visibility(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let submitted = submit(&fixture.state, &fixture.person, "Guide").await?;
+    approve(
+        &fixture.state,
+        &fixture.person,
+        &submitted.proposal_ids[0],
+        submitted.person_request.details.proposals[0].hash.clone(),
+    )
+    .await?;
+    assert_history_read(fixture, &fixture.state, 1, Ok(())).await?;
+    let first = delete_request(
+        &fixture.state,
+        &fixture.person,
+        PersonRequestSource::Space(SPACE),
+    )
+    .await?;
+    decide(&fixture.state, &fixture.person, &first, 1).await?;
+    assert_history_read(fixture, &fixture.state, 2, Err("knowledge.not_found")).await
+}
+
+#[tokio::test]
+async fn list_waiting_requests_enforces_filters_counts_and_read_policies() {
+    with_postgres(async |fixture| waiting_policies(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| waiting_policies(fixture).await.unwrap()).await;
+}
+
+async fn waiting_policies(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    for field in ["space", "agent"] {
+        let mut filters = WaitingRequestFilters::default();
+        if field == "space" {
+            filters.space = Some("Bad\0space".to_owned());
+        } else {
+            filters.agent = Some("Bad\0agent".to_owned());
+        }
+        assert!(matches!(
+            list_waiting_requests(
+                &fixture.state,
+                &fixture.person,
+                PageOptions::new(None, None, PageSizes::default())?,
+                filters,
+                None
+            )
+            .await,
+            Err(PersonRequestError::InvalidFilter)
+        ));
+    }
+    let submitted = submit(&fixture.state, &fixture.person, "Guide").await?;
+    approve(
+        &fixture.state,
+        &fixture.person,
+        &submitted.proposal_ids[0],
+        submitted.person_request.details.proposals[0].hash.clone(),
+    )
+    .await?;
+    let first = delete_request(
+        &fixture.state,
+        &fixture.person,
+        PersonRequestSource::Space(SPACE),
+    )
+    .await?;
+    assert_waiting_counts(fixture).await?;
+    assert_other_space_policy(fixture, &first).await?;
+    assert_read_policy(fixture, &first).await?;
+    assert_namespace_key_policy(fixture, &first).await
+}
+
+#[tokio::test]
 async fn approve_person_request_keeps_real_changed_refs_for_repeated_deletion_sqlite() {
     with_sqlite(async |fixture, _| {
         fixture.space().await;
-        for field in ["space", "agent"] {
-            let mut filters = WaitingRequestFilters::default();
-            if field == "space" {
-                filters.space = Some("Bad\0space".to_owned());
-            } else {
-                filters.agent = Some("Bad\0agent".to_owned());
-            }
-            assert!(matches!(
-                list_waiting_requests(
-                    &fixture.state,
-                    &fixture.person,
-                    PageOptions::new(None, None, PageSizes::default()).unwrap(),
-                    filters,
-                    None
-                )
-                .await,
-                Err(PersonRequestError::InvalidFilter)
-            ));
-        }
-
         let submitted = submit(&fixture.state, &fixture.person, "Guide")
             .await
             .unwrap();
@@ -240,14 +294,7 @@ async fn approve_person_request_keeps_real_changed_refs_for_repeated_deletion_sq
     clippy::unwrap_used,
     reason = "scenario revises a pending deletion after another request already deleted its entry"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keeps the stale refusal and unchanged deletion history together."
-)]
 async fn repeated_deletion(fixture: &Fixture) {
-    assert_history_read(fixture, &fixture.state, 1, Ok(()))
-        .await
-        .unwrap();
     let task = fixture
         .task("Resume without another Knowledge version")
         .await;
@@ -258,23 +305,16 @@ async fn repeated_deletion(fixture: &Fixture) {
     )
     .await
     .unwrap();
-    assert_waiting_counts(fixture).await.unwrap();
-    assert_other_space_policy(fixture, &first).await.unwrap();
-    assert_read_policy(fixture, &first).await.unwrap();
-    assert_namespace_key_policy(fixture, &first).await.unwrap();
     let reported = Records::default();
+    let draft = lorebay_core::TaskResultDraft::builder()
+        .next(Some("First result".to_owned()))
+        .build();
+    let result = lorebay_core::TaskResultInput::try_new(draft).unwrap();
     super::report_task(
         &fixture.recording_state(&reported),
         &fixture.agent,
         &task,
-        super::report_changes(Some(
-            lorebay_core::TaskResultInput::try_new(
-                lorebay_core::TaskResultDraft::builder()
-                    .next(Some("First result".to_owned()))
-                    .build(),
-            )
-            .unwrap(),
-        )),
+        super::report_changes(Some(result)),
     )
     .await;
     let submitted = Records::default();
@@ -289,9 +329,6 @@ async fn repeated_deletion(fixture: &Fixture) {
     let records = Records::default();
     let state = fixture.recording_state(&records);
     decide(&state, &fixture.person, &first, 1).await.unwrap();
-    assert_history_read(fixture, &state, 2, Err("knowledge.not_found"))
-        .await
-        .unwrap();
     let error = refresh_deletion(&state, &fixture.agent, &second)
         .await
         .unwrap_err();
@@ -489,6 +526,7 @@ mod member_changes;
 mod declined_duplicates;
 
 #[expect(
+    clippy::panic,
     clippy::unwrap_used,
     reason = "integration scenario assertions fail on missing public outcomes"
 )]
@@ -944,6 +982,12 @@ mod questions;
     reason = "integration scenario assertions fail on unexpected responses"
 )]
 mod host_kinds;
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration scenario assertions fail on unexpected responses"
+)]
+mod outside_waiters;
 
 #[expect(
     clippy::unwrap_used,

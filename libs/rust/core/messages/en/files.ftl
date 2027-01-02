@@ -20,6 +20,8 @@ core-validation-failed-file-filter-space-id = This ID and this name are for diff
 core-validation-failed-file-filter-task = Expected a task key or ID.
 core-validation-failed-file-filter-view = Choose results.
 core-validation-failed-file-not-check = Only a file attached to a check can be removed here.
+core-validation-failed-file-not-copy = { $file } isn't a copy stored on { $task }.
+core-validation-failed-file-not-copy-on-task = Choose a copy stored on { $task }.
 core-validation-failed-file-remove-preview = Confirm removing this file from its check.
 core-validation-failed-file-text-address-secret = Must not contain a secret.
 core-validation-failed-file-text-dot-name = Must not be "." or "..".
@@ -105,6 +107,8 @@ file-restore-leads = Only an owner or admin of { $space } restores a version. Wh
 file-restore-task-not-done = { $task } isn't Done, so its files can't be restored.
 file-restore-task-file = Choose a stored file on a task.
 file-link-required = Choose a link record.
+file-missing-description = a description of { $name }
+file-missing-text = a text rendition of { $name }, if its words matter
 file-version-invalid = Choose a version of this file.
 
 file-trim-confirm = Confirm this count to trim older versions.

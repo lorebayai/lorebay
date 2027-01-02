@@ -14,6 +14,13 @@ moon run libs/ts/web:storybook        # development server on port 6007
 moon run libs/ts/web:build-storybook  # static build in storybook-static/
 ```
 
+Hosts can supply `Host.namespaceLogo` to show an organization logo in the
+app frame. It receives the displayed namespace ID and returns an image URL
+the page can load, such as a same-origin path.
+
+Hosts that enable `ProfileView.onSavePhoto` can pass their upload endpoint's
+byte limit as `photoMaxSize`. The default is 5,000,000 bytes.
+
 ### Account routes
 
 A host re-exports the account pages and their `generateMetadata` from `@lorebay/web/next/pages/*`. These pages draw outside the app shell and do not subscribe to its live stream.

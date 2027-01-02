@@ -7,7 +7,7 @@ import { z } from "zod";
 import { UserMenuMe, type UserMenuMeLabels } from "@lorebay/ui/user-menu";
 
 import { isReleased } from "../capabilities";
-import type { RouteId } from "../routes";
+import { routes, type RouteId } from "../routes";
 import type { NavEntry } from "../slots";
 import type { SettingsNavExternal } from "@lorebay/ui/settings-nav";
 import type { FramePersonalLinks } from "./app-frame";
@@ -77,6 +77,7 @@ export function resolvePersonalLinks(
     personalRoutes,
   ) as (keyof FramePersonalLinks)[]) {
     const route = personalRoutes[link];
+    if (!routes[route].built) continue;
     const supplied =
       suppliedLinks[link] ??
       (link === "sessions" ? suppliedLinks.security : undefined);

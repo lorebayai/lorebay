@@ -86,6 +86,11 @@
   margin-block-start: var(--space-2xs);
 }
 
+.recordNotice,
+.recordActions {
+  inline-size: 100%;
+}
+
 .details {
   justify-self: center;
   margin-block-start: var(--space-xs);

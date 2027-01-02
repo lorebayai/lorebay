@@ -10,9 +10,12 @@ above the Byline. Below the Byline, at most one line asks the reader to act:
 broken links first (`Edit the links`), otherwise an overdue review date
 (`Is this still right?` with `Edit` and `Still right` when allowed). Contents
 starts closed above the body on a narrow pane. A long open list scrolls
-within a bounded height, with fades at the clipped edges. Links, Versions and Details follow the
-body. At a pane width of 1000px or more, these controls move beside the text,
-with Contents and Links already open. Details holds label-and-value rows for
+within a bounded height, with fades at the clipped edges. Links, read-only
+`Used by N tasks` (when non-zero), Versions and Details follow the body. At a
+pane width of 1000px or more, these controls move beside the text, with
+Contents and Links already open. When a browser-saved draft exists for the
+entry, a `Your draft` band with `Go on` sits above the Byline. Details holds
+label-and-value rows for
 the summary, review date (set or change for Owners and Admins), available
 aggregate read counts (omitted at zero), provenance including who marked the
 entry up to date (with `Not me` for a relayed mark), an own-party Contributor
@@ -42,8 +45,8 @@ A band in the folder's color mixed lightly into the sheet above the Byline
 stays on one row on computer and phone (wrapping only at 320px or enlarged
 text): the actor's mark and short words (`<name> wants to change this`) when
 known, then `Review` for someone who may approve one, or a quiet
-`See your change` link for the sender. A quiet line notes that agents read this
-version.
+`See your change` link for the sender. No second notice repeats the link or
+adds "Agents read this version."
 
 Stories in Storybook
 

@@ -1,11 +1,12 @@
+use crate::helpers;
 use std::sync::Arc;
 
 use lorebay_core::{
     ActorChannel, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalHealthValue, HandOff,
     LibraryState, PersonRequestTarget, REQUEST_REMINDER_DUE, WaitingRequestFilters, ack_goal,
-    add_request_reminders, answer_goal, archive_space, block_goal, goal_updates_due,
-    hand_off_request, list_relayed_decisions, not_me_request, read_person_request,
-    record_request_opening_if_needed, withdraw_person_request,
+    add_request_reminders, answer_goal, block_goal, goal_updates_due, hand_off_request,
+    list_relayed_decisions, not_me_request, read_person_request, record_request_opening_if_needed,
+    withdraw_person_request,
 };
 use lorebay_http::ApiTime;
 
@@ -146,6 +147,7 @@ async fn block_waits_for_named_person_and_answer_reaches_pursuer() {
         let request = blocked.waiting[0].expect_full();
         assert_eq!(request.waits_on.id, uid(sam.person_id()));
         assert_eq!(request.needs.as_deref(), Some("Vendor login"));
+        super::assert_list_waiting(&f.state, &f.person, "G-1").await;
         let answer = GoalAnswer {
             request: Some(request.request.key.clone()),
             answer: "Use the team vault".into(),
@@ -304,6 +306,7 @@ async fn shared_goal_block_reads_only_notice_and_request_address() {
             .await
             .unwrap();
         assert_eq!(listed.items[0].health.reason, shared.health.reason);
+        super::assert_list_waiting(&state, &f.agent, "G-1").await;
         let history = super::history::history(&state, &f.agent, Some(1)).await;
         let blocked_event = history.items[0]
             .events
@@ -350,7 +353,7 @@ async fn departure_clears_blocked_health() {
                 .unwrap();
             assert_eq!(blocked.health.health, Some(GoalHealthValue::BlockedGoal));
             if cause == "archive" {
-                archive_space(&f.state, &f.person, SPACE, true)
+                helpers::archive_space_confirmed(&f.state, &f.person, SPACE)
                     .await
                     .unwrap();
             } else {

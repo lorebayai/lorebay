@@ -556,6 +556,17 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn waiting_ids(&self) -> Result<Vec<Uuid>, DbErr> {
+        let query = self.selected(&WaitingSelection::default());
+        self.effectively_waiting(query)
+            .await?
+            .select_only()
+            .column(Column::Id)
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await
+    }
+
     fn after_position(
         &self,
         order: WaitingRequestOrder,

@@ -1,7 +1,8 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -9,7 +10,7 @@ import {
   type SubmitEvent,
 } from "react";
 
-import { refusalText } from "../../shell/action-result";
+import { isDroppedConnection, refusalText } from "../../shell/action-result";
 import { SignOutGuard } from "../../shell/sign-out-guard";
 import { useSignOutRedirect } from "../../shell/sign-out-signal";
 import { LanguageSlotContext } from "../../views/account/accounts/language-slot";
@@ -19,6 +20,7 @@ import {
   SecondStepView,
   SetUpAgainView,
 } from "../../views/account/accounts/sign-in/second-step-view";
+import { useSecondStepLock } from "../../views/account/accounts/use-second-step-lock";
 import type { SecondStepResult } from "../actions/second-step";
 import {
   DocumentContinuation,
@@ -27,6 +29,10 @@ import {
   useHydrated,
 } from "../auth/auth-forms";
 import { useAuthSubmission } from "../auth/use-auth-submission";
+import {
+  formatSecondStepRetry,
+  useSecondStepClock,
+} from "./use-second-step-clock";
 
 type Props = {
   webBase: string;
@@ -71,16 +77,20 @@ export function SecondStepClient({
   codeRules,
 }: Props) {
   const t = useTranslations();
-  const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
+  const { format, hasTimeZone } = useSecondStepClock(useLocale());
   const hydrated = useHydrated();
+  const { result, formAction, pending, onSubmit } = useAuthSubmission(
+    hydrated ? (previous, form) => runHydrated(action, previous, form) : action,
+  );
   const phone = useSyncExternalStore(
     subscribePhone,
     () => matchMedia(phoneMedia).matches,
     () => false,
   );
-  const [qrOpen, setQrOpen] = useState(false);
-  // An account store can answer `validation.failed` for a typed code too, not only for an empty one.
   const [sent, setSent] = useState("");
+  const [expiredFor, setExpiredFor] = useState<SecondStepResult | null>(null);
+  const startForm = useRef<HTMLFormElement>(null);
+  const started = useRef(false);
   const value = result?.ok ? result.value : undefined;
   const codes = value?.kind === "backup_codes" ? value.codes : undefined;
   const signOut = useSignOutRedirect(webBase, {
@@ -88,8 +98,29 @@ export function SecondStepClient({
     reader: codes ? userId : undefined,
   });
   const setup = value?.kind === "set_up" ? value : result?.setup;
-  const invalid = result?.ok === false && result.code === "validation.failed";
-  const refusal = result?.ok === false ? refusalText(t, result) : undefined;
+  const failure =
+    result?.ok === false && expiredFor !== result ? result : undefined;
+  const locked =
+    failure?.reason === "too_many_codes" || failure?.code === "sign_in.locked";
+  const retryAt = locked ? failure.retryAt : undefined;
+  const retryTime = formatSecondStepRetry(format, hasTimeZone, retryAt);
+  const lockedMessage = retryTime
+    ? t("web.account.secondStep.locked", { retryTime })
+    : t("web.account.secondStep.lockedLater");
+  const refusal = failure && refusalText(t, failure);
+
+  useSecondStepLock(retryAt, failure, (expired) => {
+    if (!expired || expired !== failure) return;
+    setSent("");
+    setExpiredFor(expired);
+  });
+
+  useEffect(() => {
+    if (!hydrated || step !== "setup" || result || pending || started.current)
+      return;
+    started.current = true;
+    startForm.current?.requestSubmit();
+  }, [hydrated, step, result, pending]);
 
   const screen = codes
     ? "codes"
@@ -97,10 +128,11 @@ export function SecondStepClient({
       ? "setup"
       : step === "setup"
         ? "start"
-        : "verify";
+        : locked
+          ? "verify-lock"
+          : "verify";
   const root = useRef<HTMLDivElement>(null);
   const shown = useRef(screen);
-  // The pressed button leaves with its view, so the next view's heading takes the focus.
   useLayoutEffect(() => {
     if (shown.current === screen) return;
     shown.current = screen;
@@ -114,8 +146,12 @@ export function SecondStepClient({
     return {
       action: formAction,
       onSubmit: (event: SubmitEvent<HTMLFormElement>) => {
+        if (hydrated && locked && values.intent === "start") {
+          event.preventDefault();
+          return;
+        }
         onSubmit(event);
-        if (event.defaultPrevented) return;
+        if (event.defaultPrevented || values.intent !== "verify") return;
         const code = new FormData(event.currentTarget).get("code");
         setSent(typeof code === "string" ? code : "");
       },
@@ -138,9 +174,16 @@ export function SecondStepClient({
     if (setup) {
       const uri =
         URL.parse(setup.uri)?.protocol === "otpauth:" ? setup.uri : undefined;
+      const wrong = failure?.reason === "wrong_code";
+      const message = locked
+        ? lockedMessage
+        : failure?.unanswered
+          ? t("web.account.security.twoStep.unconfirmed")
+          : (refusal ?? t("web.account.security.twoStep.failed"));
       return (
         <AuthenticatorSetupView
           recovery
+          native={!hydrated}
           phone={phone}
           setup={{
             key: setup.secret,
@@ -148,17 +191,19 @@ export function SecondStepClient({
             authenticatorHref: uri,
             codeRule: codeRules?.authenticator,
             codeFormat: codeRules?.authenticatorFormat,
-            qrOpen,
-            verification:
-              invalid && !pending
-                ? { status: "wrong", value: sent, message: refusal }
-                : undefined,
+            backupCodesOffered: setup.backupCodesOffered,
+            initialStep: failure ? "code" : undefined,
+            verification: failure && {
+              status: locked ? "locked" : wrong ? "wrong" : "other",
+              retryAt,
+              retryTime,
+              message,
+              attempt: failure,
+            },
           }}
           busy={pending}
-          notice={invalid ? undefined : refusalNotice(result)}
           controls={controls({ intent: "finish" })}
           backHref={backHref}
-          onQrOpenChange={setQrOpen}
           onClose={() => {}}
           onVerify={() => {}}
         />
@@ -169,9 +214,15 @@ export function SecondStepClient({
       return (
         <SetUpAgainView
           busy={pending}
-          notice={refusalNotice(result)}
+          locked={hydrated && locked}
+          notice={
+            locked
+              ? { tone: "warning", message: lockedMessage }
+              : refusalNotice(failure ?? null)
+          }
           controls={controls({ intent: "start" })}
           backHref={backHref}
+          formRef={startForm}
         />
       );
 
@@ -181,14 +232,18 @@ export function SecondStepClient({
         verification={
           pending
             ? { kind: "checking" }
-            : invalid
-              ? { kind: "wrong", value: sent }
-              : { kind: result?.ok === false ? "refused" : "ready" }
+            : locked
+              ? { kind: "locked", retryTime }
+              : failure?.code === "validation.failed"
+                ? { kind: "wrong", value: sent }
+                : { kind: failure ? "refused" : "ready" }
         }
         refusal={refusal}
         focusKey={result}
         codeRules={codeRules}
-        authenticatorFormat={codeRules?.authenticatorFormat}
+        authenticatorFormat={
+          hydrated ? codeRules?.authenticatorFormat : undefined
+        }
         initialMethod={method}
         controls={controls({ intent: "verify", method })}
         methodHref={methodHref}
@@ -212,4 +267,26 @@ export function SecondStepClient({
       </div>
     </SignOutGuard>
   );
+}
+
+async function runHydrated(
+  action: Props["action"],
+  previous: SecondStepResult | null,
+  form: FormData,
+): Promise<SecondStepResult> {
+  try {
+    return await action(previous, form);
+  } catch (error) {
+    if (!isDroppedConnection(error)) throw error;
+    const setup =
+      previous?.ok && previous.value.kind === "set_up"
+        ? previous.value
+        : previous?.setup;
+    return {
+      ok: false,
+      code: "unavailable",
+      setup,
+      unanswered: form.get("intent") === "finish",
+    };
+  }
 }

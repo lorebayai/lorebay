@@ -255,3 +255,22 @@ export function fileBasename(path: string): string {
   const slash = path.lastIndexOf("/");
   return slash >= 0 ? path.slice(slash + 1) : path;
 }
+
+export function fileContentUrl(
+  {
+    webBase,
+    namespace,
+    space,
+  }: { webBase: string; namespace: string; space: string },
+  file: string,
+  version: number,
+): URL {
+  const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/file-content`);
+  url.search = new URLSearchParams({
+    namespace,
+    space,
+    file,
+    v: String(version),
+  }).toString();
+  return url;
+}

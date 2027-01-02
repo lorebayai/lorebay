@@ -5,6 +5,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::{DateTime, Utc};
 use lorebay_notifications::{
     Category, Choice, Config, CurrentNotification, DEFAULT_DIGEST_TIMER, DeliveryState,
     NotificationFacts, NotificationPreferences, TypeRegistry, UnsubscribeAccountStatus,
@@ -151,7 +152,7 @@ async fn unsubscribe_link_turns_the_preference_off() -> Result<()> {
                 Err(UnsubscribeError::Invalid)
             ));
 
-            clock.set("2026-12-05T07:00:00Z".parse()?);
+            clock.set("2026-12-05T07:00:00Z".parse::<DateTime<Utc>>()?);
             run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (account, 2)).await?;
             let skipped =
                 delivery_when(db, account, |row| row.state == DeliveryState::Skipped).await?;
@@ -185,7 +186,7 @@ async fn prepare_digest(db: &TestDatabase) -> Result<(Arc<TestClock>, Uuid, Dire
             ..NotificationFacts::default()
         }),
     );
-    let start = "2026-12-04T05:00:00Z".parse()?;
+    let start = "2026-12-04T05:00:00Z".parse::<DateTime<Utc>>()?;
     let clock = Arc::new(TestClock::new(start));
     seed_schedule(
         db,
@@ -198,7 +199,7 @@ async fn prepare_digest(db: &TestDatabase) -> Result<(Arc<TestClock>, Uuid, Dire
     event.occurred_at = start;
     seed_directory(db, Some(tenant), &directory).await?;
     queue_mail(db, core_types(), &directory, &clock, from_ref(&event)).await?;
-    clock.set("2026-12-04T07:00:00Z".parse()?);
+    clock.set("2026-12-04T07:00:00Z".parse::<DateTime<Utc>>()?);
     run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (account, 1)).await?;
     Ok((clock, account, directory))
 }

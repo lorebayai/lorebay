@@ -57,6 +57,7 @@ pub const OSS_TABLES: &[&str] = &[
     "member",
     "moment_fact",
     "moment_fact_scope",
+    "mute",
     "notification",
     "notification_batch_window",
     "notification_code",

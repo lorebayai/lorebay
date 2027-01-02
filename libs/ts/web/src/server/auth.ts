@@ -60,6 +60,8 @@ export type SignInForm = (
       provider: string;
       next: string;
       botCheck?: string;
+      /** Forward unchanged to session creation across the OIDC callback. */
+      requestLink?: string;
       /** Mapped provider language code for `ui_locales` or the provider's equivalent parameter. */
       uiLocale?: string;
     }
@@ -212,27 +214,45 @@ export interface SecondStepState {
   onSince: Date | null;
   waitingForAuthenticator: boolean;
   backupCodesLeft: number;
+  /** False when the account store never issues backup codes. */
+  backupCodesOffered?: boolean;
   requiredBy: readonly string[];
 }
 
+/** Neutral kind of refusal from a second-step setup, code replacement or removal. */
+export type SecondStepRefusalKind = "wrong_code" | "too_many_codes" | "other";
+
 /** Setup details, the new state after a change, or a refusal from the account store. */
 export type SecondStepAnswer =
-  | { kind: "set_up"; secret: string; uri: string }
+  | {
+      kind: "set_up";
+      secret: string;
+      uri: string;
+      backupCodesOffered?: boolean;
+    }
   | { kind: "done"; backupCodes?: readonly string[]; state: SecondStepState }
-  | { kind: "refused"; code: string; sentence: string };
+  | {
+      kind: "refused";
+      code: string;
+      sentence: string;
+      /** May be absent when the account store did not classify the refusal. */
+      reason?: SecondStepRefusalKind;
+      /** ISO timestamp when a locked account may try again; may be absent. */
+      retryAt?: string;
+    };
 
 /** Runs or hands off the browser's account flows as discovery directs. */
 export interface WebAuth {
   /**
    * Starts sign-in with the chosen method.
-   * - For `oidc`, put `uiLocale` (mapped through `languageVendorCodes`) in `ui_locales` or the provider's equivalent parameter.
+   * - For `oidc`, put `uiLocale` (mapped through `languageVendorCodes`) in `ui_locales` or the provider's equivalent parameter, and persist `requestLink` across the OIDC state round-trip (as done for `next`).
    */
   signIn(form: SignInForm): Promise<AuthAnswer>;
   /**
    * Exchanges the authorization code in the browser that started OIDC sign-in.
    * - `code` and `state` are empty strings when absent from the callback.
    * - Match `state` before reading `error`.
-   * - Forward `languages` to `create_session` when opening a session.
+   * - Forward `languages` and the persisted `requestLink` (as `request_link`) to `create_session` when opening a session.
    * - Answer `sign_in.not_finished` when both or neither of `code` and `error` are present, or when `error` is unknown.
    * - `errorDescription` is the provider's text; read it only to pick a code and never put it in a refusal's sentence.
    */
@@ -335,7 +355,14 @@ export const unsupportedRefusal = {
   messageKey: "web.account.refusal.serverUnsupported",
 } as const;
 
+const unsupportedSecondStepRefusal = {
+  ...unsupportedRefusal,
+  reason: "other",
+} as const;
+
 const refuseUnsupported = () => Promise.resolve(unsupportedRefusal);
+const refuseUnsupportedSecondStep = () =>
+  Promise.resolve(unsupportedSecondStepRefusal);
 const rejectUnsupported = () => {
   // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Auth methods with a success-only return type reject with the refusal object.
   return Promise.reject(unsupportedRefusal);
@@ -671,9 +698,9 @@ export const ossAuth: WebAuth = {
   resumeSecondStep: rejectUnsupported,
   verifySecondStep: refuseUnsupported,
   readSecondStep: rejectUnsupported,
-  setUpSecondStep: refuseUnsupported,
-  newBackupCodes: refuseUnsupported,
-  turnOffSecondStep: refuseUnsupported,
+  setUpSecondStep: refuseUnsupportedSecondStep,
+  newBackupCodes: refuseUnsupportedSecondStep,
+  turnOffSecondStep: refuseUnsupportedSecondStep,
   async signOut(cookies) {
     const session = await ossSession.read(cookies);
     if (session.kind === "signed_in") {

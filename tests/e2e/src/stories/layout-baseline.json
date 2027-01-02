@@ -1,6 +1,18 @@
 [
   {
     "book": "ui",
+    "id": "patterns-figures-countstrip--capped-and-long",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "patterns-figures-countstrip--zero-count",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
     "id": "patterns-figures-periodgrid--table",
     "state": "open",
     "check": "zero-row"
@@ -8,6 +20,24 @@
   {
     "book": "ui",
     "id": "patterns-figures-periodgrid--table-worst-case",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "patterns-figures-stackedbar--one-segment",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "patterns-figures-stackedbar--tall-long-labels",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "patterns-figures-stackedbar--worst-case",
     "state": "open",
     "check": "zero-row"
   },
@@ -25,104 +55,26 @@
   },
   {
     "book": "ui",
-    "id": "patterns-outcomeline--all-dark",
+    "id": "patterns-questionfigures--enlarged-phone",
     "state": "open",
-    "check": "footer-buttons"
+    "check": "zero-row"
   },
   {
     "book": "ui",
-    "id": "patterns-outcomeline--failed-read",
+    "id": "patterns-questionfigures--figures",
     "state": "open",
-    "check": "footer-buttons"
+    "check": "zero-row"
   },
   {
     "book": "ui",
-    "id": "patterns-outcomeline--in-flight",
+    "id": "patterns-questionfigures--figures-phone",
     "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-outcomeline--pending-reported",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-outcomeline--refused",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-outcomeline--refused-without-sentence",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-outcomeline--right-to-left",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-outcomeline--unknown",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-phonesheet--tall-question",
-    "state": "open",
-    "check": "scroll-slice"
+    "check": "zero-row"
   },
   {
     "book": "ui",
     "id": "patterns-widgets-widgetgallery--scoped-addition",
     "state": "dialog:lead goals track goals and budget in use",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--disabled",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--long-profile",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--photo",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--saved",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--square",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--unreadable-image",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--zoomed",
-    "state": "open",
     "check": "footer-buttons"
   },
   {
@@ -169,24 +121,6 @@
   },
   {
     "book": "ui",
-    "id": "product-account-secretoncefield--backup-codes-copied",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-account-secretoncefield--backup-codes-copy-failed",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-account-secretoncefield--backup-codes-shown",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
     "id": "product-agents-trackrecord--too-few-to-rate",
     "state": "open",
     "check": "zero-row"
@@ -199,13 +133,25 @@
   },
   {
     "book": "ui",
-    "id": "product-compositions-dialog--divided-full-panel",
+    "id": "product-compositions-appshell--long-names",
     "state": "open",
-    "check": "scroll-slice"
+    "check": "zero-row"
   },
   {
     "book": "ui",
-    "id": "product-compositions-dialog--divided-on-phone",
+    "id": "product-compositions-appshell--overview",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-compositions-appshell--switch-space",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-compositions-dialog--divided-full-panel",
     "state": "open",
     "check": "scroll-slice"
   },
@@ -223,42 +169,6 @@
   },
   {
     "book": "ui",
-    "id": "product-compositions-imagecropper--organization",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-imagecropper--organization-fit",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-imagecropper--organization-worst-case",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-imagecropper--profile",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-imagecropper--profile-saved",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-imagecropper--profile-zoomed",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
     "id": "product-compositions-listpage--grouped",
     "state": "open",
     "check": "zero-row"
@@ -268,12 +178,6 @@
     "id": "product-compositions-listpage--worst-case",
     "state": "open",
     "check": "zero-row"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-phonesheet--tall-question",
-    "state": "open",
-    "check": "scroll-slice"
   },
   {
     "book": "ui",
@@ -289,63 +193,21 @@
   },
   {
     "book": "ui",
-    "id": "product-goals-findingform--inline",
+    "id": "product-compositions-widgetframe--space-menu",
     "state": "open",
-    "check": "footer-buttons"
+    "check": "zero-row"
   },
   {
     "book": "ui",
-    "id": "product-goals-findingform--inline-fail",
+    "id": "product-compositions-widgetgallery--home-panel",
     "state": "open",
-    "check": "footer-buttons"
+    "check": "zero-row"
   },
   {
     "book": "ui",
-    "id": "product-goals-findingform--inline-pass",
+    "id": "product-compositions-widgetgallery--overview-panel",
     "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--inline-wording-changed",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--judgment-evidence",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--replace-check-during-save",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--revision-during-save",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--target-reading",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--target-reading-in-another-unit",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--target-reading-without-value",
-    "state": "open",
-    "check": "footer-buttons"
+    "check": "zero-row"
   },
   {
     "book": "ui",
@@ -358,18 +220,6 @@
     "id": "product-goals-live-view--chapter-panel",
     "state": "open",
     "check": "zero-row"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-proposalcard--decline",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-proposalcard--edit-then-approve",
-    "state": "open",
-    "check": "footer-buttons"
   },
   {
     "book": "ui",
@@ -421,21 +271,135 @@
   },
   {
     "book": "ui",
+    "id": "product-widgets-askedbyyou--by-person",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-askedbyyou--large",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-askedbyyou--medium",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-askedbyyou--scoped",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-askedbyyou--small",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-askedbyyou--worst-case",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-atworknow--by-goal",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-atworknow--large",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-atworknow--medium",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-atworknow--menu-disabled",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-atworknow--more-than-shown",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-atworknow--phone",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-atworknow--small",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-atworknow--stale",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-atworknow--worst-case",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-cantopen--worst-case",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-connectedtools--worst-case",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
     "id": "product-widgets-deadlines--phone",
     "state": "open",
     "check": "zero-row"
   },
   {
-    "book": "web",
-    "id": "account-accounts-profile--change-time-zone",
+    "book": "ui",
+    "id": "product-widgets-evidenceforchecks--large",
     "state": "open",
-    "check": "footer-buttons"
+    "check": "zero-row"
   },
   {
-    "book": "web",
-    "id": "account-accounts-profile--search-time-zone",
+    "book": "ui",
+    "id": "product-widgets-evidenceforchecks--medium",
     "state": "open",
-    "check": "footer-buttons"
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-evidenceforchecks--small",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "product-widgets-evidenceforchecks--worst-case",
+    "state": "open",
+    "check": "zero-row"
   },
   {
     "book": "web",
@@ -481,6 +445,12 @@
   },
   {
     "book": "web",
+    "id": "agents-my-agents--large-text-phone",
+    "state": "open",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
     "id": "agents-my-agents--my-agents-in-an-empty-account",
     "state": "open",
     "check": "corner-squeezed"
@@ -496,6 +466,12 @@
     "id": "agents-my-agents--no-agents-in-a-personal-namespace",
     "state": "open",
     "check": "corner-squeezed"
+  },
+  {
+    "book": "web",
+    "id": "agents-my-agents--widget-band",
+    "state": "open",
+    "check": "zero-row"
   },
   {
     "book": "web",
@@ -625,12 +601,6 @@
   },
   {
     "book": "web",
-    "id": "catch-up-notifications-inbox--worst-case-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
     "id": "people-people-members--offline",
     "state": "open",
     "check": "corner-squeezed"
@@ -652,12 +622,6 @@
     "id": "shell-comments-record-threads--result-editing",
     "state": "open",
     "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "shell-link-notice--open-space",
-    "state": "open",
-    "check": "corner-squeezed"
   },
   {
     "book": "web",
@@ -685,6 +649,12 @@
   },
   {
     "book": "web",
+    "id": "spaces-files-task-files--add-file-done-task-phone",
+    "state": "expanded:0 of 1 checked",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
     "id": "spaces-files-task-files--interview-draft-files",
     "state": "open",
     "check": "corner-squeezed"
@@ -706,6 +676,12 @@
     "id": "spaces-files-task-files--order-draft-files",
     "state": "open",
     "check": "zero-row"
+  },
+  {
+    "book": "web",
+    "id": "spaces-files-task-files--person-added-file-phone",
+    "state": "expanded:0 of 1 checked",
+    "check": "scroll-slice"
   },
   {
     "book": "web",
@@ -718,12 +694,6 @@
     "id": "spaces-goals-change-card--change-revised",
     "state": "open",
     "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-goals-goal-page--details-phone",
-    "state": "expanded:tasks 2",
-    "check": "scroll-slice"
   },
   {
     "book": "web",
@@ -747,42 +717,6 @@
     "book": "web",
     "id": "spaces-goals-goal-page--proposed-edit-phone",
     "state": "expanded:edit short name",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-goals-goal-page--standing-details-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-goals-goal-page--updates-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-goals-goal-page--work-phone",
-    "state": "see:details",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-goals-goal-page--worst-budget-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-goals-goal-page--worst-work-phone",
-    "state": "expanded:1 finished",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-goals-goal-page--zero-budget-phone",
-    "state": "open",
     "check": "scroll-slice"
   },
   {
@@ -925,6 +859,18 @@
   },
   {
     "book": "web",
+    "id": "spaces-live-views-goal-live-view--standing-grid",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "web",
+    "id": "spaces-live-views-goal-live-view--standing-grid-phone",
+    "state": "details:show as table",
+    "check": "zero-row"
+  },
+  {
+    "book": "web",
     "id": "spaces-live-views-task-live-view--full-screen-phone",
     "state": "expanded:found where readers look for plan limits",
     "check": "footer-buttons"
@@ -985,182 +931,8 @@
   },
   {
     "book": "web",
-    "id": "spaces-requests-waiting-on-you-focused-request--approval-arabic-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-focused-request--knowledge-batch-decline-then-approved",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-focused-request--knowledge-revised-while-open",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-focused-request--relay-batch-pending",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-focused-request--relay-batch-pending-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-focused-request--task-drawer-long-approval-phone",
-    "state": "see:see details",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--batch-with-long-second",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--batch-with-long-second-phone",
-    "state": "see:see details",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
     "id": "spaces-requests-waiting-on-you-full-review--confirm-many-checks",
     "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--confirm-many-checks-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--goal-change-hand-off",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--goal-change-hand-off-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--goal-change-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--goal-terms-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--knowledge-change-phone",
-    "state": "see:see details",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--knowledge-change-refused-phone",
-    "state": "see:see details",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--knowledge-changes",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--knowledge-changes-phone",
-    "state": "see:see details",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--little-stated",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--no-checks",
-    "state": "expanded:decisions 2",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--no-checks-phone",
-    "state": "expanded:deliverables 3 · 1 with hidden text",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--own-rule-change",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--own-rule-change-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--rule-change-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--someone-elses-rule-change",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-inbox--folds-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-inbox--newcomer-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-inbox--relay-batch-pending",
-    "state": "see:see details",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-inbox--relay-batch-resolved-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-inbox--requesting-result-changes-gone",
-    "state": "expanded:deliverables 3 · 1 with hidden text",
     "check": "scroll-slice"
   },
   {
@@ -1195,30 +967,6 @@
   },
   {
     "book": "web",
-    "id": "spaces-spaces-members--add",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-members--add-found",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-members--add-read-only",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-members--delegated-add",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
     "id": "spaces-spaces-members--member-join-prompt-copy-refused",
     "state": "open",
     "check": "scroll-slice"
@@ -1237,21 +985,27 @@
   },
   {
     "book": "web",
-    "id": "spaces-spaces-remove-someone--remove-work",
-    "state": "see:see what changes",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-remove-someone--removing-lead",
-    "state": "see:see what changes",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
     "id": "spaces-spaces-space-overview--a-new-spaces-overview-on-a-phone",
     "state": "menu:partner launch rowanfield",
     "check": "zero-row"
+  },
+  {
+    "book": "web",
+    "id": "spaces-spaces-space-overview--conflict-phone",
+    "state": "open",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
+    "id": "spaces-spaces-space-overview--edit-moved-phone",
+    "state": "open",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
+    "id": "spaces-spaces-space-overview--editing-phone",
+    "state": "open",
+    "check": "scroll-slice"
   },
   {
     "book": "web",
@@ -1279,6 +1033,12 @@
   },
   {
     "book": "web",
+    "id": "spaces-spaces-space-overview--gallery-phone",
+    "state": "open",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
     "id": "spaces-spaces-space-overview--live-tasks-panel",
     "state": "open",
     "check": "zero-row"
@@ -1286,12 +1046,6 @@
   {
     "book": "web",
     "id": "spaces-spaces-space-overview--long-names-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-space-overview--manage-pins-phone",
     "state": "open",
     "check": "scroll-slice"
   },
@@ -1363,50 +1117,26 @@
   },
   {
     "book": "web",
-    "id": "spaces-tasks-task-page-knowledge-batch--batch-in-view",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-tasks-task-page-knowledge-batch--batch-in-view-phone",
-    "state": "see:see details",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-tasks-task-page-knowledge-batch--batch-incomplete",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-tasks-task-page-knowledge-batch--batch-incomplete-phone",
-    "state": "see:see details",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-tasks-task-page-knowledge-batch--batch-partly-decided",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-tasks-task-page-knowledge-batch--batch-partly-decided-phone",
-    "state": "see:see details",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
     "id": "spaces-tasks-task-page-review-sheet--withheld-review-goal",
     "state": "menu:more for crew faq and emails",
     "check": "scroll-slice"
   },
   {
     "book": "web",
-    "id": "spaces-tasks-task-page-task-record--decline-duplicate-phone",
-    "state": "expanded:long verification report resolves for all onboarding pages h",
+    "id": "spaces-tasks-task-page-task-record--compact-verdict-gone-phone",
+    "state": "open",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
+    "id": "spaces-tasks-task-page-task-record--delivered-phone",
+    "state": "expanded:0 of 1 checked",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
+    "id": "spaces-tasks-task-page-task-record--delivered-tested-phone",
+    "state": "open",
     "check": "scroll-slice"
   },
   {
@@ -1429,14 +1159,20 @@
   },
   {
     "book": "web",
-    "id": "spaces-tasks-task-page-task-record--linked-task-review-phone",
-    "state": "open",
+    "id": "spaces-tasks-task-page-task-record--may-not-accept-phone",
+    "state": "expanded:reads clearly to a dispatcher not run",
     "check": "scroll-slice"
   },
   {
     "book": "web",
-    "id": "spaces-tasks-task-page-task-record--may-not-accept-phone",
-    "state": "expanded:every link opens h harbor says it passes",
+    "id": "spaces-tasks-task-page-task-record--phone-review-sheet-failed-check",
+    "state": "expanded:every link opens h failure reported by harbor",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
+    "id": "spaces-tasks-task-page-task-record--request-changes-gone-phone",
+    "state": "open",
     "check": "scroll-slice"
   },
   {
@@ -1471,9 +1207,27 @@
   },
   {
     "book": "web",
+    "id": "spaces-tasks-task-page-task-record--review-v-1-phone",
+    "state": "open",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
+    "id": "spaces-tasks-task-page-task-record--review-version-1-earlier-phone",
+    "state": "open",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
     "id": "spaces-tasks-task-page-task-record--stale",
     "state": "open",
     "check": "footer-buttons"
+  },
+  {
+    "book": "web",
+    "id": "spaces-tasks-task-page-task-record--stale-phone",
+    "state": "open",
+    "check": "scroll-slice"
   },
   {
     "book": "web",

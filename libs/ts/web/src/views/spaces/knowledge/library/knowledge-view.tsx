@@ -67,6 +67,7 @@ import {
 } from "./knowledge-header";
 import {
   KnowledgeReading,
+  hasEntryLinks,
   type ChangeLink,
   type WaitingEntryActor,
 } from "./knowledge-reading";
@@ -130,6 +131,10 @@ export interface KnowledgeViewProps extends SceneNavigation {
   own?: { waiting: number; redo: number };
   /** Where the open entry's waiting line leads this reader. */
   changeLink?: ChangeLink;
+  /** Opens the editor with a browser-saved draft for the current entry. */
+  onResumeDraft?: () => void;
+  /** Shown beside attachments when opening an attachment fails (for example offline). */
+  attachmentError?: string;
   /** The open entry's latest version number, which is also how many History lists. */
   versionCount?: number;
   entryComments?: { entryId: string; record: RecordComments };
@@ -150,6 +155,7 @@ export interface KnowledgeViewProps extends SceneNavigation {
   personalContext?: PersonalContextProps;
   onBackToSpaces?: () => void;
   entryEditor?: React.ReactNode;
+  creatingEntry?: boolean;
   /** The edited entry's name, where the address is not that entry's. */
   entryEditorName?: string;
   entryHistory?: React.ReactNode;
@@ -561,6 +567,10 @@ function KnowledgeLibrary(
     names.length > 2 ? [names[0], "…", names.at(-1)].join(" › ") : undefined;
   const [openCommentRecord, setOpenCommentRecord] = useState<string>();
   const [dismissedCommentLink, setDismissedCommentLink] = useState<string>();
+  const [phoneSection, setPhoneSection] = useState<{
+    entryId: string;
+    section: "links" | "details";
+  }>();
   const commentRecord =
     canOpenComments &&
     !listBlocked &&
@@ -603,6 +613,26 @@ function KnowledgeLibrary(
     ...(commentRecord && phone
       ? [{ id: commentAction, label: commentLauncher(t, commentRecord) }]
       : []),
+    ...(phone && entry && !entry.proposed && !entry.removed
+      ? [
+          ...(hasEntryLinks(entry, all, format.compare) || entry.brokenLinkCount
+            ? [{ id: "/phone-links", label: t("web.library.reading.links") }]
+            : []),
+          ...(entry.agentReads && entry.agentReads.tasks > 0
+            ? [
+                {
+                  id: "/phone-used-by",
+                  label: t("web.library.reading.usedByTasks", {
+                    count: entry.agentReads.tasks,
+                    formatted: format.number(entry.agentReads.tasks),
+                  }),
+                },
+              ]
+            : []),
+          { id: "/history", label: t("web.library.history.versionsTitle") },
+          { id: "/phone-details", label: t("web.library.history.details") },
+        ]
+      : []),
     ...(props.entryActions ?? []).filter(({ id }) => id !== commentAction),
   ];
   const visibleComments = commentRecord && commentCount(commentRecord);
@@ -629,6 +659,14 @@ function KnowledgeLibrary(
   function handleEntryAction(action: string) {
     if (action === "/search") {
       setPhoneSearch(pathKey);
+      return;
+    }
+    if (action === "/phone-links" && entry) {
+      setPhoneSection({ entryId: entry.id, section: "links" });
+      return;
+    }
+    if ((action === "/phone-details" || action === "/phone-used-by") && entry) {
+      setPhoneSection({ entryId: entry.id, section: "details" });
       return;
     }
     if (action === commentAction && commentRecord) {
@@ -680,6 +718,8 @@ function KnowledgeLibrary(
           waiting,
           waitingActor: props.waitingActor,
           changeLink: props.changeLink,
+          onResumeDraft: props.onResumeDraft,
+          attachmentError: props.attachmentError,
           versionCount: props.versionCount,
           asOf,
           baseHref,
@@ -706,6 +746,13 @@ function KnowledgeLibrary(
           notMeDisabled: props.notMeDisabled,
           markPending: props.markPending,
           provenanceOpen: props.provenanceOpen,
+          phoneSection:
+            phone && phoneSection?.entryId === entry.id
+              ? phoneSection.section
+              : undefined,
+          onClosePhoneSection: () => {
+            setPhoneSection(undefined);
+          },
         }}
       />
     ));
@@ -740,7 +787,8 @@ function KnowledgeLibrary(
           key={`${pathKey}:${order}`}
           folder={at}
           depth={path.length}
-          {...{ path, entry, opened, limit, order }}
+          {...{ path, opened, limit, order }}
+          entry={props.creatingEntry ? undefined : entry}
           rowHref={rowHref}
           options={columnOptions}
           onStep={step}
@@ -857,7 +905,7 @@ function KnowledgeLibrary(
   }
 
   const banner = edge === "readonly" && props.readOnlyNotice;
-  const canCreate = canEdit && canWrite && !props.entryEditor;
+  const canCreate = canEdit && canWrite;
   const hasReadFigures =
     !phone &&
     !entry &&
@@ -948,7 +996,7 @@ function KnowledgeLibrary(
         key={pathKey}
         {...{ phone, onQuery }}
         newEntryInPage={newEntryInPage || emptyFolder}
-        searchable={searchable && !props.entryEditor}
+        searchable={searchable}
         onAction={runAction}
         query={shownQuery}
         blocked={listBlocked}
@@ -1122,9 +1170,11 @@ function KnowledgeLibrary(
           )}
           <div className={styles.pane} data-knowledge-pane="">
             <VisuallyHidden render={<h2 />}>
-              {props.entryEditorName ??
-                entry?.name ??
-                t("web.library.view.newEntry")}
+              {props.creatingEntry
+                ? t("web.library.view.newEntry")
+                : (props.entryEditorName ??
+                  entry?.name ??
+                  t("web.library.view.newEntry"))}
             </VisuallyHidden>
             {props.entryEditor}
           </div>
@@ -1179,7 +1229,6 @@ function KnowledgeLibrary(
                       <div className={styles.coverTools}>
                         {!phone && canEdit && canWrite && !entry.proposed && (
                           <Button
-                            size="lg"
                             variant="ghost"
                             className={styles.coverEdit}
                             onClick={() => {

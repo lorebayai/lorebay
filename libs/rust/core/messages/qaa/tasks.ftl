@@ -30,3 +30,5 @@ export-task-stepped-in-suggestion = [qaa] - { $key } from { $author }: { $words 
 export-task-stepped-in-relay = [qaa]   - Relayed by { $name }
 export-task-stepped-in-answer = [qaa] - { $key } { $status } by { $by }: { $outcome }
 export-task-stepped-in-answer-bare = [qaa] - { $key } { $status } by { $by }
+core-validation-failed-checkpoint-use-own-planned-task = [qaa] Use a result from a task you planned.
+core-validation-failed-checkpoint-use-requires-goal = [qaa] File this task under a goal before naming used results.

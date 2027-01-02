@@ -234,3 +234,88 @@
 :global([data-motion="reduce"]) .land {
   animation: none;
 }
+
+.boxes[data-variant="setup"] {
+  --setup-cell-height: var(--otp-input-setup-height);
+  --setup-cell-type: var(--otp-input-setup-typography);
+  --setup-cell-border: light-dark(
+    var(--color-outline),
+    var(--color-outline-strong)
+  );
+
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.boxes[data-variant="setup"] .group {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.boxes[data-variant="setup"] .cell {
+  min-block-size: max(var(--setup-cell-height), calc(1lh + var(--space-xs)));
+  border-color: var(--setup-cell-border);
+  border-radius: var(--otp-input-setup-rounded);
+  background: transparent;
+  font: var(--setup-cell-type);
+}
+
+.boxes[data-variant="setup"] .cell[data-active] {
+  border-color: var(--color-primary);
+}
+
+@media (width <= 640px) {
+  .boxes[data-variant="setup"] {
+    --setup-cell-height: var(--otp-input-setup-phone-height);
+    --setup-cell-type: var(--otp-input-setup-phone-typography);
+  }
+}
+
+@media (width <= 640px) and (height <= 720px) {
+  .boxes[data-variant="setup"] {
+    --setup-cell-height: var(--otp-input-setup-compact-height);
+  }
+}
+
+.boxes[data-variant="setup"][data-status="verifying"] .cell {
+  border-color: var(--color-outline);
+  outline: none;
+  background: var(--color-surface-sunken);
+}
+
+.boxes[data-variant="setup"][data-status="wrong"] .cell {
+  border-color: var(--setup-cell-border);
+}
+
+.boxes[data-variant="setup"][data-status="wrong"] .cell[data-active] {
+  border-color: var(--color-primary);
+  outline-color: color-mix(in oklab, var(--color-primary) 22%, transparent);
+}
+
+.boxes[data-variant="setup"][data-status="wrong"] {
+  animation: wrong-code var(--duration-setup-step) var(--easing-setup-step) both;
+}
+
+@keyframes wrong-code {
+  25% {
+    translate: calc(-1 * var(--offset-wrong-code)) 0;
+  }
+  65% {
+    translate: var(--offset-wrong-code) 0;
+  }
+}
+
+@keyframes wrong-code-fade {
+  from {
+    opacity: 0.65;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boxes[data-variant="setup"][data-status="wrong"] {
+    animation-name: wrong-code-fade;
+  }
+}
+
+:global([data-motion="reduce"])
+  .boxes[data-variant="setup"][data-status="wrong"] {
+  animation-name: wrong-code-fade;
+}

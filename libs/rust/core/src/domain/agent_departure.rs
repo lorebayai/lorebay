@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::TaskTextError;
 use super::agent_members::AgentMembershipError;
+use super::decision_notifications::request_access;
 use super::goals::{current_plan_pursuers, end_departed_pursuits};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
@@ -42,7 +43,7 @@ use crate::repository::sync_request_attachments;
 use crate::repository::{
     AgentApprovalRepository, AgentFileVersionRepository, DepartureSpaces, GoalPursuitRepository,
     GoalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
-    OutsideAsker, PersonRepository, PersonRequestRepository, RequestHoldRepository,
+    OutsideParty, PersonRepository, PersonRequestRepository, RequestHoldRepository,
     SpaceRepository, TaskRepository,
 };
 use crate::{
@@ -96,6 +97,28 @@ pub struct AgentDepartureKey {
     // Stored removal facts name work by space and key alone.
     #[serde(skip)]
     pub id: String,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DepartureRequestName {
+    pub id: String,
+    pub title: String,
+    pub space_id: Option<String>,
+    pub key: Option<String>,
+}
+
+pub(crate) fn departure_request_name(row: &space_person_request::Model) -> DepartureRequestName {
+    let key = row
+        .number
+        .map(|number| format_key(KeyKind::Request, number));
+    let title = super::request_notifications::request_row_words(row).unwrap_or_default();
+    DepartureRequestName {
+        id: row.id.to_string(),
+        title,
+        space_id: row.space_id.map(|id| id.to_string()),
+        key,
+    }
 }
 
 impl AgentDeparture {
@@ -520,7 +543,7 @@ pub(super) async fn preview_departure(
     rows.requests.retain(|row| Some(row.id) != approval);
     let mut departure = rows.effective_counts(transaction, now).await?;
     if disconnects(input) {
-        let asker = OutsideAsker::Agent(require_stored_id(&input.agent_id)?);
+        let asker = OutsideParty::Agent(require_stored_id(&input.agent_id)?);
         let outside = pending_outside_requests(transaction, tenant, asker, now).await?;
         let others = outside.iter().filter(|row| Some(row.id) != approval);
         departure.requests += others.count() as u64;
@@ -536,7 +559,7 @@ fn disconnects(input: &AgentDepartureInput) -> bool {
 pub(crate) async fn open_outside_requests(
     transaction: &DatabaseTransaction,
     tenant: &str,
-    asker: OutsideAsker,
+    asker: OutsideParty,
 ) -> anyhow::Result<Vec<space_person_request::Model>> {
     let mut rows = PersonRequestRepository::builder()
         .connection(transaction)
@@ -562,7 +585,7 @@ pub(crate) async fn open_outside_requests(
 pub(crate) async fn pending_outside_requests(
     transaction: &DatabaseTransaction,
     tenant: &str,
-    asker: OutsideAsker,
+    asker: OutsideParty,
     now: DateTime<Utc>,
 ) -> anyhow::Result<Vec<space_person_request::Model>> {
     let mut rows = open_outside_requests(transaction, tenant, asker).await?;
@@ -584,7 +607,7 @@ pub(crate) async fn pending_outside_requests(
 pub(crate) async fn withdraw_outside_requests(
     write: &mut Write<'_>,
     tenant: &str,
-    asker: OutsideAsker,
+    asker: OutsideParty,
     (cause, reason): (&str, Option<&StoredReason>),
 ) -> anyhow::Result<u64> {
     let found = open_outside_requests(write.transaction(), tenant, asker).await?;
@@ -638,6 +661,15 @@ pub async fn end_agent_work(
     tenant: &str,
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
+    let rows = lock_agent_departure(write, tenant, input).await?;
+    apply_agent_departure(write, tenant, input, rows).await
+}
+
+pub(crate) async fn lock_agent_departure(
+    write: &mut Write<'_>,
+    tenant: &str,
+    input: &AgentDepartureInput,
+) -> Result<DepartureRows, AgentMembershipError> {
     if let StoredReason::Words(words) = &input.reason {
         crate::check_length(words, write.state().settings().core.texts.reason)
             .map_err(TaskTextError::TooLong)
@@ -673,6 +705,15 @@ pub async fn end_agent_work(
     )
     .await?;
     rows.open_work_spaces(write).await?;
+    Ok(rows)
+}
+
+pub(crate) async fn apply_agent_departure(
+    write: &mut Write<'_>,
+    tenant: &str,
+    input: &AgentDepartureInput,
+    rows: DepartureRows,
+) -> Result<AgentDeparture, AgentMembershipError> {
     let mut departure = apply_departure(write, tenant, input, rows).await?;
     if disconnects(input) {
         let agent = require_stored_id(&input.agent_id)?;
@@ -683,7 +724,7 @@ pub async fn end_agent_work(
             .expire_agent_stores(require_stored_id(tenant)?, agent, stored_time(input.now)?)
             .await
             .map_err(SpaceAccessError::from)?;
-        let asker = OutsideAsker::Agent(agent);
+        let asker = OutsideParty::Agent(agent);
         let words = (input.cause.as_str(), Some(&input.reason));
         departure.requests += withdraw_outside_requests(write, tenant, asker, words).await?;
     }
@@ -1667,7 +1708,7 @@ async fn remove_agent_in(
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct DepartureRows {
+pub(crate) struct DepartureRows {
     cascaded: BTreeMap<Uuid, StoredReason>,
     members: Vec<member::Model>,
     tasks: Vec<space_task::Model>,
@@ -1865,6 +1906,7 @@ impl SpaceDeparture {
             goals_frozen,
             agents,
             goals,
+            confirmation: String::new(),
         })
     }
 
@@ -2030,8 +2072,8 @@ impl DepartureRows {
         transition
     }
 
-    async fn effective_counts(
-        mut self,
+    pub(crate) async fn effective_counts(
+        &self,
         transaction: &DatabaseTransaction,
         now: DateTime<Utc>,
     ) -> Result<AgentDeparture, AgentMembershipError> {
@@ -2049,11 +2091,14 @@ impl DepartureRows {
             .into_iter()
             .map(|(id, _)| id)
             .collect::<BTreeSet<_>>();
-        self.requests.retain(|row| pending.contains(&row.id));
-        Ok(self.counts())
+        Ok(self.counts_for_requests(Some(&pending)))
     }
 
     fn counts(&self) -> AgentDeparture {
+        self.counts_for_requests(None)
+    }
+
+    fn counts_for_requests(&self, pending: Option<&BTreeSet<Uuid>>) -> AgentDeparture {
         let sponsors = self
             .members
             .iter()
@@ -2087,6 +2132,7 @@ impl DepartureRows {
             withdrawn_request_keys: self
                 .requests
                 .iter()
+                .filter(|row| pending.is_none_or(|ids| ids.contains(&row.id)))
                 .filter_map(request_departure_key)
                 .collect(),
             released_goal_keys: self.pursued_goals.iter().map(goal_departure_key).collect(),
@@ -3308,7 +3354,7 @@ async fn archive_goals(
     Ok((frozen, goals))
 }
 
-async fn readable_work_spaces(
+pub(crate) async fn readable_work_spaces(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
     caller: &Caller,
@@ -3481,9 +3527,11 @@ pub(crate) struct SponsoredDeparturePreview {
 pub(crate) async fn preview_org_sponsored_agent_departures(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
-    (tenant, person, viewer): (&str, &str, &str),
+    caller: &Caller,
+    person: &str,
     (approval, now): (Option<Uuid>, DateTime<Utc>),
 ) -> anyhow::Result<SponsoredDeparturePreview> {
+    let tenant = &caller.tenant_id;
     let members = sponsored_members(transaction, tenant, person, None).await?;
     let mut previews = agent_removal_previews(&members);
     let agents: Vec<_> = members
@@ -3505,22 +3553,12 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
     .await?;
     rows.requests.retain(|row| Some(row.id) != approval);
     let tasks = departure_task_agents(&rows, &agents);
-    let visible = sponsored_visible_spaces(transaction, &rows, viewer).await?;
+    let visible = sponsored_visible_spaces(transaction, &rows, caller.person_id()).await?;
     let mut preview = SponsoredDeparturePreview {
         ended_members: rows.members.iter().map(|row| row.id).collect(),
         ..Default::default()
     };
-    for task in &rows.tasks {
-        let returned = rows.returns(task);
-        if !visible.contains(&task.space_id) {
-            preview.private_spaces.insert(task.space_id);
-            preview.private_work.tasks_canceled += u64::from(!returned);
-            preview.private_work.planned_tasks_returned += u64::from(returned);
-        } else if let Some(preview) = tasks.get(&task.id).and_then(|id| previews.get_mut(id)) {
-            preview.tasks_canceled += u64::from(!returned);
-            preview.planned_tasks_returned += u64::from(returned);
-        }
-    }
+    count_sponsored_tasks(&rows, &mut preview, &mut previews, &tasks, &visible);
     count_sponsored_releases(&rows, (&mut preview, &mut previews), &visible);
     let approvals = withdrawal_approvals(transaction, &rows).await?;
     preview.withdrawn = sponsored_withdrawals(
@@ -3538,8 +3576,67 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
         (&tasks, &approvals),
         &visible,
     );
+    let visible: Vec<_> = visible.into_iter().collect();
+    let readable = readable_work_spaces(state, transaction, caller, &visible).await?;
+    let outside =
+        request_access(transaction, caller, state.caller_policy(), &rows.host_joins).await?;
     preview.agents = previews.into_values().collect();
+    filter_sponsored_names(&mut preview.agents, &readable, &outside);
     Ok(preview)
+}
+
+fn filter_sponsored_names(
+    agents: &mut [crate::AgentRemovalPreview],
+    (tasks, requests, goals): &(BTreeSet<String>, BTreeSet<String>, BTreeSet<String>),
+    outside: &HashSet<Uuid>,
+) {
+    for agent in agents {
+        agent
+            .canceled_tasks
+            .retain(|item| tasks.contains(&item.space_id));
+        agent
+            .returned_tasks
+            .retain(|item| tasks.contains(&item.space_id));
+        agent
+            .released_goals
+            .retain(|item| goals.contains(&item.space_id));
+        agent
+            .withdrawn_requests
+            .retain(|item| requests.contains(&item.space_id));
+        agent
+            .outside_withdrawn_requests
+            .retain(|item| Uuid::parse_str(&item.id).is_ok_and(|id| outside.contains(&id)));
+        agent.canceled_tasks.sort();
+        agent.returned_tasks.sort();
+        agent.released_goals.sort();
+        agent.withdrawn_requests.sort();
+        agent.outside_withdrawn_requests.sort();
+    }
+}
+
+fn count_sponsored_tasks(
+    rows: &DepartureRows,
+    preview: &mut SponsoredDeparturePreview,
+    agents: &mut BTreeMap<Uuid, crate::AgentRemovalPreview>,
+    tasks: &BTreeMap<Uuid, Uuid>,
+    visible: &BTreeSet<Uuid>,
+) {
+    for task in &rows.tasks {
+        let returned = rows.returns(task);
+        if !visible.contains(&task.space_id) {
+            preview.private_spaces.insert(task.space_id);
+            preview.private_work.tasks_canceled += u64::from(!returned);
+            preview.private_work.planned_tasks_returned += u64::from(returned);
+        } else if let Some(agent) = tasks.get(&task.id).and_then(|id| agents.get_mut(id)) {
+            if returned {
+                agent.planned_tasks_returned += 1;
+                agent.returned_tasks.push(task_departure_key(task));
+            } else {
+                agent.tasks_canceled += 1;
+                agent.canceled_tasks.push(task_departure_key(task));
+            }
+        }
+    }
 }
 
 fn count_sponsored_releases(
@@ -3550,12 +3647,20 @@ fn count_sponsored_releases(
     ),
     visible: &BTreeSet<Uuid>,
 ) {
+    let goals: BTreeMap<_, _> = rows
+        .pursued_goals
+        .iter()
+        .map(|goal| (goal.id, goal))
+        .collect();
     for pursuit in &rows.pursuits {
         if !visible.contains(&pursuit.space_id) {
             preview.private_spaces.insert(pursuit.space_id);
             preview.private_work.goals_released += 1;
         } else if let Some(agent) = agents.get_mut(&pursuit.agent_id) {
             agent.goals_released += 1;
+            if let Some(goal) = goals.get(&pursuit.goal_id) {
+                agent.released_goals.push(goal_departure_key(goal));
+            }
         }
     }
 }
@@ -3676,6 +3781,13 @@ fn count_sponsored_withdrawals(
             .or_else(|| attachments.iter().find_map(|member| member.agent_id));
         if let Some(agent) = agent.and_then(|id| agents.get_mut(&id)) {
             agent.requests_withdrawn += 1;
+            if let Some(key) = request_departure_key(request) {
+                agent.withdrawn_requests.push(key);
+            } else if spaces.iter().all(|id| visible.contains(id)) {
+                agent
+                    .outside_withdrawn_requests
+                    .push(departure_request_name(request));
+            }
         }
     }
 }
@@ -3697,7 +3809,9 @@ pub(super) fn agent_removal_previews(
                     goals_released: 0,
                     canceled_tasks: Vec::new(),
                     returned_tasks: Vec::new(),
+                    released_goals: Vec::new(),
                     withdrawn_requests: Vec::new(),
+                    outside_withdrawn_requests: Vec::new(),
                 },
             ))
         })
@@ -3825,7 +3939,7 @@ pub async fn lock_agent_control_departure(
     let mut extra = vec![approved];
     if space.is_none() {
         extra.extend(
-            open_outside_requests(tx, tenant, OutsideAsker::Agent(agent))
+            open_outside_requests(tx, tenant, OutsideParty::Agent(agent))
                 .await?
                 .into_iter()
                 .map(|row| row.id),

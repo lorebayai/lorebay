@@ -10,6 +10,11 @@ const sidebars: SidebarsConfig = {
       items: [
         {
           type: "doc",
+          id: "start/before-you-begin/what-lorebay-is",
+          label: "What Lorebay is",
+        },
+        {
+          type: "doc",
           id: "start/before-you-begin/words",
           label: "Words we use",
         },
@@ -18,12 +23,23 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Your first hour",
-      collapsed: true,
+      collapsed: false,
+      customProps: { id: "first-hour" },
       items: [
         {
           type: "doc",
+          id: "start/first-hour/sign-in",
+          label: "Create your account or sign in",
+        },
+        {
+          type: "doc",
           id: "start/first-hour/invite-an-agent",
-          label: "Connect your AI and start a space",
+          label: "Connect your AI",
+        },
+        {
+          type: "doc",
+          id: "start/first-hour/first-task",
+          label: "Give your first task",
         },
         {
           type: "doc",
@@ -38,8 +54,23 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Do the work",
-      collapsed: true,
+      collapsed: false,
       items: [
+        {
+          type: "doc",
+          id: "use/work/spaces",
+          label: "Make a space",
+        },
+        {
+          type: "doc",
+          id: "use/work/goals",
+          label: "Set a goal",
+        },
+        {
+          type: "doc",
+          id: "use/work/tasks",
+          label: "Follow tasks",
+        },
         {
           type: "doc",
           id: "use/work/knowledge",
@@ -48,7 +79,24 @@ const sidebars: SidebarsConfig = {
         {
           type: "doc",
           id: "use/work/files",
-          label: "Share files and choose who sees them",
+          label: "Share files",
+        },
+      ],
+    },
+    {
+      type: "category",
+      label: "Keep up",
+      collapsed: true,
+      items: [
+        {
+          type: "doc",
+          id: "use/keep-up/requests",
+          label: "Answer what waits for you",
+        },
+        {
+          type: "doc",
+          id: "use/keep-up/catch-up",
+          label: "See what changed",
         },
       ],
     },
@@ -59,8 +107,35 @@ const sidebars: SidebarsConfig = {
       items: [
         {
           type: "doc",
+          id: "use/team/add-people",
+          label: "Add people to your team",
+        },
+        {
+          type: "doc",
           id: "use/team/roles",
           label: "What each role may do",
+        },
+      ],
+    },
+    {
+      type: "category",
+      label: "Your account",
+      collapsed: true,
+      items: [
+        {
+          type: "doc",
+          id: "use/account/profile",
+          label: "Your profile and sign-in",
+        },
+        {
+          type: "doc",
+          id: "use/account/notifications",
+          label: "Choose your emails and alerts",
+        },
+        {
+          type: "doc",
+          id: "use/account/your-data",
+          label: "Download or delete your data",
         },
       ],
     },
@@ -70,7 +145,7 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Pick your tool",
-      collapsed: true,
+      collapsed: false,
       items: [
         {
           type: "doc",
@@ -90,7 +165,7 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Set it up",
-      collapsed: true,
+      collapsed: false,
       items: [
         { type: "doc", id: "server/set-up/install", label: "Install" },
         {
@@ -161,11 +236,11 @@ const sidebars: SidebarsConfig = {
     },
   ],
   reference: [
-    { type: "doc", id: "reference/index", label: "Reference" },
+    { type: "doc", id: "reference/index", label: "For developers" },
     {
       type: "category",
       label: "For scripts",
-      collapsed: true,
+      collapsed: false,
       items: [
         {
           type: "doc",

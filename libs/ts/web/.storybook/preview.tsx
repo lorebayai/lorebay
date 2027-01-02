@@ -115,6 +115,11 @@ const preview = {
           styles: { width: "375px", height: "812px" },
           type: "mobile",
         },
+        shortPhone: {
+          name: "Short phone",
+          styles: { width: "390px", height: "667px" },
+          type: "mobile",
+        },
         phoneLandscape: {
           name: "Phone landscape",
           styles: { width: "812px", height: "375px" },

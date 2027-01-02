@@ -241,7 +241,7 @@ function CommentEditor({
 }: {
   comment: CommentMessage;
   savedDraft?: CommentComposerDraft;
-  onDraftSave?: (draft: CommentComposerDraft) => void;
+  onDraftSave?: (draft: CommentComposerDraft | undefined) => void;
   members?: readonly CommentComposerMember[];
   membersFailed?: boolean;
   onRetryMembers?: () => void;
@@ -294,7 +294,7 @@ function CommentEditor({
       )}
       onDraftChange={(next) => {
         setDraft(next);
-        onDraftSave?.(next);
+        onDraftSave?.(next.text === comment.text ? undefined : next);
       }}
       textareaRef={setField}
       blocked={blocked}
@@ -436,7 +436,7 @@ interface CommentItemProps {
   comment: CommentMessage;
   editing: boolean;
   savedDraft?: CommentComposerDraft;
-  onDraftSave?: (draft: CommentComposerDraft) => void;
+  onDraftSave?: (draft: CommentComposerDraft | undefined) => void;
   arriving: boolean;
   highlighted: boolean;
   own: boolean;
@@ -1085,6 +1085,7 @@ export function CommentThread({
     <div
       ref={streamRef}
       className={styles.stream}
+      data-slot="comment-stream"
       tabIndex={phone ? 0 : -1}
       role={phone ? "region" : undefined}
       aria-label={phone ? t("ui.comments.thread.threadLabel") : undefined}
