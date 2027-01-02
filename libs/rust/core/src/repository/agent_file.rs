@@ -444,7 +444,8 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             matcher = matcher.add(Column::Id.is_in(super::unique_uuids(file_ids)));
         }
         if !names.is_empty() {
-            matcher = matcher.add(Column::FileName.is_in(names.iter().cloned()));
+            let unique_names: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+            matcher = matcher.add(Column::FileName.is_in(unique_names));
         }
         let mut rows = Vec::new();
         for chunk in super::unique_uuids(tasks).chunks(super::RESULT_BATCH) {
