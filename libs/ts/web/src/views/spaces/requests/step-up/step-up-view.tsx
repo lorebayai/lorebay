@@ -282,11 +282,11 @@ export function BackLink({
       }}
     >
       {compactPhoneLabel ? (
-        <>
+        <span className={css.backInner}>
           <ChevronLeft className={css.backChevron} aria-hidden="true" />
           <ArrowLeft className={css.backArrow} aria-hidden="true" />
           <span className={css.backLabel}>{shownLabel}</span>
-        </>
+        </span>
       ) : (
         shownLabel
       )}

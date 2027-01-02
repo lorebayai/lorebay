@@ -212,7 +212,14 @@
   .answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
     [data-slot="focused-page-card"] {
     justify-content: center;
+    min-block-size: 100%;
     background: transparent;
+  }
+
+  .answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
+    [data-slot="focused-page-card"]
+    > div:last-of-type {
+    flex: 0 0 auto;
   }
 
   .answeredElsewhere.answeredElsewhere[data-appearance="sheet"]

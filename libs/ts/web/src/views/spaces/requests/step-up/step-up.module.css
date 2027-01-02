@@ -29,6 +29,13 @@
   margin-inline-start: calc(-1 * (var(--space-sm) + var(--space-border)));
 }
 
+.backInner {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  white-space: nowrap;
+}
+
 .backChevron {
   inline-size: 16px;
   block-size: 16px;
