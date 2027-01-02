@@ -538,7 +538,15 @@ async fn drop_goal_cancels_planned_tasks_and_tells_working_agents() {
         let unfiled_parent = start(&f.state, &f.agent, SPACE, "Unfiled parent", None).await;
         let unfiled = try_plan(&f.state, (&f.agent, SPACE), unfiled_parent.task_id.expose(), "Unfiled plan", None).await.unwrap();
         let preview = drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Partner pulled out", false)).await.unwrap_err();
-        assert!(matches!(preview, GoalError::DropPreview { ref preview, .. } if preview.iter().map(|line| line.english()).collect::<Vec<_>>() == vec!["Cancels 2 planned tasks".to_owned(), format!("Tells {}'s agent", w4.key)]));
+        assert!(matches!(
+            preview,
+            GoalError::DropPreview { ref preview, ref effects, .. }
+            if preview.iter().map(|line| line.english()).collect::<Vec<_>>() == vec!["Cancels 2 planned tasks".to_owned(), format!("Tells {}'s agent", w4.key)]
+                && effects.canceled_tasks == 2
+                && effects.told_tasks == 1
+                && effects.withdrawn_requests == 0
+                && effects.released_agent.is_none()
+        ));
         assert_eq!(read_t(&f.state, &f.person, SPACE, &p1.key).await.state, TaskState::Planned);
         assert_eq!(read_task(&f.state, &f.person, SPACE, &w4.key, None).await.unwrap().offering, Some(TaskOffering::ByAgent));
         list_arrivals(&f.state, &f.agent, None).await.unwrap();
@@ -870,12 +878,24 @@ async fn drop_goal_preview_allows_empty_reason_and_counts_open_requests() {
         let preview = drop_g(&state, &f.person, (SPACE, "G-1"), ("", false))
             .await
             .unwrap_err();
+        let problem = preview.problem().unwrap();
+        assert_eq!(
+            problem.members.as_map().get("effects"),
+            Some(&json!({
+                "canceled_tasks": 4,
+                "told_tasks": 0,
+                "withdrawn_requests": 1,
+                "released_agent": null,
+            }))
+        );
         assert!(matches!(
             preview,
-            GoalError::DropPreview { ref preview, .. }
+            GoalError::DropPreview { ref preview, ref effects, .. }
             if preview
                 .iter()
                 .any(|line| line.english() == "Withdraws 1 open request")
+                && effects.withdrawn_requests == 1
+                && effects.released_agent.is_none()
         ));
     })
     .await;

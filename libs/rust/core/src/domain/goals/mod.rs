@@ -1759,7 +1759,11 @@ pub enum GoalError {
     #[error("{0}")]
     DeciderNotAllowed(DeciderRefusal),
     #[error("{}", self.message().english())]
-    DropPreview { goal: String, preview: Vec<Message> },
+    DropPreview {
+        goal: String,
+        preview: Vec<Message>,
+        effects: DropEffects,
+    },
     #[error(transparent)]
     File(#[from] crate::AgentFileError),
     #[error("{}", .0.english())]
@@ -2051,6 +2055,15 @@ pub struct GoalGateEdit {
     pub wording: Option<String>,
     /// The replacement deciding person by ID or username.
     pub person: Option<String>,
+}
+
+/// Structured counts and pursuer name carried alongside drop preview lines.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
+pub struct DropEffects {
+    pub canceled_tasks: usize,
+    pub told_tasks: usize,
+    pub withdrawn_requests: usize,
+    pub released_agent: Option<String>,
 }
 
 /// A reason and confirmation for dropping a goal.

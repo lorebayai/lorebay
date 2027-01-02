@@ -27,7 +27,7 @@ use super::reopened_gates;
 use super::words::{
     goal_achieved_reason, goal_dropped_reason, goal_returned_reason, queue_goal_task_notices,
 };
-use super::{GoalDrop, GoalError, GoalWrite};
+use super::{DropEffects, GoalDrop, GoalError, GoalWrite};
 use crate::StoredReason;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
@@ -114,10 +114,11 @@ pub async fn drop_goal(
         lock_tasks_and_requests(write, &locked, TaskScope::None, None).await?;
         let pursuer = pursuer_name(write, caller, row.id).await?;
         let open = preview_open_with_descendants(write.transaction(), row.id).await?;
-        let preview = drop_preview_lines(write, row, pursuer.as_ref(), &open).await?;
+        let (preview, effects) = drop_preview_lines(write, row, pursuer.as_ref(), &open).await?;
         return Err(GoalError::DropPreview {
             goal: goal_key(row),
             preview,
+            effects,
         });
     }
     clean_line(
@@ -145,7 +146,7 @@ async fn drop_preview_lines(
     goal: &space_goal::Model,
     pursuer: Option<&(String, space_goal_pursuit::Model)>,
     open: &[space_task::Model],
-) -> Result<Vec<Message>, GoalError> {
+) -> Result<(Vec<Message>, DropEffects), GoalError> {
     let mut preview = ending_preview_lines(goal, pursuer, open, PreviewCase::Separate);
     let request_count = count_drop_requests(write, goal.id, open).await?;
     if request_count > 0 {
@@ -155,7 +156,15 @@ async fn drop_preview_lines(
             count = MessageValue::Count(i64::try_from(request_count).unwrap_or(i64::MAX)),
         ));
     }
-    Ok(preview)
+    let canceled_tasks = open.iter().filter(|task| task.state == "planned").count();
+    let told_tasks = open.len().saturating_sub(canceled_tasks);
+    let effects = DropEffects {
+        canceled_tasks,
+        told_tasks,
+        withdrawn_requests: request_count,
+        released_agent: pursuer.map(|(name, _)| name.clone()),
+    };
+    Ok((preview, effects))
 }
 
 async fn count_drop_requests(
