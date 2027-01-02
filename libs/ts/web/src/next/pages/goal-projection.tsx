@@ -296,28 +296,36 @@ function checkState(
 
 type FindingEvidence = GoalReadCheck["findings"][number]["evidence"];
 
-type FileSpace = { namespace: string; space: string; webBase: string };
+type CheckFileAddress = {
+  namespace: string;
+  space: string;
+  webBase: string;
+  key: string;
+  check: string;
+};
 
-/** A finding's file while it can be opened, at its short link or its page. */
-function findingFile(evidence: FindingEvidence | undefined, space: FileSpace) {
+function findingFile(
+  evidence: FindingEvidence | undefined,
+  { webBase, ...address }: CheckFileAddress,
+) {
   const file = evidence?.file;
   if (!file || file.removed) return undefined;
-  const href =
-    file.short_link ??
-    basedRouteHref(space.webBase, "file", {
-      namespace: space.namespace,
-      space: space.space,
-      path: file.id,
-    });
+  const href = file.name
+    ? basedRouteHref(webBase, "goal_check_file", {
+        ...address,
+        name: file.name,
+      })
+    : (file.short_link ??
+      basedRouteHref(webBase, "file", { ...address, path: file.id }));
   return href ? { href, label: file.name } : undefined;
 }
 
 function historyNode(
   f: GoalReadCheck["findings"][number],
-  space: FileSpace,
+  address: CheckFileAddress,
 ): ReactNode {
   const ev = f.evidence;
-  const file = findingFile(ev, space);
+  const file = findingFile(ev, address);
   const parts: ReactNode[] = [f.words];
   if (ev?.link) {
     parts.push(
@@ -359,10 +367,11 @@ export function projectGoalChecks(
     webBase: access.webBase,
   };
   return goal.checks.map((check) => {
+    const address = { ...space, key: goal.key, check: check.key };
     const setter = check.findings.find((f) => f.id === check.state_finding);
     const others = check.findings.filter((f) => f !== setter);
     const ev = setter?.evidence;
-    const file = findingFile(ev, space);
+    const file = findingFile(ev, address);
     const proof = ev?.link ? { href: ev.link, label: ev.link } : file;
     const proofLinks = ev?.link && file ? [file] : undefined;
     const extra = [ev?.note, ev?.file?.removed].filter((v): v is string =>
@@ -430,7 +439,7 @@ export function projectGoalChecks(
       evidence: extra.length > 0 ? extra : undefined,
       history:
         others.length > 0
-          ? others.map((finding) => historyNode(finding, space))
+          ? others.map((finding) => historyNode(finding, address))
           : undefined,
       target,
       decider: check.decider?.in_place?.by.name ?? check.decider?.name,
