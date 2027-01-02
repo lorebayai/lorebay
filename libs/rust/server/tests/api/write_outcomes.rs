@@ -8,6 +8,7 @@ use lorebay_core::{
     AllowAll, Allowance, CallContext, CallTarget, CallerPolicy, Refusal, RefusalKind,
     decode_task_id,
 };
+use lorebay_messages::message;
 use lorebay_server::{AgentWriteOutcome, AgentWriteOutcomeKind, WriteOutcomeObserver};
 use lorebay_types::Surface;
 use serde_json::{Value, json};
@@ -19,8 +20,9 @@ use uuid::Uuid;
 use crate::auth_boundary::mounted_request;
 use crate::helpers::{
     Fixture, browser_session, join_space_agent, json_call, mcp_tool_call, oauth_agent_connection,
-    users_file_builder, verbatim, write_users_file,
+    users_file_builder, write_users_file,
 };
+use crate::languages::{HOST, messages};
 use crate::listeners::{configure, serve};
 
 const RECEIVE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -73,7 +75,7 @@ impl CallerPolicy for RefuseJoinPolicy {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.join_refused")
-                    .sentence(verbatim("No joins here."))
+                    .sentence(message!(messages, "ref-hold"))
                     .build(),
             )
         } else {
@@ -111,7 +113,7 @@ impl World {
             builder = builder.on_write_outcome(observer);
         }
         if let Some(policy) = policy {
-            builder = builder.caller_policy(policy);
+            builder = builder.catalogs(HOST).caller_policy(policy);
         }
         let (serving, (public, internal, _)) = serve(builder).await;
         let public = public.context("missing public listener")?;
@@ -163,14 +165,12 @@ impl World {
     }
 
     async fn connect_agent(&self, name: &str) -> Result<String> {
-        let prompt = json_call(
-            self.internal,
-            ("GET", "/v1/namespaces/team/join-prompt?tool=other"),
-            &self.alice,
-            Value::Null,
-            200,
-        )
-        .await;
+        self.connect_agent_with_tool(name, "other").await
+    }
+
+    async fn connect_agent_with_tool(&self, name: &str, tool: &str) -> Result<String> {
+        let path = format!("/v1/namespaces/team/join-prompt?tool={tool}");
+        let prompt = json_call(self.internal, ("GET", &path), &self.alice, Value::Null, 200).await;
         Ok(oauth_agent_connection((self.public, self.internal), &self.alice, &prompt, name).await)
     }
 
@@ -249,11 +249,27 @@ async fn setup_task(
     Ok((task_id, task_uuid))
 }
 
+async fn mcp_change_task(
+    world: &World,
+    (token, agent_id, task_id): (&str, &str, &str),
+    title: &str,
+    key: Option<&str>,
+) -> String {
+    let mut args = json!({ "agent_id": agent_id, "task_id": task_id, "title": title });
+    if let Some(key) = key {
+        args["idempotency_key"] = json!(key);
+    }
+    mcp_tool_call(world.public, token, "change_task", args).await
+}
+
 #[tokio::test]
 async fn mcp_refused_then_committed_and_replayed_reports_same_operation_and_target() {
     let (world, mut receiver) = World::start_recording().await.unwrap();
     let (space_id, code) = world.create_space("Mcp").await.unwrap();
-    let token = world.connect_agent("Claude Code").await.unwrap();
+    let token = world
+        .connect_agent_with_tool("Claude Code", "claude-code")
+        .await
+        .unwrap();
     let agent_id = world
         .join(&token, &space_id, "McpWriter", &code)
         .await
@@ -263,13 +279,7 @@ async fn mcp_refused_then_committed_and_replayed_reports_same_operation_and_targ
         .unwrap();
     let key = Uuid::now_v7().to_string();
 
-    let bad = mcp_tool_call(
-        world.public,
-        &token,
-        "change_task",
-        json!({ "agent_id": agent_id, "task_id": task_id, "title": "   " }),
-    )
-    .await;
+    let bad = mcp_change_task(&world, (&token, &agent_id, &task_id), "   ", None).await;
     assert!(bad.contains("isError\":true"), "{bad}");
     let first = drain_until(&mut receiver, "ChangeTask").await.unwrap();
     assert!(matches!(
@@ -280,13 +290,7 @@ async fn mcp_refused_then_committed_and_replayed_reports_same_operation_and_targ
     assert_eq!(first.target_id, Some(task_uuid));
     assert!(!first.replayed);
 
-    let ok = mcp_tool_call(
-        world.public,
-        &token,
-        "change_task",
-        json!({ "agent_id": agent_id, "task_id": task_id, "title": "Updated", "idempotency_key": key }),
-    )
-    .await;
+    let ok = mcp_change_task(&world, (&token, &agent_id, &task_id), "Updated", Some(&key)).await;
     assert!(!ok.contains("isError\":true"), "{ok}");
     let second = drain_until(&mut receiver, "ChangeTask").await.unwrap();
     assert_eq!(second.outcome, AgentWriteOutcomeKind::Succeeded);
@@ -294,13 +298,8 @@ async fn mcp_refused_then_committed_and_replayed_reports_same_operation_and_targ
     assert_eq!(second.agent_id, Some(Uuid::parse_str(&agent_id).unwrap()));
     assert!(!second.replayed);
 
-    let replay = mcp_tool_call(
-        world.public,
-        &token,
-        "change_task",
-        json!({ "agent_id": agent_id, "task_id": task_id, "title": "Updated", "idempotency_key": key }),
-    )
-    .await;
+    let replay =
+        mcp_change_task(&world, (&token, &agent_id, &task_id), "Updated", Some(&key)).await;
     assert!(!replay.contains("isError\":true"), "{replay}");
     let third = drain_until(&mut receiver, "ChangeTask").await.unwrap();
     assert_eq!(third.outcome, AgentWriteOutcomeKind::Succeeded);
@@ -608,10 +607,6 @@ async fn rate_limited_writes_emit_nothing() {
         .await
         .unwrap();
     let _ = drain_until(&mut receiver, "JoinSpace").await.unwrap();
-    let _ = setup_task(&world, &space_id, &first_token, &first_agent)
-        .await
-        .unwrap();
-    let _ = drain_until(&mut receiver, "StartTask").await.unwrap();
     let limited = keyed_agent_call(
         world.public,
         ("POST", &format!("{SPACES}/{space_id}/tasks")),
