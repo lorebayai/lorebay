@@ -47,6 +47,7 @@ pub struct GoalDigestSpace {
     pub goals: Vec<GoalDigestRow>,
     pub more: usize,
     pub off_track: usize,
+    pub at_risk: usize,
     pub on_track: usize,
     pub total_goals: usize,
     pub done: i64,
@@ -146,6 +147,7 @@ pub async fn read_goal_changes_in(
 #[derive(Default)]
 struct GoalHealthTotals {
     off_track: usize,
+    at_risk: usize,
     on_track: usize,
     total: usize,
 }
@@ -203,6 +205,7 @@ fn build_digest_spaces(
                 goals: rows,
                 more,
                 off_track: totals.map_or(0, |t| t.off_track),
+                at_risk: totals.map_or(0, |t| t.at_risk),
                 on_track: totals.map_or(0, |t| t.on_track),
                 total_goals: totals.map_or(0, |t| t.total),
                 done: changes.done,
@@ -451,6 +454,7 @@ fn count_goal_health(goals: &[space_goal::Model]) -> HashMap<Uuid, GoalHealthTot
         }
         match goal.health.as_deref() {
             Some("off_track") => entry.off_track += 1,
+            Some("at_risk") => entry.at_risk += 1,
             Some("on_track") => entry.on_track += 1,
             _ => {}
         }
