@@ -157,7 +157,10 @@ export const ChangedWhileEditingPhone: Story = {
 
 export const Deleting: Story = {
   ...story("saved", async (panel, page) => {
-    await press(panel, "Delete");
+    await press(panel, "More actions");
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Delete" }),
+    );
     await page.findByRole("alertdialog");
   }),
   name: "Deleting",

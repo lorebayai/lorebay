@@ -3,13 +3,24 @@
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
-import { DiffView } from "@lorebay/ui/diff-view";
+import {
+  CheckPip,
+  CheckPipsBar,
+  type CheckPipState,
+} from "@lorebay/ui/check-pips";
+import { diffLines } from "@lorebay/ui/diff-view";
+import { Icon } from "@lorebay/ui/icon";
+import { IconButton } from "@lorebay/ui/icon-button";
 import { Input } from "@lorebay/ui/input";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { StatusLabel } from "@lorebay/ui/status-label";
 import { Textarea } from "@lorebay/ui/textarea";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useFormats } from "@lorebay/ui/format";
-import { useContext, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Ellipsis } from "lucide-react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
@@ -21,6 +32,7 @@ import {
 } from "../../../../shell/route-navigation";
 import { ReasonDecision } from "../confirm-achieved/reason-decision";
 import { Cancel, DecisionShell } from "../decision-shell/decision-shell";
+import { goalDate } from "../goal-page/goal-model";
 import type { DecisionReview } from "../../../../api/decision-review";
 import { isReleased } from "../../../../capabilities";
 import {
@@ -32,8 +44,29 @@ import {
   useDecisionCapture,
   type DecisionCapture,
 } from "../../requests/step-up/step-up-view";
-import { GoalProposal } from "../../requests/waiting-on-you/review-evidence";
 import css from "../decision-shell/decision-shell.module.css";
+import cardCss from "./change-card-view.module.css";
+
+const goalHealth = {
+  on_track: "on",
+  at_risk: "risk",
+  off_track: "off",
+  blocked_goal: "blocked",
+  update_missing: "missing",
+  proposed: "proposed",
+} as const;
+
+const checkStates: Record<
+  NonNullable<
+    Extract<DecisionReview, { kind: "goal" }>["change"]["preview"]
+  >["checks"][number]["state"],
+  CheckPipState
+> = {
+  passed: "passed",
+  failed: "failed",
+  claimed_pass: "says",
+  not_checked: "unchecked",
+};
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
@@ -48,6 +81,7 @@ interface ProposedGoalChange {
 }
 
 type GoalChangeReview = Extract<DecisionReview, { kind: "goal" }>;
+type GoalHealthKey = keyof typeof goalHealth;
 type Edits = { due: string; wording: string };
 type ReviewedEdits = {
   basedOnVersion: number;
@@ -56,6 +90,155 @@ type ReviewedEdits = {
   authority?: BoundRequestAuthority;
   handoffHref?: string;
 };
+
+const minSharedRatio = 0.2;
+
+function countNonSpace(text: string): number {
+  let count = 0;
+  for (const ch of text) {
+    if (!/\s/u.test(ch)) count++;
+  }
+  return count;
+}
+
+function splitOuterSpace(text: string): [string, string, string] {
+  const lead = /^\s*/u.exec(text)?.[0] ?? "";
+  const trail = /\s*$/u.exec(text)?.[0] ?? "";
+  const start = lead.length;
+  const end = text.length - trail.length;
+  if (start >= end) return [text, "", ""];
+  return [lead, text.slice(start, end), trail];
+}
+
+function renderWordingDiff(before: string, after: string): ReactNode {
+  const lines = diffLines(before, after);
+  let sameChars = 0;
+  let beforeChars = 0;
+  let afterChars = 0;
+  for (const line of lines) {
+    if (line.kind === "changed") {
+      for (const span of line.spans) {
+        if ("same" in span) {
+          const n = countNonSpace(span.same);
+          sameChars += n;
+          beforeChars += n;
+          afterChars += n;
+        } else {
+          beforeChars += countNonSpace(span.removed);
+          afterChars += countNonSpace(span.added);
+        }
+      }
+    } else if (line.kind === "unchanged") {
+      const n = countNonSpace(line.text);
+      sameChars += n;
+      beforeChars += n;
+      afterChars += n;
+    } else if (line.kind === "removed") {
+      beforeChars += countNonSpace(line.text);
+    } else {
+      afterChars += countNonSpace(line.text);
+    }
+  }
+  const sharedRatio = sameChars / Math.max(beforeChars, afterChars, 1);
+  if (sharedRatio < minSharedRatio) {
+    return (
+      <div className={cardCss.wording}>
+        <p className={cardCss.wordingOld}>{before}</p>
+        <p className={cardCss.wordingNew}>{after}</p>
+      </div>
+    );
+  }
+  const oldParts: ReactNode[] = [];
+  const newParts: ReactNode[] = [];
+  lines.forEach((line, lineIndex) => {
+    const onOld = line.kind !== "added";
+    const onNew = line.kind !== "removed";
+    if (onOld && oldParts.length > 0) oldParts.push("\n");
+    if (onNew && newParts.length > 0) newParts.push("\n");
+    if (line.kind === "changed") {
+      line.spans.forEach((span, spanIndex) => {
+        const key = `${String(lineIndex)}-${String(spanIndex)}`;
+        if ("same" in span) {
+          oldParts.push(span.same);
+          newParts.push(span.same);
+        } else {
+          if (span.removed) {
+            const [lead, core, trail] = splitOuterSpace(span.removed);
+            oldParts.push(
+              lead,
+              core ? (
+                <del key={`r-${key}`} className={cardCss.removedWord}>
+                  {core}
+                </del>
+              ) : null,
+              trail,
+            );
+          }
+          if (span.added) {
+            const [lead, core, trail] = splitOuterSpace(span.added);
+            newParts.push(
+              lead,
+              core ? (
+                <ins key={`a-${key}`} className={cardCss.addedWord}>
+                  {core}
+                </ins>
+              ) : null,
+              trail,
+            );
+          }
+        }
+      });
+    } else if (line.kind === "unchanged") {
+      oldParts.push(line.text);
+      newParts.push(line.text);
+    } else if (line.kind === "removed") {
+      const [lead, core, trail] = splitOuterSpace(line.text);
+      oldParts.push(
+        lead,
+        core ? (
+          <del key={`r-${String(lineIndex)}`} className={cardCss.removedWord}>
+            {core}
+          </del>
+        ) : null,
+        trail,
+      );
+    } else {
+      const [lead, core, trail] = splitOuterSpace(line.text);
+      newParts.push(
+        lead,
+        core ? (
+          <ins key={`a-${String(lineIndex)}`} className={cardCss.addedWord}>
+            {core}
+          </ins>
+        ) : null,
+        trail,
+      );
+    }
+  });
+  return (
+    <div className={cardCss.wording}>
+      <p className={cardCss.wordingOld}>{oldParts}</p>
+      <p className={cardCss.wordingNew}>{newParts}</p>
+    </div>
+  );
+}
+
+function formatDeadline(
+  format: ReturnType<typeof useFormats>,
+  day: string,
+  beside: string,
+  referenceTime: number,
+) {
+  const thisYear = String(new Date(referenceTime).getUTCFullYear());
+  const sameCurrentYear =
+    day.startsWith(thisYear) && beside.startsWith(thisYear);
+  return format.dateTime(day, {
+    month: "short",
+    day: "numeric",
+    year: sameCurrentYear ? undefined : "numeric",
+    timeZone: "UTC",
+  });
+}
 
 export interface ChangeCardViewProps extends SceneNavigation {
   goalKey: string;
@@ -73,6 +256,8 @@ export interface ChangeCardViewProps extends SceneNavigation {
   goal: string;
   context?: ReactNode;
   proposer: string;
+  currentHealth?: GoalHealthKey | null;
+  checkTitles?: Readonly<Record<string, string>>;
   change: ProposedGoalChange;
   review?: GoalChangeReview;
   onPreview?: (
@@ -201,6 +386,8 @@ function ScopedChangeCard({
   goal,
   context,
   proposer,
+  currentHealth,
+  checkTitles,
   change,
   review,
   onPreview,
@@ -228,6 +415,7 @@ function ScopedChangeCard({
   const previewRequest = useRef(0);
   const previewButton = useRef<HTMLButtonElement>(null);
   const [returning, setReturning] = useState(false);
+  const [referenceTime] = useState(() => Date.now());
   const [origin] = useState(() =>
     typeof document !== "undefined" &&
     document.activeElement instanceof HTMLElement
@@ -235,6 +423,21 @@ function ScopedChangeCard({
       : null,
   );
   const decline = useRef<HTMLButtonElement>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  const deadlineRef = useRef<HTMLInputElement>(null);
+  const focusOnModeChange = useRef<"deadline" | "more" | null>(null);
+  useEffect(() => {
+    if (mode === "edit" && focusOnModeChange.current === "deadline") {
+      focusOnModeChange.current = null;
+      deadlineRef.current?.focus({ preventScroll: true });
+    } else if (mode === "read" && focusOnModeChange.current === "more") {
+      focusOnModeChange.current = null;
+      (moreTriggerRef.current?.isConnected
+        ? moreTriggerRef.current
+        : decline.current
+      )?.focus({ preventScroll: true });
+    }
+  }, [mode]);
   const editing = mode === "edit";
   const draft = { due, wording: wording.trim() };
   const altered =
@@ -350,10 +553,112 @@ function ScopedChangeCard({
         }}
       />
     );
+  const approveButton = (permissions?.approve || (editing && !proofHref)) && (
+    <Button
+      size={buttonSize}
+      variant="primary"
+      disabled={
+        !permissions?.approve ||
+        !decisionReview ||
+        (editing && (!draft.wording || !draft.due))
+      }
+      onClick={() => {
+        if (
+          !permissions?.approve ||
+          !decisionReview ||
+          !capture.claim(commandKey, editedCommandKey)
+        )
+          return;
+        onApprove(
+          decisionReview.change.version,
+          editing && altered ? draft : undefined,
+        );
+      }}
+    >
+      {editing
+        ? t("web.goals.changeCard.approveEdits")
+        : t("web.goals.changeCard.approveVersion")}
+    </Button>
+  );
+  const proofButton = proofHref && (
+    <Button
+      size={buttonSize}
+      variant="primary"
+      render={<a href={proofHref} />}
+      onClick={(event) => {
+        followRouteLink(event, proofHref, navigation.onNavigate);
+      }}
+    >
+      {t("web.goals.changeCard.continueToApproval")}
+    </Button>
+  );
+  const headerActions =
+    mayEdit && !editing && !submitted ? (
+      <Menu presentation={phone ? "sheet" : "popover"}>
+        <MenuTrigger
+          render={
+            <IconButton
+              ref={moreTriggerRef}
+              icon={Ellipsis}
+              size={phone ? "touch" : "md"}
+              label={t("web.goals.changeCard.moreActions")}
+            />
+          }
+        />
+        <MenuContent align="end">
+          <MenuItem
+            value="edit"
+            onSelect={() => {
+              resetPreview();
+              focusOnModeChange.current = "deadline";
+              setMode("edit");
+            }}
+          >
+            {t("web.goals.changeCard.editThenApprove")}
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+    ) : undefined;
+  const shownDue = editing ? due : change.due;
+  const shownWording = editing ? wording : change.wording;
+  const effectLines =
+    decisionReview && decisionReview.change.effects.length > 0
+      ? decisionReview.change.effects
+      : effect
+        ? [effect]
+        : [];
+  const previewData = decisionReview?.change.preview;
+  const currentDay = goalDate(change.currentDue, referenceTime);
+  const shownDay = goalDate(shownDue, referenceTime);
+  const thisYear = String(new Date(referenceTime).getUTCFullYear());
+  const showYear = Boolean(
+    currentDay &&
+    shownDay &&
+    !(currentDay.startsWith(thisYear) && shownDay.startsWith(thisYear)),
+  );
+  const beforeHealth = currentHealth ?? null;
+  const afterHealth = previewData?.health ?? null;
+  const canPreview = Boolean(previewData || (editing && altered && onPreview));
+  const checkRows = previewData
+    ? previewData.checks.map((check) => ({
+        key: check.id ?? check.key,
+        state: checkStates[check.state],
+        rawState: check.state,
+        title:
+          checkTitles?.[check.key] ??
+          (check.key === change.checkId ? change.checkTitle : undefined),
+      }))
+    : [];
+  const allChecksTitled = checkRows.every((row) => Boolean(row.title));
+  const passedChecks = checkRows.filter((row) => row.state === "passed").length;
   return (
     <DecisionShell
-      title={t("web.goals.changeCard.title")}
+      title={t("web.goals.changeCard.questionTitle", {
+        goal: isolate(goal),
+      })}
       context={context}
+      contextFirst
+      headerActions={headerActions}
       phone={phone}
       answer={phone}
       onClose={onClose}
@@ -365,66 +670,28 @@ function ScopedChangeCard({
           <Button size={buttonSize} onClick={onClose}>
             {t("web.goals.changeCard.close")}
           </Button>
+        ) : editing ? (
+          <>
+            <Cancel
+              phone={phone}
+              onClick={() => {
+                resetPreview();
+                focusOnModeChange.current = "more";
+                setMode("read");
+                setDue(change.due);
+                setWording(change.wording);
+              }}
+            />
+            {approveButton}
+            {proofButton}
+          </>
         ) : (
           <>
-            {(permissions?.approve || (editing && !proofHref)) && (
-              <Button
-                size={buttonSize}
-                variant="primary"
-                disabled={
-                  !permissions?.approve ||
-                  !decisionReview ||
-                  (editing && (!draft.wording || !draft.due))
-                }
-                onClick={() => {
-                  if (
-                    !permissions?.approve ||
-                    !decisionReview ||
-                    !capture.claim(commandKey, editedCommandKey)
-                  )
-                    return;
-                  onApprove(
-                    decisionReview.change.version,
-                    editing && altered ? draft : undefined,
-                  );
-                }}
-              >
-                {editing
-                  ? t("web.goals.changeCard.approveEdits")
-                  : t("web.goals.changeCard.approveVersion", {
-                      version: format.number(change.version, {
-                        useGrouping: false,
-                      }),
-                    })}
-              </Button>
-            )}
-            {proofHref && (
-              <Button
-                size={buttonSize}
-                variant="primary"
-                render={<a href={proofHref} />}
-                onClick={(event) => {
-                  followRouteLink(event, proofHref, navigation.onNavigate);
-                }}
-              >
-                {t("web.goals.changeCard.continueToApproval")}
-              </Button>
-            )}
-            {mayEdit && !editing && (
-              <Button
-                size={buttonSize}
-                onClick={() => {
-                  resetPreview();
-                  setMode("edit");
-                }}
-              >
-                {t("web.goals.changeCard.editThenApprove")}
-              </Button>
-            )}
-            {!editing && basePermissions?.decline && (
+            {basePermissions?.decline && (
               <Button
                 ref={decline}
                 size={buttonSize}
+                variant="secondary"
                 onClick={() => {
                   setReturning(false);
                   setMode("decline");
@@ -433,19 +700,8 @@ function ScopedChangeCard({
                 {t("web.goals.changeCard.declineAction")}
               </Button>
             )}
-            <Cancel
-              phone={phone}
-              onClick={
-                editing
-                  ? () => {
-                      resetPreview();
-                      setMode("read");
-                      setDue(change.due);
-                      setWording(change.wording);
-                    }
-                  : onClose
-              }
-            />
+            {approveButton}
+            {proofButton}
           </>
         )
       }
@@ -455,21 +711,68 @@ function ScopedChangeCard({
           {stale}
         </Notice>
       ) : (
-        <>
+        <div className={cardCss.change}>
           {revised && (
             <Notice tone="warning" role="status">
               {revised}
             </Notice>
           )}
-          {decisionReview && (
-            <GoalProposal review={decisionReview} showPreview={preview} />
+          {currentDay && shownDay && currentDay !== shownDay && (
+            <div
+              className={cardCss.dates}
+              data-with-year={showYear || undefined}
+            >
+              <div className={cardCss.dateColumn}>
+                <span className={[cardCss.date, cardCss.dateBefore].join(" ")}>
+                  {formatDeadline(format, currentDay, shownDay, referenceTime)}
+                </span>
+                {beforeHealth && (
+                  <span className={cardCss.dateState}>
+                    {t("web.goals.changeCard.healthState", {
+                      state: beforeHealth,
+                    })}
+                  </span>
+                )}
+              </div>
+              <div className={cardCss.dateTarget}>
+                <span className={cardCss.dateArrow} aria-hidden="true">
+                  →
+                </span>
+                <VisuallyHidden>
+                  {t("web.goals.changeCard.dateBecomes")}
+                </VisuallyHidden>
+                <div className={cardCss.dateColumn}>
+                  <span className={cardCss.date}>
+                    {formatDeadline(
+                      format,
+                      shownDay,
+                      currentDay,
+                      referenceTime,
+                    )}
+                  </span>
+                  {afterHealth && (
+                    <span className={cardCss.dateState}>
+                      {t(
+                        beforeHealth === afterHealth
+                          ? "web.goals.changeCard.healthStillState"
+                          : "web.goals.changeCard.healthState",
+                        { state: afterHealth },
+                      )}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
           )}
+          {change.currentWording !== shownWording &&
+            renderWordingDiff(change.currentWording, shownWording)}
           {editing ? (
             <dl className={css.terms}>
               <div>
                 <dt>{t("web.goals.changeCard.deadline")}</dt>
                 <dd>
                   <Input
+                    ref={deadlineRef}
                     type="date"
                     aria-label={t("web.goals.changeCard.newDeadline")}
                     value={due}
@@ -482,7 +785,7 @@ function ScopedChangeCard({
                 </dd>
               </div>
               <div>
-                <dt>{change.checkId}</dt>
+                <dt>{t("web.goals.changeCard.checkWording")}</dt>
                 <dd>
                   <Textarea
                     aria-label={t("web.goals.changeCard.newWording")}
@@ -497,46 +800,25 @@ function ScopedChangeCard({
                 </dd>
               </div>
             </dl>
-          ) : !review ? (
-            <>
-              <p>
-                {t.rich("web.goals.changeCard.rationale", {
-                  proposer,
-                  rationale,
-                  v: (chunks) => <bdi>{chunks}</bdi>,
-                  q: (chunks) => <q>{chunks}</q>,
-                })}
+          ) : (
+            rationale && (
+              <p className={cardCss.rationale}>
+                <q dir="auto">{rationale}</q>
               </p>
-              <p>
-                {t("web.goals.changeCard.deadlineChange", {
-                  current: format.monthDay(change.currentDue),
-                  next: format.monthDay(change.due),
-                })}
-              </p>
-              <DiffView
-                title={change.checkTitle ?? change.currentWording}
-                path={goal}
-                changes={[
-                  {
-                    byline: proposer,
-                    body: {
-                      before: change.currentWording,
-                      after: change.wording,
-                    },
-                  },
-                ]}
-                surface="embedded"
-                context="full"
-                header="legend"
-              />
-              <p>{effect}</p>
-            </>
-          ) : null}
-          {review && (
+            )
+          )}
+          {effectLines.length > 0 && (
+            <div className={cardCss.effects}>
+              {effectLines.map((line, index) => (
+                <p key={index}>{line}</p>
+              ))}
+            </div>
+          )}
+          {canPreview && (
             <div>
               <Button
                 ref={previewButton}
-                className={css.previewToggle}
+                className={cardCss.previewToggle}
                 size={buttonSize}
                 variant="ghost"
                 aria-expanded={preview}
@@ -553,10 +835,62 @@ function ScopedChangeCard({
                   void showPreview();
                 }}
               >
-                {preview
-                  ? t("web.goals.changeCard.hidePreview")
-                  : t("web.goals.changeCard.previewAsApproved")}
+                <span className={cardCss.previewToggleContent}>
+                  {preview
+                    ? t("web.goals.changeCard.hidePreview")
+                    : t("web.goals.changeCard.seeGoal")}
+                  <span
+                    className={cardCss.chevron}
+                    data-open={preview || undefined}
+                    aria-hidden="true"
+                  >
+                    <Icon icon={ChevronDown} size="sm" />
+                  </span>
+                </span>
               </Button>
+              {preview && previewData && (
+                <div className={cardCss.preview}>
+                  <p className={cardCss.previewSummary}>
+                    {previewData.health && (
+                      <StatusLabel
+                        object="goal"
+                        state={goalHealth[previewData.health]}
+                      />
+                    )}
+                    <span className={cardCss.previewReason}>
+                      {previewData.reason}
+                    </span>
+                  </p>
+                  {checkRows.length > 0 &&
+                    (allChecksTitled ? (
+                      <ul className={cardCss.pips} role="list">
+                        {checkRows.map((check) => (
+                          <li key={check.key}>
+                            <CheckPip state={check.state} aria-hidden="true" />{" "}
+                            {check.title}{" "}
+                            <span className={cardCss.muted}>
+                              {t("web.goals.changeCard.checkState", {
+                                state: check.rawState,
+                              })}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <div className={cardCss.pipsBar}>
+                        <CheckPipsBar
+                          states={checkRows.map((check) => check.state)}
+                        />
+                        <span className={cardCss.muted}>
+                          {t("web.goals.changeCard.checksSummary", {
+                            passed: passedChecks,
+                            total: checkRows.length,
+                          })}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              )}
             </div>
           )}
           <OutcomeLine
@@ -573,14 +907,12 @@ function ScopedChangeCard({
               void showPreview();
             }}
           />
-          {readOnly ? (
+          {readOnly && (
             <CapabilityLine cause="read-only">
               {t("web.goals.changeCard.readOnly")}
             </CapabilityLine>
-          ) : (
-            <p>{t("web.goals.changeCard.nothingChanges")}</p>
           )}
-        </>
+        </div>
       )}
     </DecisionShell>
   );

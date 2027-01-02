@@ -36,7 +36,7 @@ import {
 } from "../editor/entry-draft";
 import { EntryEditorActions, EntryEditorPage } from "../editor/entry-workflow";
 import { KnowledgeView } from "./knowledge-view";
-import { entriesIn } from "./model";
+import { entriesIn, type KnowledgeFolderOption } from "./model";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { KnowledgeEntryStory } from "../../../../sample/knowledge-entry-story";
 const meta = {
@@ -605,6 +605,121 @@ export const NonLatinCombiningMarks: Story = {
   },
 };
 
+const nestedFolders: readonly KnowledgeFolderOption[] = [
+  { path: [], label: keptRoot.name, name: keptRoot.name },
+  { path: ["sales"], label: "Sales", name: "Sales" },
+  { path: ["sales", "partners"], label: "Sales / Partners", name: "Partners" },
+  {
+    path: ["sales", "partners", "europe"],
+    label: "Sales / Partners / Europe",
+    name: "Europe",
+  },
+];
+
+function NestedFolderEditorStory({ phone }: { phone: boolean }) {
+  const t = useTranslations();
+  const format = useFormats();
+  const base: Draft = {
+    name: "Partner discount thresholds",
+    summary: "Approval limits for European partner quotes.",
+    folder: "Sales / Partners / Europe",
+    folderPath: ["sales", "partners", "europe"],
+    body: "Use whole euros and confirm renewals with the account lead.",
+  };
+  const [draft, setDraft] = useState<Draft>(base);
+  const navigation = sampleNavigation(arrangeFrame, undefined, true);
+  const spaceHref = routePath("space", {
+    namespace: world.org.slug,
+    space: keptSpace.id,
+  });
+  const entryEditor = (
+    <EntryEditorPage
+      namespace={world.org.slug}
+      spaceId={keptSpace.id}
+      spaceSlug={keptSpace.id}
+      webBase={mount}
+      navigation={navigation}
+      phone={phone}
+      formId="nested-folder-editor"
+      spaceName={keptSpace.name}
+      base={base}
+      draft={draft}
+      entries={[keptFirst]}
+      folders={nestedFolders}
+      creating
+      canSetReviewDate={false}
+      canMarkRule={false}
+      hue="sales"
+      impact={ruleImpact(t, format, 0, 0, "", "")}
+      today={knowledgeDate}
+      onUpdate={setDraft}
+      folderOf={() => "Sales / Partners / Europe"}
+      entryHref={() => undefined}
+      actions={
+        <EntryEditorActions
+          phone={phone}
+          formId="nested-folder-editor"
+          spaceName={keptSpace.name}
+          base={base}
+          draft={draft}
+          contributor={false}
+          onClose={() => {}}
+        />
+      }
+      onBack={() => {}}
+      onDialog={() => {}}
+    />
+  );
+  return (
+    <FrameWebBase.Provider value={mount}>
+      <SampleAppFrame
+        {...arrangeFrame}
+        area="spaces"
+        section="knowledge"
+        spaceId={keptSpace.id}
+        breadcrumb={{
+          ancestors: [{ label: keptSpace.name, href: spaceHref }],
+          current: "Knowledge",
+        }}
+        spacePageLayout
+        scrollPhoneWorkspace
+        phonePage="full"
+        singleKeyShortcuts={false}
+        onSingleKeyShortcutsChange={() => {}}
+        onNavigate={() => {}}
+        onCreateSpace={() => {}}
+        onSignOut={() => {}}
+      >
+        <KnowledgeView
+          namespace={world.org.slug}
+          spaceId={keptSpace.id}
+          spaceSlug={keptSpace.id}
+          webBase={mount}
+          navigation={navigation}
+          root={keptRoot}
+          location={{
+            path: keptFirst.canonicalPath ?? [],
+            entryId: keptFirst.id,
+          }}
+          query=""
+          phone={phone}
+          canReview={false}
+          canEdit
+          canFix
+          spacePageLayout
+          spaceName={keptSpace.name}
+          entryEditor={entryEditor}
+          onLocation={() => {}}
+          onQuery={() => {}}
+          onAction={() => {}}
+          onReview={() => {}}
+          onFix={() => {}}
+        />
+      </SampleAppFrame>
+    </FrameWebBase.Provider>
+  );
+}
+
 function EditorAttachmentUploadStory({
   phone,
   upload,
@@ -761,6 +876,28 @@ function EditorAttachmentUploadStory({
     </FrameWebBase.Provider>
   );
 }
+
+export const NestedFolderPicker: Story = {
+  name: "Nested folder picker",
+  render: () => <NestedFolderEditorStory phone={false} />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const trigger = canvas.getByRole("combobox", { name: "Folder" });
+    await expect(trigger).toHaveTextContent("In Europe");
+    await expect(trigger).not.toHaveTextContent(" / ");
+    await userEvent.click(trigger);
+    const option = await page.findByRole("option", {
+      name: "Sales / Partners / Europe",
+    });
+    await waitFor(() => expect(option).toBeVisible());
+  },
+};
+
+export const NestedFolderPickerPhone: Story = {
+  name: "Nested folder picker on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <NestedFolderEditorStory phone />,
+};
 
 export const EditorAttachmentChosen: Story = {
   name: "Attachment chosen",

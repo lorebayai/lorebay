@@ -73,12 +73,6 @@
   display: block;
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
-}
-
 .sharePicker {
   --line-picker-max-height: 18rem;
 }
@@ -95,10 +89,6 @@
   (height <= 430px) and (orientation: landscape) and (pointer: coarse) {
   .panel {
     --full-page-action-typography: var(--type-label-button-touch);
-  }
-
-  .actions {
-    display: grid;
   }
 
   .sharePicker {

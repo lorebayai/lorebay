@@ -216,6 +216,10 @@
   background: var(--color-surface-raised);
 }
 
+.overlay[data-record]:not([data-phone]) .toolbar {
+  padding-inline-start: 20px;
+}
+
 .overlay.overlay[data-variant="overlay"][data-floating] {
   margin: var(--space-md);
   block-size: calc(100dvh - 2 * var(--space-md));
@@ -382,6 +386,7 @@
   flex: 1;
   margin: 0;
   font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
   min-inline-size: 0;
   overflow-x: auto;
   overflow-wrap: normal;
@@ -430,10 +435,6 @@
   flex-wrap: wrap;
   gap: var(--space-2xs);
   justify-content: end;
-}
-
-.overlay[data-record][data-phone] .recordTitle {
-  font: var(--type-headline-sm);
 }
 
 .overlay[data-record][data-phone] .recordDescription {

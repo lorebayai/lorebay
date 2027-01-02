@@ -45,13 +45,7 @@ import {
 } from "@lorebay/ui/select";
 import { Face, Modal } from "@lorebay/ui/space-list";
 import { EntryAttachments } from "@lorebay/ui/reading";
-import {
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import {
   InlineUploadRow,
@@ -83,6 +77,7 @@ import {
 import css from "./entry-editor.module.css";
 
 const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
+const isolate = (value: string) => `\u2068${value}\u2069`;
 const summaryMaxLength = 120;
 const summaryWarnLength = 100;
 function normalizeTitle(value: string) {
@@ -506,8 +501,13 @@ export function EntryEditor({
   const [namingFolder, setNamingFolder] = useState(namesFolder);
   const baseOptions = availableFolders.map((item) =>
     typeof item === "string"
-      ? { key: item, label: item, path: undefined }
-      : { key: optionKey(item.path), label: item.label, path: item.path },
+      ? { key: item, label: item, name: undefined, path: undefined }
+      : {
+          key: optionKey(item.path),
+          label: item.label,
+          name: item.name,
+          path: item.path,
+        },
   );
   const folderOptions = [
     ...baseOptions,
@@ -516,7 +516,12 @@ export function EntryEditor({
         (name) =>
           !baseOptions.some((option) => option.label === name && !option.path),
       )
-      .map((name) => ({ key: `custom:${name}`, label: name, path: undefined })),
+      .map((name) => ({
+        key: `custom:${name}`,
+        label: name,
+        name: undefined,
+        path: undefined,
+      })),
   ];
   const labelCounts = new Map<string, number>();
   for (const option of folderOptions) {
@@ -528,44 +533,20 @@ export function EntryEditor({
       ? optionKey(draft.folderPath)
       : (folderOptions.find((option) => option.label === draft.folder)?.key ??
         draft.folder);
+  const selectedOption = folderOptions.find(
+    (option) => option.key === selectedFolderKey,
+  );
+  const selectedFolderName =
+    selectedOption?.name ??
+    draft.folderPath?.at(-1) ??
+    draft.folder.split(/\s*\/\s*/).at(-1) ??
+    draft.folder;
+  const fullFolderLabel = selectedOption?.label ?? draft.folder;
   const attachmentInput = useRef<HTMLInputElement>(null);
   const optionsTrigger = useRef<HTMLButtonElement>(null);
-  const placementId = useId();
   const size = phone ? "touch" : "lg";
   const showLimit = canMarkRule && (draft.rule || initial.rule);
   const path = draft.folder + " › " + draft.name;
-  const folderEntries = creating
-    ? entries
-        .filter(({ id, proposed, canonicalPath }) => {
-          if (proposed) return false;
-          if (draft.folderPath !== undefined && canonicalPath !== undefined) {
-            return sameFolderPaths(canonicalPath, draft.folderPath, true);
-          }
-          return folderOf(id) === draft.folder;
-        })
-        .map(({ name }) => name)
-        .sort(format.compare)
-    : [];
-  const before = folderEntries.findLast(
-    (name) => format.compare(name, draft.name) <= 0,
-  );
-  const after = folderEntries.find(
-    (name) => format.compare(name, draft.name) > 0,
-  );
-  const placement = t.rich("web.library.editor.placement", {
-    kind:
-      before && after
-        ? "between"
-        : before
-          ? "after"
-          : after
-            ? "before"
-            : "first",
-    before: before ?? "",
-    after: after ?? "",
-    first: (chunks) => <bdi>{chunks}</bdi>,
-    second: (chunks) => <bdi>{chunks}</bdi>,
-  });
   const words = foldLetters(`${draft.name} ${draft.summary}`)
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word.length >= 4);
@@ -686,23 +667,25 @@ export function EntryEditor({
               ? css.folderChoiceTrigger
               : css.editorChoiceTrigger
           }
-          aria-describedby={
-            creating &&
-            draft.name.trim() &&
-            draft.folder.trim() &&
-            !namingFolder
-              ? placementId
-              : undefined
-          }
         >
           <SelectValue placeholder={t("web.library.editor.folderPlaceholder")}>
-            {namingFolder
-              ? t("web.library.editor.newFolderOption")
-              : draft.folder.trim()
-                ? creating
-                  ? t("web.library.editor.folderIn", { folder: draft.folder })
-                  : draft.folder
-                : undefined}
+            {namingFolder ? (
+              t("web.library.editor.newFolderOption")
+            ) : draft.folder.trim() ? (
+              <span
+                title={
+                  fullFolderLabel !== selectedFolderName
+                    ? isolate(fullFolderLabel)
+                    : undefined
+                }
+              >
+                {creating
+                  ? t("web.library.editor.folderIn", {
+                      folder: selectedFolderName,
+                    })
+                  : selectedFolderName}
+              </span>
+            ) : undefined}
           </SelectValue>
         </SelectTrigger>
         <SelectContent className={css.sheetInset}>
@@ -1349,17 +1332,6 @@ export function EntryEditor({
           />
         </div>
       )}
-      {/* Notes that come and go as a person types sit below every field. */}
-      <div className={css.notes}>
-        {creating &&
-          draft.name.trim() &&
-          draft.folder.trim() &&
-          !namingFolder && (
-            <p className={css.placement} id={placementId}>
-              {placement}
-            </p>
-          )}
-      </div>
       {unfollowable.length > 0 && (
         <p className={css.inlineNotice} role="status">
           {t("web.library.editor.unfollowableLinks", {

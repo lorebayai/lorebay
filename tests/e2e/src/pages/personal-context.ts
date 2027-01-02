@@ -68,10 +68,35 @@ export class PersonalContextPage {
     await expect(this.panel()).not.toContainText(text);
   }
 
-  async startEdit(): Promise<void> {
-    await this.panel()
-      .getByRole("button", { name: /^(Edit|Add Personal context)$/u })
+  async pressAction(name: string | RegExp): Promise<void> {
+    const direct = this.panel().getByRole("button", {
+      name,
+      exact: typeof name === "string",
+    });
+    const more = this.panel().getByRole("button", {
+      name: "More actions",
+      exact: true,
+    });
+    await expect(
+      direct.or(more).filter({ visible: true }).first(),
+    ).toBeVisible();
+    if (await direct.isVisible()) {
+      await direct.click();
+      return;
+    }
+    await more.click();
+    const menu = this.page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    await menu
+      .getByRole("menuitem", {
+        name,
+        exact: typeof name === "string",
+      })
       .click();
+  }
+
+  async startEdit(): Promise<void> {
+    await this.pressAction(/^(Edit|Add Personal context)$/u);
     await expect(this.panel().getByRole("textbox")).toBeVisible();
   }
 
@@ -122,7 +147,7 @@ export class PersonalContextPage {
     path: string;
     summary: string;
   }): Promise<void> {
-    await this.press("Propose to Knowledge");
+    await this.pressAction("Propose to Knowledge");
     await this.chooseLines(first, last);
     await this.panel()
       .getByLabel("Folder and page name", { exact: true })
@@ -142,7 +167,7 @@ export class PersonalContextPage {
   }
 
   async openDeleteConfirmation(): Promise<Locator> {
-    await this.press("Delete");
+    await this.pressAction("Delete");
     const dialog = this.page.getByRole("alertdialog");
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Delete Personal context?");

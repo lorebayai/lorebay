@@ -2,7 +2,7 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 0;
-  inline-size: min(42rem, calc(100vw - var(--space-2xl)));
+  inline-size: min(var(--space-dialog-max), calc(100vw - var(--space-2xl)));
   max-block-size: calc(100dvh - var(--space-3xl));
   padding: 0;
   overflow: hidden;
@@ -16,21 +16,32 @@
 }
 .header {
   display: grid;
-  gap: var(--space-2xs);
-  position: relative;
-  padding-inline-end: var(--space-3xl);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
   padding-block-end: var(--space-sm);
+}
+.header:has(.headerTools) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-xs);
+}
+.headerText {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+.headerText[data-context-first] {
+  gap: var(--space-md);
+}
+.headerTools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
 }
 .title.title {
   margin: 0;
   padding: 0;
   font: var(--type-headline-md);
   font-variation-settings: var(--type-headline-md-variation);
-}
-.close {
-  position: absolute;
-  inset-block-start: var(--space-md);
-  inset-inline-end: var(--space-md);
 }
 .body {
   display: grid;
@@ -89,15 +100,6 @@
   text-align: center;
 }
 
-.dialog:not([data-phone]) .previewToggle {
-  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
-}
-
-.dialog[data-phone] .previewToggle,
-.focused .previewToggle {
-  padding-inline: 0;
-}
-
 .dialog:not([data-phone]) .fileAction {
   margin-inline: calc(-1 * (var(--button-padding) + var(--space-border)));
 }
@@ -121,7 +123,6 @@
 
 .actions[data-phone] {
   --button-touch-height: var(--space-2xl);
-  --button-touch-typography: var(--type-label-button);
 
   align-items: stretch;
 }
@@ -191,9 +192,6 @@
   padding: 0;
 }
 .dialog[data-phone][data-presentation="dialog"]:not([data-answer]) {
-  --edge-top: max(var(--space-md), env(safe-area-inset-top));
-  --edge-end: max(var(--space-md), env(safe-area-inset-right));
-
   inline-size: 100%;
   max-inline-size: none;
   block-size: min(100dvh, var(--visual-viewport-height, 100dvh));
@@ -207,22 +205,14 @@
 .dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .header,
 .dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .body,
 .dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .footer {
-  padding-inline-start: max(var(--space-md), env(safe-area-inset-left));
-  padding-inline-end: var(--edge-end);
+  padding-left: max(var(--space-md), env(safe-area-inset-left));
+  padding-right: max(var(--space-md), env(safe-area-inset-right));
 }
 .dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .header {
-  padding-block: calc(var(--edge-top) + var(--space-lg) - var(--space-md))
-    var(--space-sm);
-  padding-inline-end: calc(
-    var(--edge-end) + var(--space-3xl) - var(--space-md)
-  );
+  padding-block: max(var(--space-md), env(safe-area-inset-top)) var(--space-sm);
 }
 .dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .footer {
   padding-block-end: max(var(--space-sm), env(safe-area-inset-bottom));
-}
-.dialog[data-phone] .close {
-  inset-block-start: var(--edge-top);
-  inset-inline-end: var(--edge-end);
 }
 /* A dialog keeps its presentation while open, so it can turn phone-sized. */
 .dialog[data-answer][data-phone][data-presentation="dialog"] {
@@ -264,8 +254,8 @@
 .dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .header,
 .dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .body,
 .dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .footer {
-  padding-inline: max(var(--space-md), env(safe-area-inset-left))
-    max(var(--space-md), env(safe-area-inset-right));
+  padding-left: max(var(--space-md), env(safe-area-inset-left));
+  padding-right: max(var(--space-md), env(safe-area-inset-right));
 }
 .dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .close {
   display: none;
@@ -330,5 +320,4 @@
 
 .inlineActions[data-phone] {
   --button-touch-height: var(--space-2xl);
-  --button-touch-typography: var(--type-label-button);
 }

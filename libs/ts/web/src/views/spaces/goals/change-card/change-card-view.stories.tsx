@@ -29,11 +29,15 @@ export const ChangeEditPhone: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await page.findByRole("button", { name: "Edit, then approve" }),
+      await page.findByRole("button", { name: "More actions" }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Edit, then approve" }),
     );
     await expect(
       await page.findByRole("textbox", { name: "New wording" }),
     ).toBeInTheDocument();
+    await expect(await page.findByLabelText("New deadline")).toHaveFocus();
   },
 };
 

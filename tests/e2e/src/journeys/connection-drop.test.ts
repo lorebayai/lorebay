@@ -110,9 +110,11 @@ for (const [size, viewport] of Object.entries(sizes)) {
       relay.restore();
       // The live stream backs off while the connection is down, so reconnecting takes a while.
       await expect(offline).toBeHidden({ timeout: 40_000 });
-      await expect(
-        writer.getByText("After Away.md", { exact: true }),
-      ).toBeVisible();
+      if (size === "on a computer") {
+        await expect(
+          writer.getByRole("link", { name: /^Away\.md\b/ }).first(),
+        ).toBeVisible();
+      }
       await expect(body).toHaveValue(written);
       await knowledge.submit("Publish");
       // The confirmation's diff shows the text too; only the entry's own page has its menu.
@@ -131,6 +133,12 @@ for (const [size, viewport] of Object.entries(sizes)) {
       await context.unroute("**/*", answerForServer);
       relay.restore();
       await expect(away).toBeHidden({ timeout: 40_000 });
+      if (size === "on a phone") {
+        await knowledge.openLanding(org.slug, space.slug);
+        await expect(
+          writer.getByRole("link", { name: /^Away\.md\b/ }).first(),
+        ).toBeVisible();
+      }
     } finally {
       relay.close();
     }
@@ -196,7 +204,7 @@ test("web/shell/not-found: Retrying a publish whose reply was dropped finishes a
   // genuinely exercises skipping the client's duplicate-title check.
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(
-    session.page.getByText("After Lost reply notes", { exact: true }),
+    session.page.getByRole("link", { name: /^Lost reply notes\b/ }).first(),
   ).toBeVisible();
   await knowledge.submit("Publish");
   await expect(knowledge.entryMoreButton("Lost reply notes")).toBeVisible();

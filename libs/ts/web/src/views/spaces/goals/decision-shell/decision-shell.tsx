@@ -21,6 +21,8 @@ import css from "./decision-shell.module.css";
 export interface DecisionShellProps {
   title: ReactNode;
   context?: ReactNode;
+  contextFirst?: boolean;
+  headerActions?: ReactNode;
   phone: boolean;
   /** A 460px question, and on a phone a sheet sized to its content. */
   answer?: boolean;
@@ -39,6 +41,8 @@ export interface DecisionShellProps {
 export function DecisionShell({
   title,
   context,
+  contextFirst,
+  headerActions,
   phone,
   answer,
   onClose,
@@ -103,18 +107,35 @@ export function DecisionShell({
         }}
       >
         <header className={css.header}>
-          <DialogTitle className={css.title}>{title}</DialogTitle>
-          {byline}
-          <IconButton
-            className={css.close}
-            icon={X}
-            label={t("web.goals.decisionShell.close")}
-            onClick={onClose}
-          />
+          <div
+            className={css.headerText}
+            data-context-first={contextFirst || undefined}
+          >
+            {contextFirst && byline}
+            <DialogTitle className={css.title}>{title}</DialogTitle>
+            {!contextFirst && byline}
+          </div>
+          {(headerActions || !(answer && phone)) && (
+            <div className={css.headerTools}>
+              {headerActions}
+              {!(answer && phone) && (
+                <IconButton
+                  className={css.close}
+                  icon={X}
+                  label={t("web.goals.decisionShell.close")}
+                  onClick={onClose}
+                />
+              )}
+            </div>
+          )}
         </header>
         <ScrollBody className={css.body}>{children}</ScrollBody>
         <footer className={css.footer}>
-          <DialogFooter className={css.actions} data-phone={phone || undefined}>
+          <DialogFooter
+            className={css.actions}
+            data-phone={phone || undefined}
+            data-sheet={phone || undefined}
+          >
             {actions}
           </DialogFooter>
           {actionHint && (

@@ -14,11 +14,18 @@ import {
   FieldError,
   FieldLabel,
 } from "@lorebay/ui/field";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { OutcomeLine, OutcomeRefresh } from "@lorebay/ui/outcome-line";
-import { SidePanel, SidePanelActions } from "@lorebay/ui/side-panel";
+import {
+  SidePanel,
+  SidePanelActions,
+  useSidePanelPhone,
+} from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { Ellipsis } from "lucide-react";
 import {
   useCallback,
   useContext,
@@ -220,44 +227,6 @@ function ReadStep({
               )}
             </>
           )}
-          {(writes || (access.kind === "clear" && document.text !== null)) && (
-            <div className={css.actions}>
-              {writes && (
-                <Button
-                  size="page-action"
-                  disabled={Boolean(pending)}
-                  onClick={onEdit}
-                >
-                  {t(
-                    document.text === null
-                      ? "web.library.personalContext.add"
-                      : "web.library.personalContext.edit",
-                  )}
-                </Button>
-              )}
-              {writes && document.text !== null && (
-                <Button
-                  size="page-action"
-                  disabled={Boolean(pending)}
-                  onClick={onShare}
-                >
-                  {t("web.library.personalContext.proposeToKnowledge")}
-                </Button>
-              )}
-              {document.text !== null && (
-                <Button
-                  ref={deleteButtonRef}
-                  size="page-action"
-                  variant="secondary"
-                  disabled={Boolean(pending) && pending !== "preview-delete"}
-                  loading={pending === "preview-delete"}
-                  onClick={onDelete}
-                >
-                  {t("web.library.personalContext.delete")}
-                </Button>
-              )}
-            </div>
-          )}
           {document.proposal && (
             <div className={css.proposal}>
               <h3>{t("web.library.personalContext.proposedText")}</h3>
@@ -296,38 +265,90 @@ function ReadStep({
               }}
             />
           )}
-          {(writes || access.kind === "clear") && document.proposal && (
-            <SidePanelActions
-              onPhone="inline"
-              other={
-                <Button
-                  size="page-action"
-                  disabled={Boolean(pending) && pending !== "decline"}
-                  loading={pending === "decline"}
-                  onClick={onDecline}
-                >
-                  {t("web.library.personalContext.decline")}
-                </Button>
-              }
-              main={
-                writes ? (
-                  <ReadFirstButton
-                    textKey={proposalKey}
+          {(writes || access.kind === "clear") &&
+            (document.proposal ? (
+              <SidePanelActions
+                onPhone="inline"
+                other={
+                  <Button
+                    size="page-action"
+                    disabled={Boolean(pending) && pending !== "decline"}
+                    loading={pending === "decline"}
+                    onClick={onDecline}
+                  >
+                    {t("web.library.personalContext.decline")}
+                  </Button>
+                }
+                main={
+                  writes ? (
+                    <ReadFirstButton
+                      textKey={proposalKey}
+                      size="page-action"
+                      variant="primary"
+                      disabled={Boolean(pending) && pending !== "approve"}
+                      loading={pending === "approve"}
+                      onClick={() => {
+                        if (!isTextRead(proposalKey)) return;
+                        onApprove();
+                      }}
+                    >
+                      {t("web.library.personalContext.approve")}
+                    </ReadFirstButton>
+                  ) : undefined
+                }
+              />
+            ) : writes && document.text !== null ? (
+              <SidePanelActions
+                other={
+                  <Button
+                    size="page-action"
+                    variant="secondary"
+                    disabled={Boolean(pending)}
+                    onClick={onShare}
+                  >
+                    {t("web.library.personalContext.proposeToKnowledge")}
+                  </Button>
+                }
+                main={
+                  <Button
                     size="page-action"
                     variant="primary"
-                    disabled={Boolean(pending) && pending !== "approve"}
-                    loading={pending === "approve"}
-                    onClick={() => {
-                      if (!isTextRead(proposalKey)) return;
-                      onApprove();
-                    }}
+                    disabled={Boolean(pending)}
+                    onClick={onEdit}
                   >
-                    {t("web.library.personalContext.approve")}
-                  </ReadFirstButton>
-                ) : undefined
-              }
-            />
-          )}
+                    {t("web.library.personalContext.edit")}
+                  </Button>
+                }
+              />
+            ) : writes ? (
+              <SidePanelActions
+                main={
+                  <Button
+                    size="page-action"
+                    variant="primary"
+                    disabled={Boolean(pending)}
+                    onClick={onEdit}
+                  >
+                    {t("web.library.personalContext.add")}
+                  </Button>
+                }
+              />
+            ) : document.text !== null ? (
+              <SidePanelActions
+                other={
+                  <Button
+                    ref={deleteButtonRef}
+                    size="page-action"
+                    variant="secondary"
+                    disabled={Boolean(pending) && pending !== "preview-delete"}
+                    loading={pending === "preview-delete"}
+                    onClick={onDelete}
+                  >
+                    {t("web.library.personalContext.delete")}
+                  </Button>
+                }
+              />
+            ) : null)}
         </>
       )}
     </PanelStep>
@@ -556,6 +577,7 @@ export function PersonalContextPanel({
   onClose: () => void;
 }) {
   const t = useTranslations();
+  const phone = useSidePanelPhone();
   const session = usePersonalContextSession(source);
   const {
     document,
@@ -621,6 +643,7 @@ export function PersonalContextPanel({
   });
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const confirming =
     (step.kind === "read" || step.kind === "sent") &&
@@ -648,11 +671,88 @@ export function PersonalContextPanel({
     );
   }
 
+  const writes = access.kind === "write";
+  const canClear = access.kind === "clear";
+  const hasText = document?.text !== null && document?.text !== undefined;
+  const hasProposal = Boolean(document?.proposal);
+  const hasMenuDelete = hasText && (writes || canClear);
+  const showMenu =
+    step.kind === "read" &&
+    !session.readFailure &&
+    ((hasProposal && (writes || (canClear && hasText))) ||
+      (!hasProposal && writes && hasText));
+  const menu =
+    showMenu && document ? (
+      <Menu presentation={phone ? "sheet" : "popover"}>
+        <MenuTrigger
+          render={
+            <IconButton
+              ref={menuTrigger}
+              icon={Ellipsis}
+              size={phone ? "touch" : "md"}
+              label={t("web.library.personalContext.moreActions")}
+              disabled={
+                Boolean(pending) &&
+                !(hasMenuDelete && pending === "preview-delete")
+              }
+              loading={hasMenuDelete && pending === "preview-delete"}
+            />
+          }
+        />
+        <MenuContent align="end">
+          {hasProposal && writes && (
+            <MenuItem
+              value="edit"
+              disabled={Boolean(pending)}
+              onSelect={() => {
+                if (pending) return;
+                clearOutcome();
+                go({ kind: "edit", start: document });
+              }}
+            >
+              {t(
+                document.text === null
+                  ? "web.library.personalContext.add"
+                  : "web.library.personalContext.edit",
+              )}
+            </MenuItem>
+          )}
+          {hasProposal && writes && hasText && (
+            <MenuItem
+              value="share"
+              disabled={Boolean(pending)}
+              onSelect={() => {
+                if (document.text === null || pending) return;
+                clearOutcome();
+                go({ kind: "share", start: document });
+              }}
+            >
+              {t("web.library.personalContext.proposeToKnowledge")}
+            </MenuItem>
+          )}
+          {hasMenuDelete && (
+            <MenuItem
+              value="delete"
+              variant="danger"
+              disabled={Boolean(pending)}
+              onSelect={previewDeletion}
+            >
+              {t("web.library.personalContext.delete")}
+            </MenuItem>
+          )}
+        </MenuContent>
+      </Menu>
+    ) : undefined;
+
   return (
     <SidePanel
       variant="record"
       className={css.panel}
       label={t("web.library.personalContext.title")}
+      recordHeader={{
+        title: t("web.library.personalContext.title"),
+        actions: menu,
+      }}
       closeLabel={t("web.library.personalContext.close")}
       open={lifecycle.open}
       onOpenChange={(open) => {
@@ -829,9 +929,11 @@ export function PersonalContextPanel({
             finalFocus={() =>
               deleteButton.current?.isConnected
                 ? deleteButton.current
-                : retryButton.current?.isConnected
-                  ? retryButton.current
-                  : stepHeading.current
+                : menuTrigger.current?.isConnected
+                  ? menuTrigger.current
+                  : retryButton.current?.isConnected
+                    ? retryButton.current
+                    : stepHeading.current
             }
             onOpenChange={(open, details) => {
               if (open) return;
