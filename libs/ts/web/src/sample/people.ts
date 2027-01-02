@@ -710,7 +710,11 @@ export const singleWorkingAgent: AgentRecord = {
     title: "Write the launch mail for 1,200 crew",
     spaceId: agentSpaces[0].id,
     spaceName: agentSpaces[0].name,
-    href: "/t/T-19",
+    href: routePath("task", {
+      namespace: world.org.slug,
+      space: "crew",
+      key: "T-19",
+    }),
   },
   finishedTasks: [
     {
@@ -719,7 +723,11 @@ export const singleWorkingAgent: AgentRecord = {
       title: "Launch FAQ",
       spaceId: agentSpaces[0].id,
       spaceName: agentSpaces[0].name,
-      href: "/t/T-18",
+      href: routePath("task", {
+        namespace: world.org.slug,
+        space: "crew",
+        key: "T-18",
+      }),
       endedAt: "2027-01-02T09:00:00Z",
     },
     {
@@ -728,7 +736,11 @@ export const singleWorkingAgent: AgentRecord = {
       title: "Press note",
       spaceId: agentSpaces[0].id,
       spaceName: agentSpaces[0].name,
-      href: "/t/T-17",
+      href: routePath("task", {
+        namespace: world.org.slug,
+        space: "crew",
+        key: "T-17",
+      }),
       endedAt: "2027-01-01T14:00:00Z",
     },
     {
@@ -737,7 +749,11 @@ export const singleWorkingAgent: AgentRecord = {
       title: "Test results",
       spaceId: agentSpaces[0].id,
       spaceName: agentSpaces[0].name,
-      href: "/t/T-16",
+      href: routePath("task", {
+        namespace: world.org.slug,
+        space: "crew",
+        key: "T-16",
+      }),
       endedAt: "2026-12-28T11:00:00Z",
     },
   ],
@@ -775,6 +791,10 @@ export const singleLongAgent: AgentRecord = {
       "Coordinate regional launch readiness updates across all partner teams before Tuesday’s briefing",
     spaceId: agentSpaces[0].id,
     spaceName: stressNames[0],
-    href: "/t/T-42",
+    href: routePath("task", {
+      namespace: world.org.slug,
+      space: "crew",
+      key: "T-42",
+    }),
   },
 };

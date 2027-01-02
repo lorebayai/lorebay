@@ -494,6 +494,7 @@ export function SingleAgentHero({
                   <li key={item.id} className={styles.finishedItem}>
                     {href ? (
                       <Link
+                        variant="place"
                         className={styles.finishedLink}
                         href={href}
                         onClick={(event) => {

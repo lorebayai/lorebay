@@ -49,14 +49,7 @@ import {
 } from "@lorebay/ui/toast";
 import { Receipt } from "@lorebay/ui/waiting-card";
 import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
-import {
-  ArrowLeft,
-  Check,
-  ChevronRight,
-  Ellipsis,
-  Plus,
-  Search,
-} from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Ellipsis, Search } from "lucide-react";
 import {
   useContext,
   useEffect,
@@ -1384,6 +1377,7 @@ export function MyAgentsView({
     <section
       className={styles.workspace}
       data-empty={noAgents || undefined}
+      data-focus={Boolean(singleRecord || useToolGrid) || undefined}
       data-phone={phone || undefined}
       aria-label={t("web.agents.myAgents.title")}
     >
@@ -1411,7 +1405,6 @@ export function MyAgentsView({
           {!phone && !noAgents && join && (
             <Button
               ref={addAgentTrigger}
-              leadingIcon={singleIsNew ? undefined : Plus}
               variant={
                 hasAttentionCard || singleIsNew ? "secondary" : "primary"
               }
@@ -1554,17 +1547,17 @@ export function MyAgentsView({
               }}
               createSpace={
                 !offline && empty?.onCreateSpace && !empty.openSpaces ? (
-                  <Button
-                    className={styles.createSpace}
-                    variant="ghost"
-                    size={phone ? "touch" : "md"}
+                  <button
+                    type="button"
+                    className={styles.createSpacePlace}
                     onClick={empty.onCreateSpace}
                   >
                     {t("web.agents.myAgents.orCreateSpaceYourself")}
-                  </Button>
+                  </button>
                 ) : empty?.createSpaceHref && !offline ? (
                   <Link
-                    className={styles.createSpace}
+                    variant="place"
+                    className={styles.createSpacePlace}
                     href={
                       allowedRouteHref(
                         webBase,

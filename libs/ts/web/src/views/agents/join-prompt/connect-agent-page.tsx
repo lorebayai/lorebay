@@ -67,8 +67,22 @@ function toolDetail(t: Translate, id: string): string | undefined {
   }
 }
 
+function breakableAddress(address: string) {
+  const parts = address.split("/");
+  return parts.map((part, index) => (
+    <span key={`${String(index)}:${part}`}>
+      {index > 0 && (
+        <>
+          /<wbr />
+        </>
+      )}
+      {part}
+    </span>
+  ));
+}
+
 function ToolLogoInline({ id, label }: { id: string; label: string }) {
-  if (id === "other") return <Plug size={20} aria-hidden="true" />;
+  if (id === "other") return <Plug size={24} aria-hidden="true" />;
   return (
     <span className={styles.toolLogo} aria-hidden="true">
       <HarnessLogo
@@ -376,6 +390,7 @@ function DoneView({
           copiedLabel={t("web.connectAi.join.copied")}
           variant="primary"
           size={phone ? "touch" : "lg"}
+          hideIcon
           disabled={offline}
         />
       </div>
@@ -477,6 +492,7 @@ function MessageStepsBody({
               copiedLabel={t("web.connectAi.join.copied")}
               variant="secondary"
               size={phone ? "touch" : "lg"}
+              hideIcon
               disabled={offline}
             />
           )}
@@ -500,6 +516,7 @@ function MessageStepsBody({
                     copiedLabel={t("web.connectAi.join.copied")}
                     variant="primary"
                     size={phone ? "touch" : "lg"}
+                    hideIcon
                     disabled={offline || !message}
                     onResult={(result) => {
                       setCopyFailed(result === "failed");
@@ -566,6 +583,7 @@ function MessageStepsBody({
                     copiedLabel={t("web.connectAi.join.copied")}
                     variant="primary"
                     size={phone ? "touch" : "lg"}
+                    hideIcon
                     disabled={offline || !message}
                     onResult={(result) => {
                       if (result === "failed") {
@@ -811,7 +829,7 @@ function ClaudeStepsBody({
                   {t("web.connectAi.join.address")}
                 </span>
                 <p className={styles.claudeFactValue} dir="ltr">
-                  {tool.address}
+                  {breakableAddress(tool.address)}
                 </p>
                 <CopyTealAction
                   text={tool.address}
@@ -1032,6 +1050,7 @@ export function ConnectAgentPage(props: ConnectAgentPageProps) {
                   copiedLabel={t("web.connectAi.join.copied")}
                   variant="primary"
                   size={phone ? "touch" : "lg"}
+                  hideIcon
                   disabled={offline}
                 />
               </>
