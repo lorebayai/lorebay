@@ -77,11 +77,10 @@
   align-items: center;
   gap: var(--space-xs);
   min-block-size: var(--space-control-sm);
-  padding-inline: var(--space-xs);
-  padding-inline-start: calc(
-    var(--space-border) + var(--space-3xs) + 10px + var(--grip-width)
-  );
-  padding-inline-end: calc(var(--space-border) + var(--space-sm));
+  padding-inline: calc(
+      var(--space-border) + var(--space-3xs) + 10px + var(--grip-width)
+    )
+    calc(var(--space-border) + var(--space-sm));
   border-radius: var(--radius-md);
 }
 

@@ -2649,9 +2649,10 @@ function HomePageContent({
             }
           } else {
             const position = draftItems.findIndex((item) => item.id === id);
-            if (position >= 0)
+            const row = draftItems[position];
+            if (row)
               removedItems.current.set(id, {
-                kind: draftItems[position].kind,
+                kind: row.kind,
                 nextId: draftItems[position + 1]?.id,
               });
             changeDraft(draftItems.filter((item) => item.id !== id));
@@ -2998,7 +2999,7 @@ function HomePageContent({
                         async (next, scope) => {
                           const result = await onLayoutChange(next, scope);
                           if (result !== false) onDismissNotice?.("widget");
-                          return result;
+                          return result ?? true;
                         },
                       );
                     }}
