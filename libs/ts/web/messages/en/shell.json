@@ -73,6 +73,7 @@
     "settings_security": "Sign-in & security",
     "settings_notifications": "Notifications",
     "settings_appearance": "Appearance",
+    "settings_tokens": "Tokens",
     "members": "Members",
     "audit_log": "Audit log",
     "agent_registry": "Members",

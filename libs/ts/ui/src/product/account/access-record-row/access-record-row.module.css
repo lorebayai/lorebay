@@ -8,123 +8,133 @@
 
 .row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns:
+    minmax(0, 1.3fr)
+    minmax(0, 1.1fr)
+    minmax(0, 0.85fr)
+    minmax(0, 0.75fr)
+    var(--access-record-row-width);
   align-items: center;
-  gap: var(--space-sm);
+  column-gap: var(--space-md);
+  row-gap: var(--space-3xs);
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: var(--access-record-row-height);
-  border: 0;
-  border-radius: var(--radius-sm);
-  padding: var(--space-sm) var(--space-md);
-  background: transparent;
+  padding: var(--space-sm) var(--space-lg);
   color: var(--color-on-surface);
   font: var(--type-body-md);
-  text-align: start;
-  cursor: pointer;
-  touch-action: manipulation;
 }
 
-.row:focus-visible {
-  outline-offset: calc(-1 * var(--space-focus-ring));
-}
-
-.row[aria-expanded="true"] {
-  background: var(--color-primary-subtle);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .row:hover {
-    background: var(--color-primary-subtle);
-  }
-}
-
-.icon {
+.primary {
   display: grid;
-  place-items: center;
-  inline-size: var(--space-xl);
-  block-size: var(--space-xl);
-  border-radius: var(--radius-md);
-  color: var(--color-primary);
-  background: var(--color-primary-subtle);
-}
-
-.words {
-  display: grid;
+  gap: var(--space-3xs);
   min-inline-size: 0;
+}
+
+.name {
+  font: var(--type-body-md);
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.words > span {
+.phoneSummary {
+  display: none;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+  overflow-wrap: anywhere;
 }
 
-.words > span:empty {
-  display: none;
-}
-
-.end {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  justify-items: end;
-  gap: var(--space-xs);
+.meta,
+.lastUsed {
   color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  overflow-wrap: break-word;
 }
 
 .status {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2xs);
-  color: var(--color-on-surface);
-  font: var(--type-label-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
   overflow-wrap: anywhere;
 }
 
-.status::before {
-  content: "";
-  flex: none;
-  inline-size: var(--state-chip-dot-size);
-  block-size: var(--state-chip-dot-size);
-  border-radius: var(--radius-full);
-  background: var(--access-record-dot, var(--color-on-surface-subtle));
-}
-
-.status[data-tone="on"] {
-  --access-record-dot: var(--color-dot-success);
+.status:empty {
+  visibility: hidden;
 }
 
 .status[data-tone="risk"] {
-  --access-record-dot: var(--color-dot-warning);
+  color: var(--color-warning);
+  font-weight: 600;
 }
 
 .status[data-tone="info"] {
-  --access-record-dot: var(--color-primary);
+  color: var(--color-primary);
+  font-weight: 500;
 }
 
-@container (width <= 500px) {
+.action {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-inline-size: 0;
+}
+
+.reason {
+  grid-column: 1 / -1;
+  margin: var(--space-3xs) 0 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+@container access-record (width <= 540px) {
   .row {
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    column-gap: var(--space-xs);
+    padding: var(--space-sm) var(--space-md);
   }
 
-  .end {
-    grid-column: 2;
-    justify-items: start;
+  .meta,
+  .lastUsed {
+    display: none;
+  }
+
+  .phoneSummary {
+    display: block;
+  }
+
+  .status {
+    font: var(--type-body-sm);
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  .status[data-tone="risk"] {
+    font-weight: 600;
+  }
+
+  .status:empty {
+    display: none;
+  }
+
+  .action {
+    flex: none;
   }
 }
 
-@container access-record (width <= 17rem) {
+@container access-record (width <= 19rem) {
   .row {
-    grid-template-columns: minmax(0, 1fr);
-    overflow-x: auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .end {
+  .status {
     grid-column: 1;
+    text-align: start;
+    white-space: normal;
   }
 
-  .words {
-    overflow-wrap: normal;
+  .action {
+    grid-column: 2;
+    grid-row: 1;
   }
 }

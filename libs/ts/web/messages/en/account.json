@@ -496,17 +496,38 @@
     }
   },
   "tokens": {
+    "subtitle": "Keys for your own scripts",
     "states": {
       "active": "Active",
-      "expiring": "Expiring",
       "waiting": "Waiting",
       "held": "Held",
-      "stopped": "Stopped"
+      "stopped": "Stopped",
+      "revoked": "Revoked",
+      "expired": "Expired"
     },
-    "stateStops": "{state} · Stops {date}",
+    "endsToday": "Ends today",
+    "endsInDays": "{count, plural, one {Ends in # day} other {Ends in # days}}",
+    "endsDate": "Ends {date}",
+    "usedToday": "Used today",
+    "usedTodayInline": "used today",
+    "usedOn": "Used {date}",
+    "usedOnInline": "used {date}",
+    "neverUsed": "Never used",
+    "neverUsedInline": "never used",
+    "phoneSummary": "{first}, {second}",
+    "rowAccess": {
+      "read": "Can read",
+      "write": "Can read and write"
+    },
     "access": {
       "read": "Read",
       "write": "Read and write"
+    },
+    "expiry": {
+      "d7": "7 days",
+      "d30": "30 days",
+      "d90": "90 days",
+      "d365": "1 year"
     },
     "reference": {
       "link": "What a token can read and write",
@@ -514,65 +535,83 @@
       "read": "Read what you can where the token acts.",
       "write": "Also do the work, make decisions and comment as you can.",
       "limit": "To change members, settings, agents, tokens or webhooks, or to export, use your own sign-in.",
-      "example": "Each write and decision names you and the token, for example <example></example>."
+      "example": "Each write and decision names you and the token, for example <example></example>.",
+      "actorExample": "{person} via token {token}"
     },
     "newToken": "New token",
-    "findToken": "Find a token",
-    "emptyTitle": "No personal tokens yet",
-    "emptyLine": "Tokens you create for your scripts appear here.",
-    "noMatch": "No match",
-    "terminals": "Signed in on the command line",
-    "noTerminals": "Terminals appear here when you sign them in to {brand}.",
-    "agentsNote": "Agents don't use personal tokens; each agent signs in as itself.",
+    "emptyTitle": "No tokens yet",
+    "emptyLine": "Keys you create for your own scripts appear here.",
+    "noTokensYet": "No tokens yet.",
+    "terminals": "Terminals signed in",
+    "signOut": "Sign out",
+    "signOutLabel": "Sign out {name}",
+    "rowActions": "Actions for {name}",
+    "menu": {
+      "details": "Details",
+      "revoke": "Revoke"
+    },
+    "close": "Close",
+    "agentsNote": "Agents need no token.",
     "myAgents": "My agents",
-    "closeDetails": "Close details",
     "facts": {
       "name": "Name",
       "actsIn": "Acts in",
       "space": "Space",
       "can": "Can",
       "state": "State",
+      "reason": "Reason",
       "expires": "Expires",
-      "madeIn": "Made in",
-      "token": "Token",
+      "created": "Created",
       "lastUsed": "Last used"
     },
-    "revokeMore": "Revoke…",
-    "signOutMore": "Sign out…",
     "revokeTitle": "Revoke <name></name>?",
     "signOutTitle": "Sign out <name></name>?",
     "revokeDescription": "This token acts in <reach></reach>. Its next call will be refused.",
     "signOutDescription": "This terminal acts in <reach></reach>. It will need to sign in again.",
     "revokeConfirm": "Revoke token",
     "signOutConfirm": "Sign out terminal",
-    "keepToken": "Keep token",
-    "keepSignedIn": "Keep signed in",
+    "unavailableSpace": "Unavailable space",
+    "summary": {
+      "allSpaces": "all your spaces",
+      "oneSpace": "{space}",
+      "proofRead": "This token reads {scope} in {organization} for {duration}.",
+      "proofWrite": "This token reads and writes {scope} in {organization} for {duration}.",
+      "receiptRead": "reads {scope} in {organization} for {duration}.",
+      "receiptWrite": "reads and writes {scope} in {organization} for {duration}."
+    },
     "form": {
       "allSpaces": "All your spaces",
-      "organizationAndSpaces": "Organization and spaces",
-      "reviewPolicy": "The rules for this token changed. Review its namespace, space, access, and expiry.",
+      "scopeAllSpaces": "All your spaces in {org}",
+      "scopeOneSpace": "{space} in {org}",
       "backLabel": "Back to Tokens",
-      "continueToSignIn": "Continue to sign in",
       "createToken": "Create token",
       "cancel": "Cancel",
       "namePlaceholder": "weekly-report",
       "nameMissing": "Enter a name for this token.",
-      "readDescription": "Read what you can in the chosen space or account.",
-      "writeDescription": "Also do the work, make decisions and comment as you can.",
-      "expiresAfter": "Expires after",
-      "requiresApproval": "This token will wait for a <name></name> admin’s OK."
+      "nameInvalid": "Use lowercase letters, numbers, and hyphens.",
+      "readDescription": "sees what you see",
+      "writeDescription": "also changes things as you",
+      "readOnlyFallback": "You can only read here.",
+      "endsIn": "Ends in"
+    },
+    "proof": {
+      "title": "Create <name></name>?",
+      "creating": "Creating token"
     },
     "fresh": {
-      "unavailable": "Unavailable",
-      "verifyTitle": "Verify your sign-in",
-      "title": "Sign in again",
-      "verifyDescription": "Enter the code from your authenticator app to create this token.",
-      "description": "Confirm it’s you before creating this token.",
-      "verifySubmit": "Verify and create token",
-      "secondStepSubmit": "Continue to second step",
-      "submit": "Sign in and create token",
-      "backToForm": "Back to new token",
-      "codeLabel": "Authenticator code"
+      "unavailable": "Unavailable"
+    },
+    "feedback": {
+      "checkInput": "Check your token settings and try again.",
+      "createFailed": "Your token couldn’t be created. Try again.",
+      "revokeFailed": "That token couldn’t be revoked. Try again.",
+      "signOutFailed": "That terminal couldn’t be signed out. Try again.",
+      "signInFailed": "Your password wasn’t accepted. Try again.",
+      "revoked": "Revoked {name}.",
+      "signedOut": "Signed out {name}.",
+      "createdNoSecret": "Created {name}, but its secret could not be shown again after retrying. Revoke it and create a new token to get a secret.",
+      "createdWaitingNoSecret": "Created {name}, which is waiting for approval. Its secret could not be shown again after retrying; revoke it and create a new token to get a secret.",
+      "viewerChanged": "Your signed-in account changed. Reload the page to continue."
     }
   },
   "profile": {

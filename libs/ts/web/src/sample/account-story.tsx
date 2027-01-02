@@ -1,6 +1,5 @@
 "use client";
 import { Button } from "@lorebay/ui/button";
-import { Plus } from "lucide-react";
 import { SettingsStorySection } from "./settings";
 
 import { useMedia } from "@lorebay/ui/goal-live-road";
@@ -44,12 +43,10 @@ import {
 import { TokensView } from "../views/account/accounts/tokens/tokens-view";
 import {
   tokenDraftPolicy,
-  tokenReach,
-  type TokenAccess,
   type TokenDialog,
   type TokenDraft,
-  type TokenRecord,
   type TokenNamespace,
+  type TokenRecord,
 } from "../views/account/accounts/tokens/token-model";
 
 import { AuthenticatorSetupView } from "../views/account/accounts/sign-in-and-security/security-dialogs";
@@ -84,9 +81,9 @@ import {
   securityMethods,
   setupData,
   tokenDraftFor,
-  tokenPolicyChanged,
-  tokenRefusal,
   tokenNamespaces,
+  tokenProofError,
+  tokenRefusal,
   weeklyReport,
   wrongAuthenticator,
 } from "./account";
@@ -97,6 +94,7 @@ import {
   useSettingsStoryNavigation,
 } from "./settings";
 import styles from "./account-story.module.css";
+import tokenStyles from "../views/account/accounts/tokens/tokens-view.module.css";
 
 function useAccountStory(state: string) {
   const [ready, setReady] = useState(false);
@@ -1185,8 +1183,7 @@ export function SecurityStory({
             reader && session
               ? storyCredentials(session, reader).filter(
                   ({ record }) =>
-                    record.kind === "token" &&
-                    (record.state === "active" || record.state === "expiring"),
+                    record.kind === "token" && record.state === "active",
                 ).length
               : tokenCount
           }
@@ -1203,79 +1200,50 @@ export function SecurityStory({
   );
 }
 
-function accessLabel(scope: TokenAccess) {
-  return scope === "read" ? "Read" : "Read and write";
-}
-
 function tokenSecret(token: Extract<TokenRecord, { kind: "token" }>) {
   return {
     id: token.id,
     name: token.name,
-    organization: tokenReach(token),
-    scope: accessLabel(token.scope),
-    expires: token.expiry.label,
+    organization: token.namespace,
+    scope: token.can,
+    expires: token.expiresLabel,
     value: previewToken,
+    summary: `reads all your spaces in ${token.namespace} for 30 days.`,
   };
 }
 
 function startingTokenDialog(state: string): TokenDialog | undefined {
   const draft = tokenDraftFor(state);
-  if (state.startsWith("fresh-policy-")) {
-    return {
-      kind: "fresh",
-      draft: {
-        ...draft,
-        space: state === "fresh-policy-space" ? "ops" : draft.space,
-        scope: state === "fresh-policy-scope" ? "write" : draft.scope,
-      },
-    };
-  }
   switch (state) {
-    case "fresh-sign-in":
-    case "fresh-sign-in-no-code":
-      return {
-        kind: "fresh",
-        draft,
-        needsSecondStep: state === "fresh-sign-in",
-      };
-    case "second-step":
-      return { kind: "verify", draft, codeRule: authenticatorCodeRule };
     case "new-token":
-    case "admin-ok":
     case "org-viewer":
     case "space-viewer":
-    case "max-expiry":
     case "refused":
-    case "org-rule-changed":
+    case "busy":
       return {
         kind: "create",
         draft,
-        error:
-          state === "refused"
-            ? tokenRefusal
-            : state === "org-rule-changed"
-              ? tokenPolicyChanged
-              : undefined,
+        error: state === "refused" ? tokenRefusal : undefined,
+        busy: state === "busy",
       };
+    case "proof":
+    case "proof-error":
+      return {
+        kind: "proof",
+        draft,
+        error: state === "proof-error" ? tokenProofError : undefined,
+      };
+    case "detail":
+      return { kind: "detail", tokenId: "ops-digest" };
     case "revoke":
+      return { kind: "end", targetId: "ops-digest", targetKind: "token" };
     case "sign-out":
-      return { kind: "end" };
-    case "reference":
-      return { kind: "reference" };
+      return { kind: "end", targetId: "work-laptop", targetKind: "terminal" };
     case "shown-once":
       return { kind: "receipt", secret: tokenSecret(weeklyReport) };
     default:
       return undefined;
   }
-}
-
-function tokenSelection(state: string) {
-  if (["revoke", "detail", "expiring", "org-rule-refuses"].includes(state))
-    return "ci-export";
-  if (["held", "stopped"].includes(state)) return "ops-digest";
-  if (["terminal", "sign-out"].includes(state)) return "work-laptop";
-  if (["waiting", "approved", "declined"].includes(state)) return "backfill";
-  return undefined;
 }
 
 export function TokensStory({ state }: Args) {
@@ -1295,11 +1263,7 @@ export function TokensStory({ state }: Args) {
     signedIn && session ? storyCredentials(session, signedIn) : undefined;
   const [localTokens, setTokens] = useState(() => accountTokens(state));
   const [localTerminals, setTerminals] = useState(() =>
-    accountTerminals.filter(
-      ({ id }) =>
-        state !== "nothing-yet" &&
-        (state !== "signed-out" || id !== "work-laptop"),
-    ),
+    accountTerminals.filter(() => state !== "nothing-yet"),
   );
   const tokens = credentials
     ? credentials.flatMap(({ record }) =>
@@ -1311,26 +1275,12 @@ export function TokensStory({ state }: Args) {
         record.kind === "terminal" ? [record] : [],
       )
     : localTerminals;
-  const [selectedId, setSelectedId] = useState(() => tokenSelection(state));
   const [dialog, setDialog] = useState(() => startingTokenDialog(state));
-  const [query, setQuery] = useState(state === "no-match" ? "yearbook" : "");
-  const [feedback, setFeedback] = useState(
-    state === "revoked"
-      ? "ci-export revoked."
-      : state === "signed-out"
-        ? "work-laptop signed out."
-        : undefined,
-  );
-  const [fresh, setFresh] = useState(
-    state !== "fresh-sign-in" &&
-      state !== "fresh-sign-in-no-code" &&
-      state !== "second-step" &&
-      !state.startsWith("fresh-policy-"),
-  );
+  const [feedback, setFeedback] = useState<string | undefined>(undefined);
   const sequence = useRef(0);
   const templates = tokenNamespaces(state);
   const personalTemplate = templates[0];
-  const namespaces =
+  const namespaces: TokenNamespace[] =
     signedIn && session && personalTemplate
       ? [
           { ...personalTemplate, id: signedIn.personal, spaces: [] },
@@ -1347,6 +1297,9 @@ export function TokensStory({ state }: Args) {
                     ({ id, name, access }) => ({
                       id,
                       name,
+                      readOnly:
+                        access.role === "Viewer" ||
+                        access.availability !== "ready",
                       readOnlyReason:
                         access.role === "Viewer"
                           ? `You're a Viewer in ${name}, so a token there can only read.`
@@ -1360,54 +1313,12 @@ export function TokensStory({ state }: Args) {
             },
           ),
         ]
-      : templates.flatMap((namespace) => {
-          if (namespace.id !== world.org.slug) return [namespace];
-          switch (state) {
-            case "fresh-policy-namespace":
-              return [];
-            case "fresh-policy-space":
-              return [
-                {
-                  ...namespace,
-                  spaces: namespace.spaces.filter(({ id }) => id !== "ops"),
-                },
-              ];
-            case "fresh-policy-scope":
-              return [
-                {
-                  ...namespace,
-                  readOnlyReason: "Tokens can only read in Rowanfield.",
-                },
-              ];
-            case "fresh-policy-expiry":
-              return [
-                {
-                  ...namespace,
-                  expiries: namespace.expiries.filter(({ id }) => id !== "30"),
-                },
-              ];
-            default:
-              return [namespace];
-          }
-        });
-  const committedSecondStep =
-    signedIn &&
-    session &&
-    (signedIn.authMethod || session.account.security.has(signedIn.access.id))
-      ? Boolean(storySecurity(session, signedIn).authenticator)
-      : undefined;
-  const activeDialog =
-    dialog?.kind === "fresh" && committedSecondStep !== undefined
-      ? { ...dialog, needsSecondStep: committedSecondStep }
-      : dialog?.kind === "verify" && committedSecondStep === false
-        ? { kind: "fresh" as const, draft: dialog.draft }
-        : dialog;
+      : templates;
+  const whollyEmpty = tokens.length === 0 && terminals.length === 0;
+
   function create(draft: TokenDraft) {
-    const { namespace, space, expiry, allowed } = tokenDraftPolicy(
-      draft,
-      namespaces,
-    );
-    if (!allowed || !namespace || !expiry) {
+    const { namespace, space, allowed } = tokenDraftPolicy(draft, namespaces);
+    if (!allowed || !namespace) {
       setDialog({ kind: "create", draft });
       return;
     }
@@ -1417,14 +1328,13 @@ export function TokensStory({ state }: Args) {
         ? `created-${crypto.randomUUID()}`
         : `created-${String(++sequence.current)}`,
       name: draft.name,
+      namespaceId: namespace.id,
       namespace: namespace.name,
-      space: space?.name,
-      scope: draft.scope,
-      expiry: { date: expiry.date, label: expiry.dateLabel },
-      state: namespace.requiresApproval ? "waiting" : "active",
-      reason: namespace.requiresApproval
-        ? `waiting for a ${namespace.name} admin`
-        : undefined,
+      spaceId: space?.id ?? null,
+      space: space?.name ?? null,
+      can: draft.can,
+      state: "active",
+      reason: null,
     };
     if (session && signedIn) {
       session.account.updateCredentials(signedIn, (list) => [
@@ -1434,14 +1344,24 @@ export function TokensStory({ state }: Args) {
     } else setTokens((list) => [...list, token]);
     setDialog({ kind: "receipt", secret: tokenSecret(token) });
     setFeedback(undefined);
-    setQuery("");
   }
+
   const record = recordPage(frame);
   if (record) return record;
   if (destination)
     return (
       <SettingsStoryDestination href={destination} onBack={clearDestination} />
     );
+  const openCreate = () => {
+    setDialog({
+      kind: "create",
+      draft: {
+        ...tokenDraftFor(state),
+        namespaceId: namespaces[0]?.id ?? "ns-rowanfield",
+        name: "",
+      },
+    });
+  };
   return (
     <SettingsStorySection
       guarded
@@ -1449,34 +1369,20 @@ export function TokensStory({ state }: Args) {
       state={sideState}
       screen="tokens"
       title="Tokens"
-      count={tokens.length}
-      headerAction={
-        sideState !== "offline" && tokens.length > 0 ? (
-          <Button
-            size="page-action"
-            variant={activeDialog ? "secondary" : "primary"}
-            leadingIcon={Plus}
-            onClick={() => {
-              setDialog({
-                kind: "create",
-                draft: {
-                  ...tokenDraftFor(state),
-                  ...(signedIn && {
-                    namespace:
-                      namespaces.find(({ id }) => id === frame.namespace.id)
-                        ?.id ??
-                      namespaces[0]?.id ??
-                      signedIn.personal,
-                  }),
-                  name: "",
-                },
-                needsFreshSignIn: !fresh,
-              });
-            }}
-          >
+      width="list"
+      description={
+        whollyEmpty ? undefined : (
+          <span className={tokenStyles.desktopDescription}>
+            Keys for your own scripts
+          </span>
+        )
+      }
+      headerAction={({ compact }) =>
+        compact || sideState === "offline" || whollyEmpty ? undefined : (
+          <Button size="page-action" variant="primary" onClick={openCreate}>
             New token
           </Button>
-        ) : undefined
+        )
       }
     >
       {(compact, guard) => (
@@ -1485,94 +1391,37 @@ export function TokensStory({ state }: Args) {
           guardChange={guard}
           frame={mountedFrame}
           state={sideState}
-          hideToolbarAction
           onRetry={restore}
           onBack={restore}
           tokens={tokens}
           terminals={terminals}
           namespaces={namespaces}
-          selectedId={selectedId}
-          dialog={activeDialog}
+          dialog={dialog}
+          proof={{
+            recoveryHref: "#forgot-password",
+            googleHref: "#google-proof",
+          }}
+          feedback={feedback}
           reference={{
-            href: accountLinks.tokenReference,
             actorExample: `${frame.viewer.name} via token weekly-report`,
           }}
-          search={
-            state === "worst-case" || state === "no-match"
-              ? { query, onChange: setQuery }
-              : undefined
-          }
-          feedback={feedback}
-          onSelect={setSelectedId}
-          onOpen={(kind) => {
-            setDialog(
-              kind === "create"
-                ? {
-                    kind,
-                    draft: {
-                      ...tokenDraftFor(state),
-                      ...(signedIn && {
-                        namespace:
-                          namespaces.find(({ id }) => id === frame.namespace.id)
-                            ?.id ??
-                          namespaces[0]?.id ??
-                          signedIn.personal,
-                      }),
-                      name: "",
-                    },
-                    needsFreshSignIn: !fresh,
-                  }
-                : { kind },
-            );
+          onOpenCreate={openCreate}
+          onOpenDetail={(tokenId) => {
+            setDialog({ kind: "detail", tokenId });
+          }}
+          onOpenEnd={(targetId, targetKind) => {
+            setDialog({ kind: "end", targetId, targetKind });
           }}
           onClose={() => {
-            setDialog(
-              dialog?.kind === "fresh" || dialog?.kind === "verify"
-                ? {
-                    kind: "create",
-                    draft: dialog.draft,
-                    needsFreshSignIn: !fresh,
-                  }
-                : undefined,
-            );
+            setDialog(undefined);
+          }}
+          onBackToForm={(draft) => {
+            setDialog({ kind: "create", draft });
           }}
           onSubmit={(draft) => {
-            if (fresh) create(draft);
-            else
-              setDialog({
-                kind: "fresh",
-                draft,
-                needsSecondStep:
-                  committedSecondStep ?? state !== "fresh-sign-in-no-code",
-              });
+            create(draft);
           }}
-          onFreshSignIn={(draft, code) => {
-            if (
-              activeDialog?.kind !== "fresh" &&
-              activeDialog?.kind !== "verify"
-            )
-              return;
-            if (!tokenDraftPolicy(draft, namespaces).allowed) {
-              setDialog({ kind: "create", draft, needsFreshSignIn: !fresh });
-              return;
-            }
-            if (
-              activeDialog.kind === "fresh" &&
-              "needsSecondStep" in activeDialog &&
-              activeDialog.needsSecondStep
-            ) {
-              setDialog({
-                kind: "verify",
-                draft,
-                codeRule: authenticatorCodeRule,
-              });
-              return;
-            }
-            if (activeDialog.kind === "verify" && code !== previewCode) {
-              setDialog({ ...activeDialog, error: wrongAuthenticator });
-              return;
-            }
-            setFresh(true);
+          onVerifyPassword={(draft) => {
             create(draft);
           }}
           onEnd={(id, kind) => {
@@ -1594,7 +1443,6 @@ export function TokensStory({ state }: Args) {
                 setTerminals((list) => list.filter((item) => item.id !== id));
               setFeedback(`${terminal?.name ?? id} signed out.`);
             }
-            setSelectedId(undefined);
             setDialog(undefined);
           }}
           onDismissSecret={(id) => {

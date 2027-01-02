@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import {
   Disclosure,
@@ -12,16 +13,70 @@ import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@lorebay/ui/segmented-control";
+import { PasswordStep } from "@lorebay/ui/step-up-gate";
 import { useId, useState } from "react";
 import { ActionDialog, Choice } from "../../../../shell/dialog-parts";
-import { AccountTextField } from "../sign-up/account-parts";
 import {
+  isValidTokenName,
+  TOKEN_EXPIRIES,
+  TOKEN_NAME_MAX_LENGTH,
   tokenDraftPolicy,
+  tokenReach,
   type TokenDialog,
   type TokenDraft,
+  type TokenExpiry,
   type TokenNamespace,
+  type TokenProofOptions,
+  type TokenRecord,
+  type TokenState,
 } from "./token-model";
 import styles from "./tokens-view.module.css";
+
+function expiryLabel(t: Translate, expiry: TokenExpiry): string {
+  switch (expiry) {
+    case "7d":
+      return t("web.account.tokens.expiry.d7");
+    case "30d":
+      return t("web.account.tokens.expiry.d30");
+    case "90d":
+      return t("web.account.tokens.expiry.d90");
+    case "365d":
+      return t("web.account.tokens.expiry.d365");
+  }
+}
+
+export function formatTokenSummary(
+  t: Translate,
+  draft: TokenDraft,
+  namespaces: readonly TokenNamespace[],
+  mode: "proof" | "receipt",
+): string {
+  const { namespace, space } = tokenDraftPolicy(draft, namespaces);
+  const organization =
+    namespace?.name ?? t("web.account.tokens.fresh.unavailable");
+  const scope = space
+    ? t("web.account.tokens.summary.oneSpace", { space: space.name })
+    : t("web.account.tokens.summary.allSpaces");
+  const duration = expiryLabel(t, draft.expires);
+  if (mode === "receipt") {
+    return t(
+      draft.can === "read"
+        ? "web.account.tokens.summary.receiptRead"
+        : "web.account.tokens.summary.receiptWrite",
+      { scope, organization, duration },
+    );
+  }
+  return t(
+    draft.can === "read"
+      ? "web.account.tokens.summary.proofRead"
+      : "web.account.tokens.summary.proofWrite",
+    { scope, organization, duration },
+  );
+}
 
 export function TokenForm({
   dialog,
@@ -38,49 +93,60 @@ export function TokenForm({
 }) {
   const t = useTranslations();
   const formId = useId();
-  const scopeId = useId();
   const [draft, setDraft] = useState(dialog.draft);
-  const [nameMissing, setNameMissing] = useState(false);
-  const { namespace, space, restriction, allowed } = tokenDraftPolicy(
-    draft,
-    namespaces,
-  );
+  const [nameTouched, setNameTouched] = useState(false);
+  const { namespace, space, readOnly, readOnlyReason, effectiveCan, allowed } =
+    tokenDraftPolicy(draft, namespaces);
+  const trimmedName = draft.name.trim();
+  const nameValid = isValidTokenName(trimmedName);
+  const showNameError = nameTouched && !nameValid;
   const allSpaces = t("web.account.tokens.form.allSpaces");
-  const reachSummary = namespace
-    ? `${namespace.name} · ${draft.space ? (space?.name ?? t("web.account.tokens.fresh.unavailable")) : allSpaces}`
+  const scopeSummary = namespace
+    ? space
+      ? t("web.account.tokens.form.scopeOneSpace", {
+          space: space.name,
+          org: namespace.name,
+        })
+      : t("web.account.tokens.form.scopeAllSpaces", { org: namespace.name })
     : t("web.account.tokens.fresh.unavailable");
-  const message =
-    dialog.error ??
-    (allowed ? undefined : t("web.account.tokens.form.reviewPolicy"));
+
   const update = (patch: Partial<TokenDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
   };
+
+  const canCreate = allowed && nameValid && !dialog.busy;
+
   return (
     <ActionDialog
       backLabel={t("web.account.tokens.form.backLabel")}
       appearance="form"
+      className={styles.dialogCard}
       title={t("web.account.tokens.newToken")}
       phone={phone}
-      full
-      onClose={onClose}
+      hideClose
+      hideDefaultDone
+      onClose={() => {
+        if (!dialog.busy) onClose();
+      }}
       actions={
         <>
-          <Button size="page-action" variant="ghost" onClick={onClose}>
+          <Button
+            size="answer"
+            variant="ghost"
+            disabled={dialog.busy}
+            onClick={onClose}
+          >
             {t("web.account.tokens.form.cancel")}
           </Button>
           <Button
             type="submit"
             form={formId}
             variant="primary"
-            size="page-action"
+            size="answer"
             loading={dialog.busy}
-            disabled={!allowed}
+            disabled={!canCreate}
           >
-            {t(
-              dialog.needsFreshSignIn
-                ? "web.account.tokens.form.continueToSignIn"
-                : "web.account.tokens.form.createToken",
-            )}
+            {t("web.account.tokens.form.createToken")}
           </Button>
         </>
       }
@@ -91,137 +157,141 @@ export function TokenForm({
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (!allowed || dialog.busy) return;
-          const name = draft.name.trim();
-          if (!name) {
-            setNameMissing(true);
+          if (dialog.busy) return;
+          if (!nameValid) {
+            setNameTouched(true);
             return;
           }
-          onSubmit({ ...draft, name });
+          if (!allowed) return;
+          onSubmit({ ...draft, name: trimmedName, can: effectiveCan });
         }}
       >
-        {message && (
+        {dialog.error && (
           <Notice tone="warning" role="alert">
-            {message}
+            {dialog.error}
           </Notice>
         )}
-        <Field invalid={nameMissing}>
+        <Field className={styles.nameField} invalid={showNameError}>
           <FieldLabel>{t("web.account.tokens.facts.name")}</FieldLabel>
           <Input
             dir="auto"
-            required
+            aria-required="true"
+            maxLength={TOKEN_NAME_MAX_LENGTH}
             placeholder={t("web.account.tokens.form.namePlaceholder")}
             autoComplete="off"
             value={draft.name}
             onValueChange={(name) => {
               update({ name });
-              setNameMissing(false);
+              if (nameTouched && isValidTokenName(name.trim())) {
+                setNameTouched(false);
+              }
             }}
           />
-          {nameMissing && (
+          {showNameError && (
             <FieldError match>
-              {t("web.account.tokens.form.nameMissing")}
+              {t(
+                trimmedName.length === 0
+                  ? "web.account.tokens.form.nameMissing"
+                  : "web.account.tokens.form.nameInvalid",
+              )}
             </FieldError>
           )}
         </Field>
-        <p className={styles.reachSummary} data-token-reach="">
-          <bdi>{reachSummary}</bdi>
-        </p>
         {namespace && (
           <>
-            <Field>
-              <FieldLabel id={scopeId} render={<span />}>
-                {t("web.account.tokens.facts.can")}
-              </FieldLabel>
+            <div className={styles.choiceBox}>
               <RadioGroup
-                aria-labelledby={scopeId}
-                variant="cards"
-                value={draft.scope}
+                aria-label={t("web.account.tokens.facts.can")}
+                variant="rows"
+                value={effectiveCan}
                 onValueChange={(next) => {
-                  if (next === "read" || (next === "write" && !restriction))
-                    update({ scope: next });
+                  if (next === "read" || (next === "read-write" && !readOnly)) {
+                    update({ can: next });
+                  }
                 }}
               >
                 <RadioOption
                   value="read"
                   label={t("web.account.tokens.access.read")}
                   description={
-                    restriction ?? t("web.account.tokens.form.readDescription")
+                    readOnly
+                      ? (readOnlyReason ??
+                        t("web.account.tokens.form.readOnlyFallback"))
+                      : t("web.account.tokens.form.readDescription")
                   }
                 />
-                {!restriction && (
+                {!readOnly && (
                   <RadioOption
-                    value="write"
+                    value="read-write"
                     label={t("web.account.tokens.access.write")}
                     description={t("web.account.tokens.form.writeDescription")}
                   />
                 )}
               </RadioGroup>
-            </Field>
+            </div>
             <Field>
-              <FieldLabel>
-                {t("web.account.tokens.form.expiresAfter")}
-              </FieldLabel>
-              <Choice
-                label={t("web.account.tokens.form.expiresAfter")}
-                value={draft.expiry}
-                choices={namespace.expiries.map(({ id, label }) => ({
-                  value: id,
-                  label,
-                }))}
-                onChange={(id) => {
-                  update({ expiry: id });
+              <FieldLabel>{t("web.account.tokens.form.endsIn")}</FieldLabel>
+              <SegmentedControl
+                className={styles.expiryControl}
+                aria-label={t("web.account.tokens.form.endsIn")}
+                value={draft.expires}
+                onValueChange={(next) => {
+                  const found = TOKEN_EXPIRIES.find((item) => item === next);
+                  if (found) update({ expires: found });
                 }}
-              />
+              >
+                {TOKEN_EXPIRIES.map((expiry) => (
+                  <SegmentedControlItem key={expiry} value={expiry}>
+                    {expiryLabel(t, expiry)}
+                  </SegmentedControlItem>
+                ))}
+              </SegmentedControl>
             </Field>
-            {namespace.requiresApproval && (
-              <p className={styles.context}>
-                {t.rich("web.account.tokens.form.requiresApproval", {
-                  name: () => <bdi>{namespace.name}</bdi>,
-                })}
-              </p>
-            )}
           </>
         )}
-        <Disclosure defaultOpen={!allowed || undefined}>
-          <DisclosureTrigger variant="detail">
-            {t("web.account.tokens.form.organizationAndSpaces")}
+        <Disclosure
+          className={styles.scopeDisclosure}
+          defaultOpen={!allowed || undefined}
+        >
+          <DisclosureTrigger variant="detail" className={styles.scopeTrigger}>
+            {scopeSummary}
           </DisclosureTrigger>
           <DisclosurePanel>
             <div className={styles.scopeFields}>
-              <Field>
-                <FieldLabel>{t("web.account.tokens.facts.actsIn")}</FieldLabel>
-                <Choice
-                  label={t("web.account.tokens.facts.actsIn")}
-                  value={draft.namespace}
-                  choices={namespaces.map(({ id, name }) => ({
-                    value: id,
-                    label: name,
-                  }))}
-                  onChange={(id) => {
-                    const selection = namespaces.find(
-                      (record) => record.id === id,
-                    );
-                    if (!selection || id === draft.namespace) return;
-                    update({
-                      namespace: id,
-                      space: "",
-                      expiry: selection.expiries.some(
-                        (item) => item.id === draft.expiry,
-                      )
-                        ? draft.expiry
-                        : "",
-                      scope: selection.readOnlyReason ? "read" : draft.scope,
-                    });
-                  }}
-                />
-              </Field>
+              {namespaces.length > 1 && (
+                <Field>
+                  <FieldLabel>
+                    {t("web.account.tokens.facts.actsIn")}
+                  </FieldLabel>
+                  <Choice
+                    label={t("web.account.tokens.facts.actsIn")}
+                    value={draft.namespaceId}
+                    phone={phone}
+                    choices={namespaces.map(({ id, name }) => ({
+                      value: id,
+                      label: name,
+                    }))}
+                    onChange={(id) => {
+                      const selection = namespaces.find(
+                        (record) => record.id === id,
+                      );
+                      if (!selection || id === draft.namespaceId) return;
+                      update({
+                        namespaceId: id,
+                        spaceId: "",
+                        can: selection.readOnly ? "read" : draft.can,
+                      });
+                    }}
+                  />
+                </Field>
+              )}
               {namespace && (
                 <Field>
                   <FieldLabel>{t("web.account.tokens.facts.space")}</FieldLabel>
                   <Choice
                     label={t("web.account.tokens.facts.space")}
-                    value={draft.space}
+                    value={draft.spaceId}
+                    phone={phone}
                     choices={[
                       { value: "", label: allSpaces },
                       ...namespace.spaces.map(({ id, name }) => ({
@@ -231,11 +301,11 @@ export function TokenForm({
                     ]}
                     onChange={(id) => {
                       update({
-                        space: id,
-                        scope: namespace.spaces.find((item) => item.id === id)
-                          ?.readOnlyReason
+                        spaceId: id,
+                        can: namespace.spaces.find((item) => item.id === id)
+                          ?.readOnly
                           ? "read"
-                          : draft.scope,
+                          : draft.can,
                       });
                     }}
                   />
@@ -249,179 +319,182 @@ export function TokenForm({
   );
 }
 
-export function TokenFreshSignIn({
+export function tokenStateLabel(t: Translate, state: TokenState): string {
+  switch (state) {
+    case "active":
+      return t("web.account.tokens.states.active");
+    case "waiting":
+      return t("web.account.tokens.states.waiting");
+    case "held":
+      return t("web.account.tokens.states.held");
+    case "stopped":
+      return t("web.account.tokens.states.stopped");
+    case "revoked":
+      return t("web.account.tokens.states.revoked");
+    case "expired":
+      return t("web.account.tokens.states.expired");
+  }
+}
+
+export function TokenProofDialog({
   dialog,
   namespaces,
   phone,
+  proof,
+  onBack,
   onClose,
-  onContinue,
+  onSubmit,
 }: {
-  dialog: Extract<TokenDialog, { kind: "fresh" | "verify" }>;
+  dialog: Extract<TokenDialog, { kind: "proof" }>;
   namespaces: readonly TokenNamespace[];
   phone: boolean;
+  proof?: TokenProofOptions;
+  onBack: () => void;
   onClose: () => void;
-  onContinue: (draft: TokenDraft, code?: string) => void;
+  onSubmit: (draft: TokenDraft, password: string) => void;
 }) {
   const t = useTranslations();
-  const { draft } = dialog;
-  const { namespace, space, expiry, allowed } = tokenDraftPolicy(
-    draft,
-    namespaces,
+  const [password, setPassword] = useState("");
+  const summary = formatTokenSummary(t, dialog.draft, namespaces, "proof");
+  return (
+    <ActionDialog
+      backLabel={t("web.account.tokens.form.backLabel")}
+      appearance="form"
+      className={styles.dialogCard}
+      title={t.rich("web.account.tokens.proof.title", {
+        name: () => <bdi>{dialog.draft.name}</bdi>,
+      })}
+      description={<p className={styles.proofSummary}>{summary}</p>}
+      phone={phone}
+      hideClose
+      hideDefaultDone
+      onClose={() => {
+        if (!dialog.busy) onClose();
+      }}
+    >
+      <PasswordStep
+        value={password}
+        onValueChange={setPassword}
+        onSubmit={() => {
+          onSubmit(dialog.draft, password);
+        }}
+        onBack={() => {
+          if (!dialog.busy) onBack();
+        }}
+        confirmLabel={t("web.account.tokens.form.createToken")}
+        blockedLabel={t("web.account.tokens.form.createToken")}
+        loadingLabel={t("web.account.tokens.proof.creating")}
+        recoveryHref={proof?.recoveryHref}
+        googleHref={proof?.googleHref}
+        error={dialog.error}
+        loading={dialog.busy}
+      />
+    </ActionDialog>
   );
-  const [code, setCode] = useState("");
-  const [errorCode, setErrorCode] = useState("");
-  const verify = dialog.kind === "verify";
-  const blocked =
-    !allowed || (verify && (code.trim().length === 0 || dialog.busy));
-  const formId = useId();
-  const unavailable = t("web.account.tokens.fresh.unavailable");
+}
+
+export function TokenDetailDialog({
+  token,
+  phone,
+  canRevoke,
+  onClose,
+  onRevoke,
+}: {
+  token: Extract<TokenRecord, { kind: "token" }>;
+  phone: boolean;
+  canRevoke: boolean;
+  onClose: () => void;
+  onRevoke: () => void;
+}) {
+  const t = useTranslations();
   const facts = [
-    { label: t("web.account.tokens.facts.name"), value: draft.name },
     {
       label: t("web.account.tokens.facts.actsIn"),
-      value: namespace?.name ?? unavailable,
-    },
-    {
-      label: t("web.account.tokens.facts.space"),
-      value: draft.space
-        ? (space?.name ?? unavailable)
-        : t("web.account.tokens.form.allSpaces"),
+      value: tokenReach(token, t("web.account.tokens.unavailableSpace")),
     },
     {
       label: t("web.account.tokens.facts.can"),
       value: t(
-        draft.scope === "read"
+        token.can === "read"
           ? "web.account.tokens.access.read"
           : "web.account.tokens.access.write",
       ),
     },
     {
+      label: t("web.account.tokens.facts.state"),
+      value: tokenStateLabel(t, token.state),
+    },
+    ...(token.reason
+      ? [
+          {
+            label: t("web.account.tokens.facts.reason"),
+            value: <bdi>{token.reason}</bdi>,
+          },
+        ]
+      : []),
+    {
       label: t("web.account.tokens.facts.expires"),
-      value: expiry?.dateLabel ?? unavailable,
+      value: <time dateTime={token.expiresAt}>{token.expiresLabel}</time>,
+    },
+    { label: t("web.account.tokens.facts.lastUsed"), value: token.lastUsed },
+    {
+      label: t("web.account.tokens.facts.created"),
+      value: <time dateTime={token.createdAt}>{token.createdLabel}</time>,
     },
   ];
-
   return (
     <ActionDialog
       backLabel={t("web.account.tokens.form.backLabel")}
       appearance="form"
+      className={styles.dialogCard}
+      title={<bdi>{token.name}</bdi>}
       phone={phone}
-      full
-      title={t(
-        verify
-          ? "web.account.tokens.fresh.verifyTitle"
-          : "web.account.tokens.fresh.title",
-      )}
-      description={t(
-        verify
-          ? "web.account.tokens.fresh.verifyDescription"
-          : "web.account.tokens.fresh.description",
-      )}
+      hideClose
+      hideDefaultDone
       onClose={onClose}
       actions={
-        <>
-          <Button size="page-action" variant="ghost" onClick={onClose}>
-            {t("web.account.tokens.fresh.backToForm")}
+        canRevoke ? (
+          <>
+            <Button size="answer" variant="ghost" onClick={onClose}>
+              {t("web.account.tokens.close")}
+            </Button>
+            <Button size="answer" variant="danger" onClick={onRevoke}>
+              {t("web.account.tokens.menu.revoke")}
+            </Button>
+          </>
+        ) : (
+          <Button size="answer" variant="ghost" onClick={onClose}>
+            {t("web.account.tokens.close")}
           </Button>
-          <Button
-            size="page-action"
-            type="submit"
-            form={formId}
-            variant="primary"
-            disabled={blocked}
-          >
-            {t(
-              verify
-                ? "web.account.tokens.fresh.verifySubmit"
-                : dialog.needsSecondStep
-                  ? "web.account.tokens.fresh.secondStepSubmit"
-                  : "web.account.tokens.fresh.submit",
-            )}
-          </Button>
-        </>
+        )
       }
     >
-      <form
-        id={formId}
-        className={styles.form}
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (blocked) return;
-          setErrorCode(code);
-          onContinue(draft, verify ? code : undefined);
-        }}
-      >
-        {!allowed && (
-          <Notice tone="warning" role="alert">
-            {t("web.account.tokens.form.reviewPolicy")}
-          </Notice>
-        )}
-        <FactList facts={facts} variant="credential" valueStyle="plain" />
-        {verify && allowed && (
-          <div className={styles.verificationField}>
-            <AccountTextField
-              name="code"
-              label={t("web.account.tokens.fresh.codeLabel")}
-              value={code}
-              autoComplete="one-time-code"
-              readOnly={dialog.busy}
-              hint={dialog.codeRule}
-              error={errorCode === code ? dialog.error : undefined}
-              onChange={setCode}
-            />
-          </div>
-        )}
-      </form>
+      <FactList variant="credential" valueStyle="plain" facts={facts} />
     </ActionDialog>
   );
 }
 
-export function TokenReference({
-  actorExample,
-  phone,
-  onClose,
-}: {
-  actorExample: string;
-  phone: boolean;
-  onClose: () => void;
-}) {
+export function TokenReferenceBody({ actorExample }: { actorExample: string }) {
   const t = useTranslations();
   return (
-    <ActionDialog
-      backLabel={t("web.account.tokens.form.backLabel")}
-      appearance="form"
-      title={t("web.account.tokens.reference.link")}
-      phone={phone}
-      onClose={onClose}
-    >
-      <div className={styles.form}>
-        <p>{t("web.account.tokens.reference.intro")}</p>
-        <FactList
-          variant="credential"
-          valueStyle="plain"
-          facts={[
-            {
-              label: t("web.account.tokens.access.read"),
-              value: t("web.account.tokens.reference.read"),
-            },
-            {
-              label: t("web.account.tokens.access.write"),
-              value: t("web.account.tokens.reference.write"),
-            },
-          ]}
-        />
-        <p>{t("web.account.tokens.reference.limit")}</p>
-        <p>
-          {t.rich("web.account.tokens.reference.example", {
-            example: () => (
-              <strong>
-                <bdi>{actorExample}</bdi>
-              </strong>
-            ),
-          })}
-        </p>
-      </div>
-    </ActionDialog>
+    <div className={styles.referenceBody}>
+      <p>{t("web.account.tokens.reference.intro")}</p>
+      <dl className={styles.referenceList}>
+        <dt>{t("web.account.tokens.access.read")}</dt>
+        <dd>{t("web.account.tokens.reference.read")}</dd>
+        <dt>{t("web.account.tokens.access.write")}</dt>
+        <dd>{t("web.account.tokens.reference.write")}</dd>
+      </dl>
+      <p>{t("web.account.tokens.reference.limit")}</p>
+      <p>
+        {t.rich("web.account.tokens.reference.example", {
+          example: () => (
+            <strong>
+              <bdi>{actorExample}</bdi>
+            </strong>
+          ),
+        })}
+      </p>
+    </div>
   );
 }

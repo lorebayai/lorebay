@@ -344,7 +344,7 @@ export const TokenCopied: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.click(
-      await canvas.findByRole("button", { name: /^Copy$/ }),
+      await canvas.findByRole("button", { name: /^Copy token$/ }),
     );
     await canvas.findByText("Copied. It won't be shown again.");
   },

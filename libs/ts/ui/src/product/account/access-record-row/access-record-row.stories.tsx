@@ -1,8 +1,10 @@
 "use client";
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
+import { MoreHorizontal } from "lucide-react";
 import { fn } from "storybook/test";
+import { Button } from "../../../primitives/button";
+import { IconButton } from "../../../primitives/icon-button";
 import { world } from "../../story-data/world";
 import { AccessRecordRow } from "./access-record-row";
 import styles from "./access-record-row-stories.module.css";
@@ -12,51 +14,82 @@ const meta = {
   component: AccessRecordRow,
   args: {
     kind: "token",
-    name: "weekly-report",
-    description: `${world.org.name} · Ops, read and write`,
-    status: "Stops Dec 25",
-    onClick: fn(),
+    name: "ops-digest",
+    meta: "Can read and write",
+    lastUsed: "Used today",
+    phoneSummary: "Can read and write, used today",
+    status: "Ends Mar 2",
+    tone: "neutral",
+    action: (
+      <IconButton
+        icon={MoreHorizontal}
+        label="Actions for ops-digest"
+        onClick={fn()}
+      />
+    ),
   },
+  render: (args) => (
+    <ul className={styles.records} role="list">
+      <AccessRecordRow {...args} />
+    </ul>
+  ),
 } satisfies Meta<typeof AccessRecordRow>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Token: Story = {
-  render: function Record(args) {
-    const [expanded, setExpanded] = useState(false);
-    return (
-      <ul className={styles.records} role="list">
-        <AccessRecordRow
-          {...args}
-          expanded={expanded}
-          onClick={(event) => {
-            args.onClick(event);
-            setExpanded((previous) => !previous);
-          }}
-        />
-      </ul>
-    );
+export const Token: Story = {};
+
+export const ExpiringSoon: Story = {
+  args: {
+    name: "notes-sync",
+    meta: "Can read",
+    lastUsed: "Never used",
+    phoneSummary: "Can read, never used",
+    status: "Ends in 2 days",
+    tone: "risk",
+    action: (
+      <IconButton
+        icon={MoreHorizontal}
+        label="Actions for notes-sync"
+        onClick={fn()}
+      />
+    ),
   },
 };
 
 export const CommandLineSignIn: Story = {
-  ...Token,
   args: {
     kind: "terminal",
     name: "work-laptop",
-    description: world.org.name,
-    status: "Just now",
+    meta: world.org.name,
+    lastUsed: "Used today",
+    phoneSummary: `${world.org.name}, used today`,
+    status: undefined,
+    action: (
+      <Button variant="secondary" size="sm" onClick={fn()}>
+        Sign out
+      </Button>
+    ),
   },
 };
 
 export const LongName: Story = {
-  ...Token,
   args: {
     name: "Северный архив современной культуры и городских исследований",
-    description: `${world.org.name} · Ops, read and write · stopped: you left Ops`,
+    meta: "Can read and write",
+    lastUsed: "Never used",
+    phoneSummary: "Can read and write, never used",
     status: "Stopped",
-    tone: "risk",
+    tone: "neutral",
+    reason: "stopped: you left Ops",
+    action: (
+      <IconButton
+        icon={MoreHorizontal}
+        label="Actions for long-name token"
+        onClick={fn()}
+      />
+    ),
   },
   globals: { viewport: { value: "phone", isRotated: false } },
 };

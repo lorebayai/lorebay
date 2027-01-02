@@ -376,7 +376,7 @@ const sharedRoutes = {
   settings_tokens: {
     path: "/settings/tokens",
     surface: "tokens",
-    built: false,
+    built: true,
     audience: "signed_in",
     frame: "shell",
     nav: "settings",

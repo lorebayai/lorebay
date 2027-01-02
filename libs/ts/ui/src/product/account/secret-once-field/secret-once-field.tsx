@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Check, KeyRound, Lock } from "lucide-react";
+import { Check, Lock } from "lucide-react";
 import {
   useId,
   useLayoutEffect,
@@ -37,6 +37,8 @@ export interface OnceToken {
   scope: string;
   expires: string;
   value: string;
+  /** Optional summary text shown after the bold token name below the secret box. */
+  summary?: string;
 }
 
 export interface OnceBackupCodes {
@@ -240,31 +242,23 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
   if (props.variant === "token") {
     const token = props.secret;
     const tokenSheet = props.presentation === "sheet";
-    const description =
-      token &&
-      t.rich("ui.account.secretOnceField.tokenDescription", {
-        name: () => (
-          <span>
-            <bdi>{token.name}</bdi>
-          </span>
-        ),
-        organization: () => <bdi>{token.organization}</bdi>,
-        scope: token.scope,
-        expires: token.expires,
-      });
-    const status = (
+    const summary = token && (
+      <p className={styles.summary}>
+        <strong>
+          <bdi>{token.name}</bdi>
+        </strong>{" "}
+        {token.summary ??
+          t.rich("ui.account.secretOnceField.tokenDescription", {
+            organization: () => <bdi>{token.organization}</bdi>,
+            scope: token.scope,
+            expires: token.expires,
+          })}
+      </p>
+    );
+    const copiedNote = interaction.copied && (
       <p className={styles.line} role="status">
-        {interaction.copied ? (
-          <>
-            <Icon icon={Check} className={styles.check} />
-            <span>{t("ui.account.secretOnceField.copied")}</span>
-          </>
-        ) : (
-          <>
-            <Icon icon={KeyRound} />
-            <span>{t("ui.account.secretOnceField.copyNow")}</span>
-          </>
-        )}
+        <Icon icon={Check} className={styles.check} />
+        <span>{t("ui.account.secretOnceField.copied")}</span>
       </p>
     );
     const value = (
@@ -285,12 +279,13 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
           key={token.id}
           ref={interaction.ask ? copyAndClose : firstCopy}
           variant="primary"
-          size="page-action"
+          size="answer"
+          hideIcon
           text={token.value}
           label={
             interaction.ask
               ? t("ui.account.secretOnceField.copyAndClose")
-              : t("ui.account.secretOnceField.copy")
+              : t("ui.account.secretOnceField.copyToken")
           }
           selectionRef={selection}
           persistFailure
@@ -302,7 +297,7 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
           onResult={finishTokenCopy}
         />
         <Button
-          size="page-action"
+          size="answer"
           variant="ghost"
           onClick={() => {
             if (interaction.ask) dismiss("skipped");
@@ -315,49 +310,18 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
         </Button>
       </>
     );
-    if (tokenSheet) {
-      return (
-        <PhoneSheet
-          open={open}
-          dismissible={false}
-          onDismissAttempt={(details) => {
-            if (details.reason === "escape-key") requestTokenClose(true);
-          }}
-        >
-          <PhoneSheetContent
-            title={t("ui.account.secretOnceField.tokenTitle")}
-            context={
-              description ? (
-                <span id={descriptionId}>{description}</span>
-              ) : undefined
-            }
-            aria-describedby={descriptionId}
-            initialFocus={() => firstCopy.current}
-            finalFocus={focus}
-          >
-            <div className={styles.tokenSheetBody}>
-              {status}
-              {value}
-            </div>
-            {question}
-            <ClipboardCompletion value={finishClipboardCopy}>
-              <DialogFooter className={styles.footer} data-sheet="">
-                {actions}
-              </DialogFooter>
-            </ClipboardCompletion>
-          </PhoneSheetContent>
-        </PhoneSheet>
-      );
-    }
+    const presentation = tokenSheet ? "sheet" : "dialog";
     return (
       <Dialog
-        presentation="dialog"
+        key={presentation}
+        presentation={presentation}
         open={open}
-        closeOnOutsidePress={false}
+        dismissible={false}
+        onDismissAttempt={(details) => {
+          if (details.reason === "escape-key") requestTokenClose(true);
+        }}
         onOpenChange={(next, details) => {
-          if (next || details.reason !== "escape-key") return;
-          details.cancel();
-          requestTokenClose(true);
+          if (!next) details.cancel();
         }}
       >
         <DialogBackdrop className={styles.backdrop} />
@@ -372,19 +336,23 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
             <DialogTitle className={styles.title}>
               {t("ui.account.secretOnceField.tokenTitle")}
             </DialogTitle>
+            <p className={styles.description} id={descriptionId}>
+              {t("ui.account.secretOnceField.copyNow")}
+            </p>
           </header>
           <DialogBody className={styles.tokenBody}>
-            {description && (
-              <p className={styles.description} id={descriptionId}>
-                {description}
-              </p>
-            )}
-            {status}
             {value}
+            {summary}
+            {copiedNote}
           </DialogBody>
           {question}
           <ClipboardCompletion value={finishClipboardCopy}>
-            <DialogFooter className={styles.footer}>{actions}</DialogFooter>
+            <DialogFooter
+              className={styles.footer}
+              data-sheet={tokenSheet ? "" : undefined}
+            >
+              {actions}
+            </DialogFooter>
           </ClipboardCompletion>
         </DialogContent>
       </Dialog>

@@ -20,7 +20,10 @@ export default function PersonalSettingsLoadingPage() {
   const title = entry?.searchName ?? settingsFallbackTitle(t);
 
   return (
-    <PersonalSection title={title}>
+    <PersonalSection
+      title={title}
+      width={routeId === "settings_tokens" ? "list" : undefined}
+    >
       {({ compact }) => {
         switch (routeId) {
           case "settings":

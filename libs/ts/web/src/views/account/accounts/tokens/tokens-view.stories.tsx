@@ -37,23 +37,6 @@ export const DefaultPhone: Story = {
   name: "Settings, Tokens on a phone",
 };
 
-export const SignInAccountRemoved: Story = {
-  ...story("fresh-policy-namespace"),
-  name: "Account becomes unavailable during sign-in",
-};
-export const SignInSpaceRemoved: Story = {
-  ...story("fresh-policy-space"),
-  name: "Space becomes unavailable during sign-in",
-};
-export const SignInScopeRestricted: Story = {
-  ...story("fresh-policy-scope"),
-  name: "Access changes during sign-in",
-};
-export const SignInExpiryRemoved: Story = {
-  ...story("fresh-policy-expiry"),
-  name: "Expiry becomes unavailable during sign-in",
-};
-
 export const NoneYet: Story = { ...story("none-yet"), name: "None yet" };
 export const NoneYetPhone: Story = {
   ...story("none-yet", true),
@@ -71,22 +54,35 @@ export const NothingYetPhone: Story = {
   tags: ["rtl"],
 };
 
+export const One: Story = { ...story("one"), name: "One token" };
+export const Many: Story = { ...story("many"), name: "Many tokens" };
+export const NeverUsed: Story = { ...story("never-used"), name: "Never used" };
+export const LongName: Story = { ...story("long-name"), name: "Long name" };
+export const LongNamePhone: Story = {
+  ...story("long-name", true),
+  name: "Long name on a phone",
+};
+
 export const NewToken: Story = { ...story("new-token"), name: "New token" };
 export const NewTokenPhone: Story = {
   ...story("new-token", true),
   name: "New token on a phone",
 };
 
+export const Proof: Story = { ...story("proof"), name: "Password step" };
+export const ProofPhone: Story = {
+  ...story("proof", true),
+  name: "Password step on a phone",
+};
+export const ProofError: Story = {
+  ...story("proof-error"),
+  name: "Password step error",
+};
+
 export const ShownOnce: Story = { ...story("shown-once"), name: "Shown once" };
 export const ShownOncePhone: Story = {
   ...story("shown-once", true),
   name: "Shown once on a phone",
-};
-
-export const Expiring: Story = { ...story("expiring"), name: "Expiring" };
-export const ExpiringPhone: Story = {
-  ...story("expiring", true),
-  name: "Expiring on a phone",
 };
 
 export const Detail: Story = { ...story("detail"), name: "Token details" };
@@ -101,144 +97,6 @@ export const RevokePhone: Story = {
   name: "Revoke on a phone",
 };
 
-export const Revoked: Story = { ...story("revoked"), name: "Revoked" };
-export const RevokedPhone: Story = {
-  ...story("revoked", true),
-  name: "Revoked on a phone",
-};
-
-export const OrgRuleRefuses: Story = {
-  ...story("org-rule-refuses"),
-  name: "Org rule refuses",
-};
-export const OrgRuleRefusesPhone: Story = {
-  ...story("org-rule-refuses", true),
-  name: "Org rule refuses on a phone",
-};
-
-export const OrgRuleChanged: Story = {
-  ...story("org-rule-changed"),
-  name: "Org rule changed during creation",
-};
-export const OrgRuleChangedPhone: Story = {
-  ...story("org-rule-changed", true),
-  name: "Org rule changed during creation on a phone",
-};
-
-export const AdminOk: Story = {
-  ...story("admin-ok"),
-  name: "New token that needs an admin’s OK",
-};
-export const AdminOkPhone: Story = {
-  ...story("admin-ok", true),
-  name: "New token that needs an admin’s OK on a phone",
-};
-
-export const Refused: Story = { ...story("refused"), name: "Creation refused" };
-export const RefusedPhone: Story = {
-  ...story("refused", true),
-  name: "Creation refused on a phone",
-};
-
-export const Waiting: Story = {
-  ...story("waiting"),
-  name: "Waiting for an admin’s OK",
-};
-export const WaitingPhone: Story = {
-  ...story("waiting", true),
-  name: "Waiting for an admin’s OK on a phone",
-};
-
-export const Approved: Story = {
-  ...story("approved"),
-  name: "Approved by an admin",
-};
-export const ApprovedPhone: Story = {
-  ...story("approved", true),
-  name: "Approved by an admin on a phone",
-};
-
-export const Declined: Story = {
-  ...story("declined"),
-  name: "Declined by an admin",
-};
-export const DeclinedPhone: Story = {
-  ...story("declined", true),
-  name: "Declined by an admin on a phone",
-};
-
-export const Held: Story = {
-  ...story("held"),
-  name: "Held for two-step sign-in",
-};
-export const HeldPhone: Story = {
-  ...story("held", true),
-  name: "Held for two-step sign-in on a phone",
-};
-
-export const Stopped: Story = {
-  ...story("stopped"),
-  name: "Stopped after leaving a space",
-};
-export const StoppedPhone: Story = {
-  ...story("stopped", true),
-  name: "Stopped after leaving a space on a phone",
-};
-
-export const SpaceViewer: Story = {
-  ...story("space-viewer"),
-  name: "Viewer in a space",
-};
-export const SpaceViewerPhone: Story = {
-  ...story("space-viewer", true),
-  name: "Viewer in a space on a phone",
-};
-
-export const MaxExpiry: Story = {
-  ...story("max-expiry"),
-  name: "Organization expiry limit",
-};
-export const MaxExpiryPhone: Story = {
-  ...story("max-expiry", true),
-  name: "Organization expiry limit on a phone",
-};
-
-export const FreshSignIn: Story = {
-  ...story("fresh-sign-in"),
-  name: "Fresh sign-in",
-};
-export const FreshSignInPhone: Story = {
-  ...story("fresh-sign-in", true),
-  name: "Fresh sign-in before a new token on a phone",
-};
-
-export const FreshSignInNoCode: Story = {
-  ...story("fresh-sign-in-no-code"),
-  name: "Fresh sign-in without two-step",
-};
-export const FreshSignInNoCodePhone: Story = {
-  ...story("fresh-sign-in-no-code", true),
-  name: "Fresh sign-in without two-step on a phone",
-};
-
-export const SecondStep: Story = {
-  ...story("second-step"),
-  name: "Verify the fresh sign-in",
-};
-export const SecondStepPhone: Story = {
-  ...story("second-step", true),
-  name: "Verify the fresh sign-in on a phone",
-};
-
-export const Terminal: Story = {
-  ...story("terminal"),
-  name: "Command-line sign-in",
-};
-export const TerminalPhone: Story = {
-  ...story("terminal", true),
-  name: "Command-line sign-in on a phone",
-};
-
 export const SignOut: Story = {
   ...story("sign-out"),
   name: "Sign out a terminal",
@@ -248,63 +106,41 @@ export const SignOutPhone: Story = {
   name: "Sign out a terminal on a phone",
 };
 
-export const SignedOut: Story = {
-  ...story("signed-out"),
-  name: "Terminal signed out",
-};
-export const SignedOutPhone: Story = {
-  ...story("signed-out", true),
-  name: "Terminal signed out on a phone",
+export const Waiting: Story = { ...story("waiting"), name: "Waiting token" };
+export const WaitingPhone: Story = {
+  ...story("waiting", true),
+  name: "Waiting token on a phone",
 };
 
-export const NoMatch: Story = {
-  ...story("no-match"),
-  name: "No matching tokens",
-};
-export const NoMatchPhone: Story = {
-  ...story("no-match", true),
-  name: "No matching tokens on a phone",
+export const Held: Story = { ...story("held"), name: "Held token" };
+export const HeldPhone: Story = {
+  ...story("held", true),
+  name: "Held token on a phone",
 };
 
-export const Reference: Story = {
-  ...story("reference"),
-  name: "What a token can read and write",
+export const Stopped: Story = { ...story("stopped"), name: "Stopped token" };
+export const StoppedPhone: Story = {
+  ...story("stopped", true),
+  name: "Stopped token on a phone",
 };
-export const ReferencePhone: Story = {
-  ...story("reference", true),
-  name: "What a token can read and write on a phone",
+
+export const OrgViewer: Story = {
+  ...story("org-viewer"),
+  name: "Read-only organization",
 };
+export const SpaceViewer: Story = {
+  ...story("space-viewer"),
+  name: "Viewer in a space",
+};
+
+export const Refused: Story = { ...story("refused"), name: "Creation refused" };
+export const Busy: Story = { ...story("busy"), name: "Creating token" };
 
 export const Loading: Story = { ...story("loading"), name: "Loading" };
-export const LoadingPhone: Story = {
-  ...story("loading", true),
-  name: "Loading on a phone",
-};
-
 export const Offline: Story = { ...story("offline"), name: "Offline" };
-export const OfflinePhone: Story = {
-  ...story("offline", true),
-  name: "Offline on a phone",
-};
-
 export const NotFound: Story = { ...story("not-found"), name: "Not found" };
-export const NotFoundPhone: Story = {
-  ...story("not-found", true),
-  name: "Not found on a phone",
-};
-
 export const NoAccess: Story = { ...story("no-access"), name: "No access" };
-export const NoAccessPhone: Story = {
-  ...story("no-access", true),
-  name: "No access on a phone",
-};
-
 export const WorstCase: Story = { ...story("worst-case"), name: "Worst case" };
-export const WorstCasePhone: Story = {
-  ...story("worst-case", true),
-  name: "Worst case on a phone",
-};
-
 export const Phone: Story = { ...story("phone", true), name: "Phone" };
 
 export const OnceTokenCopyRefused: Story = {
@@ -313,11 +149,13 @@ export const OnceTokenCopyRefused: Story = {
   beforeEach: refuseClipboard,
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const receipt = await page.findByRole("dialog", { name: "Token created" });
+    const receipt = await page.findByRole("dialog", {
+      name: "Copy your token now",
+    });
     const dialog = within(receipt);
     const value = receipt.querySelector("code")?.textContent;
     await expect(value).toBeTruthy();
-    const copy = dialog.getByRole("button", { name: "Copy" });
+    const copy = dialog.getByRole("button", { name: "Copy token" });
     await userEvent.click(copy);
     await waitFor(async () => {
       await expect(copy).toHaveAttribute("data-copy-state", "failed");
@@ -334,7 +172,7 @@ export const OnceTokenCopyRefused: Story = {
     await userEvent.click(dialog.getByRole("button", { name: "Done" }));
     await waitFor(async () => {
       await expect(
-        page.queryByRole("dialog", { name: "Token created" }),
+        page.queryByRole("dialog", { name: "Copy your token now" }),
       ).toBeNull();
     });
   },
