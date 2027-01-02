@@ -32,7 +32,6 @@ notifications-listed-answers = answers to your requests
 notifications-listed-exports = your exports
 notifications-why-account = You're receiving this email because it's about your Lorebay account.
 notifications-why-address = You're receiving this email because this address was entered on Lorebay.
-notifications-why-digest = You're receiving this email because Summary email is on for your Lorebay account.
 notifications-why-waiting = Sent because this is waiting on you.
 notifications-unsubscribe = Unsubscribe
 notifications-manage = Email settings
@@ -597,15 +596,41 @@ notifications-digest-clear-subject-goals = { $count ->
        *[other] { $org }: { $count } goals changed, nothing waiting on you · { $date }
     }
 notifications-digest-weekly-off-track-subject = { $off ->
-        [one] { $org }: { $off } goal off track · { $date }
-       *[other] { $org }: { $off } goals off track · { $date }
+        [one] { $org }: { $off } goal off track
+       *[other] { $org }: { $off } goals off track
     }
 notifications-digest-weekly-off-and-on-subject = { $off ->
-        [one] { $org }: { $off } goal off track, { $on } on track · { $date }
-       *[other] { $org }: { $off } goals off track, { $on } on track · { $date }
+        [one] { $org }: { $off } goal is off track, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
+       *[other] { $org }: { $off } goals are off track, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
     }
-notifications-digest-weekly-all-on-subject = { $org }: all changed goals on track · { $date }
-notifications-digest-weekly-none-off-subject = { $org }: no changed goals off track · { $date }
+notifications-digest-weekly-at-risk-subject = { $risk ->
+        [one] { $org }: { $risk } goal at risk
+       *[other] { $org }: { $risk } goals at risk
+    }
+notifications-digest-weekly-at-risk-and-on-subject = { $risk ->
+        [one] { $org }: { $risk } goal is at risk, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
+       *[other] { $org }: { $risk } goals are at risk, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
+    }
+notifications-digest-weekly-on-track-subject = { $count ->
+        [one] { $org }: { $count } goal on track
+       *[other] { $org }: { $count } goals on track
+    }
+notifications-digest-weekly-changed-subject = { $count ->
+        [one] { $org }: { $count } goal changed
+       *[other] { $org }: { $count } goals changed
+    }
 notifications-digest-nothing-personal = For you: nothing new · { $date }
 notifications-digest-updates-personal = { $count ->
         [one] For you: { $count } update · { $date }
@@ -629,15 +654,41 @@ notifications-digest-clear-subject-goals-personal = { $count ->
        *[other] For you: { $count } goals changed, nothing waiting on you · { $date }
     }
 notifications-digest-weekly-off-track-subject-personal = { $off ->
-        [one] For you: { $off } goal off track · { $date }
-       *[other] For you: { $off } goals off track · { $date }
+        [one] For you: { $off } goal off track
+       *[other] For you: { $off } goals off track
     }
 notifications-digest-weekly-off-and-on-subject-personal = { $off ->
-        [one] For you: { $off } goal off track, { $on } on track · { $date }
-       *[other] For you: { $off } goals off track, { $on } on track · { $date }
+        [one] For you: { $off } goal is off track, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
+       *[other] For you: { $off } goals are off track, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
     }
-notifications-digest-weekly-all-on-subject-personal = For you: all changed goals on track · { $date }
-notifications-digest-weekly-none-off-subject-personal = For you: no changed goals off track · { $date }
+notifications-digest-weekly-at-risk-subject-personal = { $risk ->
+        [one] For you: { $risk } goal at risk
+       *[other] For you: { $risk } goals at risk
+    }
+notifications-digest-weekly-at-risk-and-on-subject-personal = { $risk ->
+        [one] For you: { $risk } goal is at risk, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
+       *[other] For you: { $risk } goals are at risk, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
+    }
+notifications-digest-weekly-on-track-subject-personal = { $count ->
+        [one] For you: { $count } goal on track
+       *[other] For you: { $count } goals on track
+    }
+notifications-digest-weekly-changed-subject-personal = { $count ->
+        [one] For you: { $count } goal changed
+       *[other] For you: { $count } goals changed
+    }
 notifications-digest-quiet-daily = Nothing new since yesterday
 notifications-digest-quiet-weekly = Nothing new since last Monday
 notifications-digest-waiting-heading = Waiting on you
@@ -685,22 +736,34 @@ notifications-digest-see-them = See them
 notifications-digest-nothing-waiting = Nothing is waiting on you.
 notifications-digest-result-name = { $title }
 notifications-digest-result-maker = { $agent }
-notifications-digest-weekly-range = Changed goals · { $from }–{ $to }
-notifications-digest-weekly-day = Changed goals · { $date }
+notifications-digest-weekly-range = Your goals, { $from } to { $to }
+notifications-digest-weekly-day = Your goals, { $date }
 notifications-digest-off-track = { $count ->
         [one] goal off track
        *[other] goals off track
     }
-notifications-digest-all-on-track = All changed goals on track
-notifications-digest-no-off-track = No changed goals off track
+notifications-digest-at-risk = { $count ->
+        [one] goal at risk
+       *[other] goals at risk
+    }
+notifications-digest-on-track = { $count ->
+        [one] goal on track
+       *[other] goals on track
+    }
+notifications-digest-changed-goals = { $count ->
+        [one] goal changed
+       *[other] goals changed
+    }
 notifications-digest-see-wrong = See what's wrong
 notifications-digest-see-goals = See your goals
 notifications-open-your-inbox = Open your Inbox
 # When a summary comes. $time is the chosen hour and $zone the reader's, such as "Berlin time".
-notifications-digest-daily = Sent daily at { $time } { $zone }.
-notifications-digest-daily-news = Sent daily at { $time } { $zone } when something is new.
-notifications-digest-weekly = Sent each Monday at { $time } { $zone }.
-notifications-digest-weekly-news = Sent each Monday at { $time } { $zone } when something is new.
+notifications-digest-daily-morning = Every morning at { $time } { $zone }.
+notifications-digest-daily-morning-news = Every morning at { $time } { $zone }, if something is new.
+notifications-digest-daily = Every day at { $time } { $zone }.
+notifications-digest-daily-news = Every day at { $time } { $zone }, if something is new.
+notifications-digest-weekly = Every Monday at { $time } { $zone }.
+notifications-digest-weekly-news = Every Monday at { $time } { $zone }, if something is new.
 
 notifications-relayed-agent = { $agent } ({ $vendor })
 notifications-relayed-target = { $place } · { $target }

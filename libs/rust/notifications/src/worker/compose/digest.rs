@@ -18,7 +18,7 @@ use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification::{DigestPage, NotificationRows, StoredUpdate};
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_relay_item::RelayItemRows;
-use crate::zone::{same_day, short_date, time_in};
+use crate::zone::{long_month_day, previous_day, same_day, time_in, weekday_long_date};
 use crate::{
     ANSWER_NOT_SENT_KEY, Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker,
     DigestAsk, DigestContributions, DigestGoal, DigestRequest, DigestResult, DigestUpdateLine,
@@ -64,14 +64,16 @@ impl DeliveryWorker {
             .sections(&ask)
             .await
             .map_err(|_| Resolution::unavailable())?;
+        let week_end = previous_day(ask.window.end, &ask.zone);
         let digest = Digest {
             tenant,
             namespace,
             personal: self.is_personal(scope.account_id, tenant).await?,
             cadence: Cadence::from_source(&row.source_key)?,
-            date: short_date(ask.window.end, &ask.zone),
-            from_date: short_date(ask.window.start, &ask.zone),
-            same_day: same_day(ask.window.start, ask.window.end, &ask.zone),
+            date: weekday_long_date(ask.window.end, &ask.zone),
+            from_date: long_month_day(ask.window.start, &ask.zone),
+            week_end: long_month_day(week_end, &ask.zone),
+            same_day: same_day(ask.window.start, week_end, &ask.zone),
             daily_requests: self.settings.emails.daily_requests,
         };
         let setting = DigestSettingRows::new(database.connection())
@@ -473,7 +475,7 @@ impl Gathering<'_> {
         if delivered_result(&row.type_key, &row.fields) {
             self.updates.results += 1;
             if let Some(id) = row.record_id {
-                self.updates.counted_results.insert(id);
+                *self.updates.counted_results.entry(id).or_default() += 1;
             }
             if self.updates.result_rows.len() < self.lines
                 && let Some(title) = entry.task_title.filter(|title| !title.trim().is_empty())
@@ -504,7 +506,7 @@ impl Gathering<'_> {
         } else if failed_task(&row.type_key, &row.fields) {
             self.updates.failed_tasks += 1;
             if let Some(id) = row.record_id {
-                self.updates.counted_failed.insert(id);
+                *self.updates.counted_failed.entry(id).or_default() += 1;
             }
         } else if row.kind.as_deref() == Some(UpdateKind::Goal.key()) {
             self.updates.goal_events += 1;
@@ -568,26 +570,38 @@ impl Cadence {
             style: TimeStyle::Time,
         };
         let zone = time_in(ask.window.end, &ask.zone, TimeStyle::Zone);
-        Some(match (self, setting.skip_quiet) {
-            (Self::Daily, true) => message!(
+        Some(match (self, hour < 12, setting.skip_quiet) {
+            (Self::Daily, true, true) => message!(
+                messages,
+                "notifications-digest-daily-morning-news",
+                time = time,
+                zone = zone,
+            ),
+            (Self::Daily, true, false) => message!(
+                messages,
+                "notifications-digest-daily-morning",
+                time = time,
+                zone = zone,
+            ),
+            (Self::Daily, false, true) => message!(
                 messages,
                 "notifications-digest-daily-news",
                 time = time,
                 zone = zone,
             ),
-            (Self::Daily, false) => message!(
+            (Self::Daily, false, false) => message!(
                 messages,
                 "notifications-digest-daily",
                 time = time,
                 zone = zone
             ),
-            (Self::Weekly, true) => message!(
+            (Self::Weekly, _, true) => message!(
                 messages,
                 "notifications-digest-weekly-news",
                 time = time,
                 zone = zone,
             ),
-            (Self::Weekly, false) => message!(
+            (Self::Weekly, _, false) => message!(
                 messages,
                 "notifications-digest-weekly",
                 time = time,
@@ -605,6 +619,7 @@ struct Digest {
     cadence: Cadence,
     date: MessageValue,
     from_date: MessageValue,
+    week_end: MessageValue,
     same_day: bool,
     /// The waiting requests listed on the daily email before linking the rest.
     daily_requests: usize,
@@ -729,14 +744,14 @@ impl Digest {
             message!(
                 messages,
                 "notifications-digest-weekly-day",
-                date = self.date.clone()
+                date = self.week_end.clone()
             )
         } else {
             message!(
                 messages,
                 "notifications-digest-weekly-range",
                 from = self.from_date.clone(),
-                to = self.date.clone()
+                to = self.week_end.clone()
             )
         }
     }
@@ -914,17 +929,24 @@ impl Digest {
                 entry.order,
             )
         });
-        let (off_track, on_track, all_on_track) = weekly_health_totals(contributions, &ranked);
-        let (subject, heading) = self.weekly_heading(off_track, on_track, all_on_track);
-        let button = self.weekly_button(context, &ranked, off_track);
+        let health = weekly_health_totals(contributions, &ranked);
+        let (subject, heading) = self.weekly_heading(health);
+        let button = self.weekly_button(context, &ranked, health.off_track);
         let primary = ranked.iter().map(|entry| goal_row(entry.goal)).collect();
         let inbox = self.waiting_url(context);
-        let counts = DigestCounts::from(updates, contributions);
+        // Weekly counts cover only Inbox news; outside-goal work prints per space below.
+        let inbox_counts = DigestCounts {
+            results: updates.results,
+            failed_tasks: updates.failed_tasks,
+            changed_goals: 0,
+            other_updates: 0,
+        };
         let filter = CountFilter {
             shown_results: 0,
             omit: Some(ClearKind::Goals),
         };
-        let sections = weekly_sections(contributions, inbox, self.daily_requests);
+        let weekly_links = self.count_links(context, inbox_counts, filter);
+        let sections = weekly_sections(contributions, inbox, self.daily_requests, weekly_links);
         let preheader = ranked
             .first()
             .map(|entry| entry.goal.name.clone())
@@ -936,7 +958,7 @@ impl Digest {
             button,
             primary,
             more_link: None,
-            counts: self.count_links(context, counts, filter),
+            counts: Vec::new(),
             note: None,
             sections,
             schedule,
@@ -946,107 +968,130 @@ impl Digest {
         (subject, preheader, body)
     }
 
-    fn weekly_heading(
-        &self,
-        off_track: u64,
-        on_track: u64,
-        all_on_track: bool,
-    ) -> (Message, Heading) {
-        if off_track > 0 {
-            let off = count_value(off_track);
-            let subject = self.weekly_off_track_subject(off.clone(), on_track);
+    fn weekly_heading(&self, health: GoalHealthCounts) -> (Message, Heading) {
+        if health.off_track > 0 {
+            let off = count_value(health.off_track);
+            let subject = self.weekly_off_track_subject(off.clone(), health.on_track);
             let heading = Heading::Count {
                 count: off.clone(),
                 words: message!(messages, "notifications-digest-off-track", count = off),
             };
             return (subject, heading);
         }
-        let (org, date) = (self.namespace.clone(), self.date.clone());
-        let (key, heading_key) = match (all_on_track, self.personal) {
-            (true, true) => (
-                "notifications-digest-weekly-all-on-subject-personal",
-                "notifications-digest-all-on-track",
-            ),
-            (true, false) => (
-                "notifications-digest-weekly-all-on-subject",
-                "notifications-digest-all-on-track",
-            ),
-            (false, true) => (
-                "notifications-digest-weekly-none-off-subject-personal",
-                "notifications-digest-no-off-track",
-            ),
-            (false, false) => (
-                "notifications-digest-weekly-none-off-subject",
-                "notifications-digest-no-off-track",
+        if health.at_risk > 0 {
+            let risk = count_value(health.at_risk);
+            let subject = self.weekly_at_risk_subject(risk.clone(), health.on_track);
+            let heading = Heading::Count {
+                count: risk.clone(),
+                words: message!(messages, "notifications-digest-at-risk", count = risk),
+            };
+            return (subject, heading);
+        }
+        let count = count_value(health.total);
+        if health.total > 0 && health.on_track == health.total {
+            let subject = self.weekly_count_subject(true, count.clone());
+            let heading = Heading::Count {
+                count: count.clone(),
+                words: message!(messages, "notifications-digest-on-track", count = count),
+            };
+            return (subject, heading);
+        }
+        let subject = self.weekly_count_subject(false, count.clone());
+        let heading = Heading::Count {
+            count: count.clone(),
+            words: message!(
+                messages,
+                "notifications-digest-changed-goals",
+                count = count
             ),
         };
-        let subject = self.org_date_message(key, org, date);
-        let words = match heading_key {
-            "notifications-digest-all-on-track" => {
-                message!(messages, "notifications-digest-all-on-track")
-            }
-            _ => message!(messages, "notifications-digest-no-off-track"),
-        };
-        (subject, Heading::Words(words))
+        (subject, heading)
     }
 
     fn weekly_off_track_subject(&self, off: MessageValue, on_track: u64) -> Message {
-        let (org, date) = (self.namespace.clone(), self.date.clone());
+        let org = self.namespace.clone();
         match (self.personal, on_track > 0) {
             (false, true) => message!(
                 messages,
                 "notifications-digest-weekly-off-and-on-subject",
                 org = org,
                 off = off,
-                on = count_value(on_track),
-                date = date
+                on = count_value(on_track)
             ),
             (false, false) => message!(
                 messages,
                 "notifications-digest-weekly-off-track-subject",
                 org = org,
-                off = off,
-                date = date
+                off = off
             ),
             (true, true) => message!(
                 messages,
                 "notifications-digest-weekly-off-and-on-subject-personal",
                 off = off,
-                on = count_value(on_track),
-                date = date
+                on = count_value(on_track)
             ),
             (true, false) => message!(
                 messages,
                 "notifications-digest-weekly-off-track-subject-personal",
-                off = off,
-                date = date
+                off = off
             ),
         }
     }
 
-    fn org_date_message(&self, key: &str, org: MessageValue, date: MessageValue) -> Message {
-        match key {
-            "notifications-digest-weekly-all-on-subject-personal" => message!(
+    fn weekly_at_risk_subject(&self, risk: MessageValue, on_track: u64) -> Message {
+        let org = self.namespace.clone();
+        match (self.personal, on_track > 0) {
+            (false, true) => message!(
                 messages,
-                "notifications-digest-weekly-all-on-subject-personal",
-                date = date
-            ),
-            "notifications-digest-weekly-all-on-subject" => message!(
-                messages,
-                "notifications-digest-weekly-all-on-subject",
+                "notifications-digest-weekly-at-risk-and-on-subject",
                 org = org,
-                date = date
+                risk = risk,
+                on = count_value(on_track)
             ),
-            "notifications-digest-weekly-none-off-subject-personal" => message!(
+            (false, false) => message!(
                 messages,
-                "notifications-digest-weekly-none-off-subject-personal",
-                date = date
-            ),
-            _ => message!(
-                messages,
-                "notifications-digest-weekly-none-off-subject",
+                "notifications-digest-weekly-at-risk-subject",
                 org = org,
-                date = date
+                risk = risk
+            ),
+            (true, true) => message!(
+                messages,
+                "notifications-digest-weekly-at-risk-and-on-subject-personal",
+                risk = risk,
+                on = count_value(on_track)
+            ),
+            (true, false) => message!(
+                messages,
+                "notifications-digest-weekly-at-risk-subject-personal",
+                risk = risk
+            ),
+        }
+    }
+
+    fn weekly_count_subject(&self, on_track: bool, count: MessageValue) -> Message {
+        let org = self.namespace.clone();
+        match (on_track, self.personal) {
+            (true, false) => message!(
+                messages,
+                "notifications-digest-weekly-on-track-subject",
+                org = org,
+                count = count
+            ),
+            (true, true) => message!(
+                messages,
+                "notifications-digest-weekly-on-track-subject-personal",
+                count = count
+            ),
+            (false, false) => message!(
+                messages,
+                "notifications-digest-weekly-changed-subject",
+                org = org,
+                count = count
+            ),
+            (false, true) => message!(
+                messages,
+                "notifications-digest-weekly-changed-subject-personal",
+                count = count
             ),
         }
     }
@@ -1282,33 +1327,44 @@ impl Digest {
     }
 }
 
+#[derive(Clone, Copy)]
+struct GoalHealthCounts {
+    off_track: u64,
+    at_risk: u64,
+    on_track: u64,
+    total: u64,
+}
+
 fn weekly_health_totals(
     contributions: &DigestContributions,
     ranked: &[RankedGoal<'_>],
-) -> (u64, u64, bool) {
+) -> GoalHealthCounts {
     let total_goals: usize = contributions.goals.iter().map(|s| s.total_goals).sum();
     if total_goals > 0 {
         let off: usize = contributions.goals.iter().map(|s| s.off_track_count).sum();
+        let risk: usize = contributions.goals.iter().map(|s| s.at_risk_count).sum();
         let on: usize = contributions.goals.iter().map(|s| s.on_track_count).sum();
-        return (off as u64, on as u64, off == 0 && on == total_goals);
+        return GoalHealthCounts {
+            off_track: off as u64,
+            at_risk: risk as u64,
+            on_track: on as u64,
+            total: total_goals as u64,
+        };
     }
-    let off = ranked
-        .iter()
-        .filter(|e| {
-            !is_finished(e.goal.state.as_deref()) && e.goal.health.as_deref() == Some("off_track")
-        })
-        .count() as u64;
-    let on = ranked
-        .iter()
-        .filter(|e| {
-            !is_finished(e.goal.state.as_deref()) && e.goal.health.as_deref() == Some("on_track")
-        })
-        .count() as u64;
-    let all_on = off == 0
-        && ranked.iter().all(|e| {
-            !is_finished(e.goal.state.as_deref()) && e.goal.health.as_deref() == Some("on_track")
-        });
-    (off, on, all_on)
+    let count_health = |target: &str| {
+        ranked
+            .iter()
+            .filter(|e| {
+                !is_finished(e.goal.state.as_deref()) && e.goal.health.as_deref() == Some(target)
+            })
+            .count() as u64
+    };
+    GoalHealthCounts {
+        off_track: count_health("off_track"),
+        at_risk: count_health("at_risk"),
+        on_track: count_health("on_track"),
+        total: ranked.len() as u64,
+    }
 }
 
 fn ranked_goals(contributions: &DigestContributions) -> Vec<RankedGoal<'_>> {
@@ -1358,6 +1414,8 @@ fn clear_primary(counts: DigestCounts, updates: &DigestUpdates) -> Vec<DigestRow
         .map(|row| DigestRow {
             title: row.name.clone(),
             subtitle: row.maker.clone(),
+            status_lead: None,
+            status_danger: false,
             checks: None,
             is_goal: false,
             details: Vec::new(),
@@ -1439,6 +1497,8 @@ fn waiting_row(request: &DigestRequest, inbox: Option<&Url>) -> DigestRow {
             .asker
             .clone()
             .or_else(|| request.text.lines.first().cloned()),
+        status_lead: None,
+        status_danger: false,
         checks: None,
         is_goal: false,
         details: Vec::new(),
@@ -1456,6 +1516,8 @@ fn goal_row(goal: &DigestGoal) -> DigestRow {
     DigestRow {
         title: goal.name.clone(),
         subtitle: goal.note.clone(),
+        status_lead: goal.status_lead.clone(),
+        status_danger: goal.status_danger,
         checks,
         is_goal: true,
         details: Vec::new(),
@@ -1519,12 +1581,15 @@ fn clear_sections(
             .collect();
         if !rows.is_empty() {
             sections.push(DigestSection {
-                heading: Some(message!(
-                    messages,
-                    "notifications-digest-space-heading",
-                    space = MessageValue::Text(space.name.clone())
-                )),
+                heading: (!space.goals.is_empty()).then(|| {
+                    message!(
+                        messages,
+                        "notifications-digest-space-heading",
+                        space = MessageValue::Text(space.name.clone())
+                    )
+                }),
                 rows,
+                links: Vec::new(),
                 ruled: false,
                 more_link: None,
             });
@@ -1537,10 +1602,20 @@ fn weekly_sections(
     contributions: &DigestContributions,
     waiting: Option<Url>,
     daily_requests: usize,
+    links: Vec<Link>,
 ) -> Vec<DigestSection> {
     let mut sections = Vec::new();
     if let Some(section) = waiting_section(&contributions.requests, waiting, daily_requests) {
         sections.push(section);
+    }
+    if !links.is_empty() {
+        sections.push(DigestSection {
+            heading: None,
+            rows: Vec::new(),
+            links,
+            ruled: false,
+            more_link: None,
+        });
     }
     let rows: Vec<_> = contributions
         .goals
@@ -1552,6 +1627,7 @@ fn weekly_sections(
         sections.push(DigestSection {
             heading: None,
             rows,
+            links: Vec::new(),
             ruled: false,
             more_link: None,
         });
@@ -1586,6 +1662,7 @@ fn waiting_section(
     Some(DigestSection {
         heading: Some(message!(messages, "notifications-digest-waiting-heading")),
         rows,
+        links: Vec::new(),
         ruled: true,
         more_link,
     })
@@ -1622,6 +1699,7 @@ fn updates_section(updates: &DigestUpdates, inbox: Option<Url>) -> Option<Digest
     Some(DigestSection {
         heading: Some(message!(messages, "notifications-digest-updates-heading")),
         rows,
+        links: Vec::new(),
         ruled: false,
         more_link: None,
     })

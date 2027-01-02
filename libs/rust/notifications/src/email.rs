@@ -56,6 +56,7 @@ impl DigestBody {
             for row in &mut section.rows {
                 row.url.take_if(|url| !keep(url));
             }
+            section.links.retain(|link| keep(&link.url));
             section.more_link.take_if(|link| !keep(&link.url));
         }
     }
@@ -64,6 +65,8 @@ impl DigestBody {
 pub(crate) struct DigestSection {
     pub(crate) heading: Option<Message>,
     pub(crate) rows: Vec<DigestRow>,
+    /// Unbroken count links rendered below any rows (used for weekly news below Waiting on you).
+    pub(crate) links: Vec<Link>,
     /// Renders rows with hairline dividers and primary waiting typography.
     pub(crate) ruled: bool,
     pub(crate) more_link: Option<Link>,
@@ -73,6 +76,10 @@ pub(crate) struct DigestRow {
     pub(crate) title: Message,
     /// Muted line beneath the title (asker, maker, or one-line goal note).
     pub(crate) subtitle: Option<Message>,
+    /// Leading state label on a goal row (e.g. `Off track.`, `On track.`).
+    pub(crate) status_lead: Option<Message>,
+    /// Whether `status_lead` renders bold in danger red (`Off track.`).
+    pub(crate) status_danger: bool,
     /// Goal check count and bar, rendered between the title and the subtitle.
     pub(crate) checks: Option<Checks>,
     /// Renders the row with goal-heading typography even when it has no checks.
@@ -86,6 +93,8 @@ impl DigestRow {
         Self {
             title: title.into(),
             subtitle: None,
+            status_lead: None,
+            status_danger: false,
             checks: None,
             is_goal: false,
             details: Vec::new(),
@@ -164,7 +173,7 @@ pub(crate) fn footer(
             },
             _,
             _,
-        ) => vec![message!(messages, "notifications-why-digest")],
+        ) => Vec::new(),
         (
             NotificationClass::Activity {
                 category: Some(Category::WaitingOnYou),

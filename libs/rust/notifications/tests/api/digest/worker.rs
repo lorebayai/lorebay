@@ -146,6 +146,8 @@ impl DigestSections for OutsideSections {
                             checks_total: Some(3),
                             state: Some("active".into()),
                             health: Some("on_track".into()),
+                            status_lead: Some(verbatim("On track.")),
+                            status_danger: false,
                             note: Some(verbatim("Moving forward.")),
                         })
                         .into_iter()
@@ -153,6 +155,7 @@ impl DigestSections for OutsideSections {
                     goals_url: "https://lorebay.example.com/team/goals".parse().ok(),
                     more_count: if self.with_goals { 2 } else { 0 },
                     off_track_count: 0,
+                    at_risk_count: 0,
                     on_track_count: 0,
                     total_goals: 0,
                     done: 4,
@@ -718,6 +721,7 @@ async fn digest_daily_shows_top_three_more_link_and_omits_zero_counts() -> Resul
         goals_url: None,
         more_count: 0,
         off_track_count: 0,
+        at_risk_count: 0,
         on_track_count: 0,
         total_goals: 0,
         done: 4,
@@ -760,11 +764,17 @@ async fn digest_daily_shows_top_three_more_link_and_omits_zero_counts() -> Resul
 fn weekly_goal(name: &str, health: &str, passed: i64, total: i64) -> Result<DigestGoal> {
     Ok(DigestGoal {
         name: verbatim(name),
-        url: Some("https://lorebay.example.com/g/abc".parse()?),
+        url: Some("https://lorebay.example.com/team/g/abc".parse()?),
         checks_passed: Some(passed),
         checks_total: Some(total),
         state: Some("active".into()),
         health: Some(health.into()),
+        status_lead: Some(verbatim(match health {
+            "off_track" => "Off track.",
+            "at_risk" => "At risk.",
+            _ => "On track.",
+        })),
+        status_danger: health == "off_track",
         note: Some(verbatim("Status note.")),
     })
 }
@@ -780,6 +790,7 @@ async fn send_weekly_goals(goals: Vec<DigestGoal>) -> Result<RenderedEmail> {
                 goals_url: Some("https://lorebay.example.com/team/goals".parse()?),
                 more_count: 0,
                 off_track_count: 0,
+                at_risk_count: 0,
                 on_track_count: 0,
                 total_goals: 0,
                 done: 0,
@@ -811,24 +822,33 @@ async fn digest_weekly_orders_off_track_first_with_goal_bars() -> Result<()> {
 }
 
 #[tokio::test]
-async fn digest_weekly_distinguishes_all_on_track_from_no_goals_off_track() -> Result<()> {
-    let all_on =
-        send_weekly_goals(vec![weekly_goal("G-1 Healthy goal", "on_track", 3, 3)?]).await?;
+async fn digest_weekly_distinguishes_on_track_at_risk_and_changed() -> Result<()> {
+    let all_on = send_weekly_goals(vec![weekly_goal("Healthy goal", "on_track", 3, 3)?]).await?;
+    assert!(all_on.text.contains("1 goal on track"), "{}", all_on.text);
+    assert!(all_on.text.contains("Your goals,"), "{}", all_on.text);
+    assert!(!all_on.text.contains("Changed goals"), "{}", all_on.text);
     assert!(
-        all_on.text.contains("All changed goals on track"),
+        all_on.subject.contains("1 goal on track"),
+        "{}",
+        all_on.subject
+    );
+    assert!(all_on.text.contains("See your goals"), "{}", all_on.text);
+    assert!(
+        !all_on.text.contains("You're receiving this email"),
         "{}",
         all_on.text
     );
-    assert!(all_on.text.contains("See your goals"), "{}", all_on.text);
 
-    let at_risk = send_weekly_goals(vec![weekly_goal("G-3 Risky goal", "at_risk", 1, 2)?]).await?;
+    let at_risk = send_weekly_goals(vec![weekly_goal("Risky goal", "at_risk", 1, 2)?]).await?;
+    assert!(at_risk.text.contains("1 goal at risk"), "{}", at_risk.text);
     assert!(
-        at_risk.text.contains("No changed goals off track"),
+        at_risk.subject.contains("1 goal at risk"),
         "{}",
-        at_risk.text
+        at_risk.subject
     );
+    assert!(!at_risk.text.contains("on track"), "{}", at_risk.text);
     assert!(
-        !at_risk.text.contains("All changed goals on track"),
+        !at_risk.text.contains("no goals off track"),
         "{}",
         at_risk.text
     );
@@ -850,16 +870,8 @@ async fn digest_weekly_without_goals_uses_waiting_or_news_hero() -> Result<()> {
     )
     .await?;
     assert!(email.text.contains("1 waiting on you"), "{}", email.text);
-    assert!(
-        !email.text.contains("All changed goals on track"),
-        "{}",
-        email.text
-    );
-    assert!(
-        !email.text.contains("No changed goals off track"),
-        "{}",
-        email.text
-    );
+    assert!(!email.text.contains("goal on track"), "{}", email.text);
+    assert!(!email.text.contains("goal at risk"), "{}", email.text);
     Ok(())
 }
 
@@ -882,11 +894,14 @@ async fn digest_strips_non_local_goal_and_request_links() -> Result<()> {
                     checks_total: Some(2),
                     state: Some("active".into()),
                     health: Some("off_track".into()),
+                    status_lead: Some(verbatim("Off track.")),
+                    status_danger: true,
                     note: Some(verbatim("Blocked.")),
                 }],
                 goals_url: Some("https://evil.example/goals".parse()?),
                 more_count: 0,
                 off_track_count: 0,
+                at_risk_count: 0,
                 on_track_count: 0,
                 total_goals: 0,
                 done: 0,
@@ -917,10 +932,11 @@ async fn digest_clear_goal_section_puts_note_last_and_keeps_checks() -> Result<(
             requests: Vec::new(),
             goals: vec![DigestSpace {
                 name: "Ops".into(),
-                goals: vec![weekly_goal("G-9 Deploy check", "off_track", 1, 4)?],
+                goals: vec![weekly_goal("Deploy check", "off_track", 1, 4)?],
                 goals_url: Some("https://lorebay.example.com/team/goals".parse()?),
                 more_count: 0,
                 off_track_count: 1,
+                at_risk_count: 0,
                 on_track_count: 0,
                 total_goals: 1,
                 done: 0,
@@ -931,20 +947,14 @@ async fn digest_clear_goal_section_puts_note_last_and_keeps_checks() -> Result<(
         })),
     )
     .await?;
-    let goal_pos = email
-        .text
-        .find("G-9 Deploy check")
-        .context("goal in text")?;
+    let goal_pos = email.text.find("Deploy check").context("goal in text")?;
     let note_pos = email
         .text
         .find("Nothing is waiting on you.")
         .context("note in text")?;
     assert!(goal_pos < note_pos, "{}", email.text);
     assert!(email.text.contains("1 of 4"), "{}", email.text);
-    let html_goal = email
-        .html
-        .find("G-9 Deploy check")
-        .context("goal in html")?;
+    let html_goal = email.html.find("Deploy check").context("goal in html")?;
     let html_note = email
         .html
         .find("Nothing is waiting on you.")
@@ -972,12 +982,13 @@ async fn digest_weekly_caps_waiting_unheads_outside_and_styles_zero_check_goal()
             goals: vec![DigestSpace {
                 name: "Ops".into(),
                 goals: vec![
-                    weekly_goal("G-1 With checks", "off_track", 1, 2)?,
-                    weekly_goal("G-2 No checks", "on_track", 0, 0)?,
+                    weekly_goal("With checks", "off_track", 1, 2)?,
+                    weekly_goal("No checks", "on_track", 0, 0)?,
                 ],
                 goals_url: Some("https://lorebay.example.com/team/goals".parse()?),
                 more_count: 1,
                 off_track_count: 1,
+                at_risk_count: 0,
                 on_track_count: 1,
                 total_goals: 2,
                 done: 2,
@@ -1002,9 +1013,12 @@ async fn digest_weekly_caps_waiting_unheads_outside_and_styles_zero_check_goal()
     );
     assert!(!email.html.contains(">Ops</h2>"), "{}", email.html);
     assert!(email.text.contains("Ops: 2 tasks done"), "{}", email.text);
+    assert!(!email.text.contains("2 results to see"), "{}", email.text);
     let zero_pos = email.html.find("No checks").context("zero goal")?;
     let head = &email.html[zero_pos.saturating_sub(600)..zero_pos];
     assert!(head.contains("700 18px/1.3"), "{head}");
     assert!(!email.text.contains("other update"), "{}", email.text);
+    assert!(email.html.contains("#b42318"), "{}", email.html);
+    assert!(email.html.contains("Off track."), "{}", email.html);
     Ok(())
 }

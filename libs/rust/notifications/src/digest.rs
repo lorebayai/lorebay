@@ -100,6 +100,12 @@ pub struct DigestGoal {
     pub state: Option<String>,
     #[builder(default = None)]
     pub health: Option<String>,
+    /// Leading state label (e.g. `Off track.` or `On track.`) placed before `note`.
+    #[builder(default = None)]
+    pub status_lead: Option<Message>,
+    /// Whether `status_lead` renders bold in danger red (`Off track.`).
+    #[builder(default = false)]
+    pub status_danger: bool,
     #[builder(default = None)]
     pub note: Option<Message>,
 }
@@ -127,6 +133,8 @@ pub struct DigestSpace {
     pub more_count: usize,
     #[builder(default = 0)]
     pub off_track_count: usize,
+    #[builder(default = 0)]
+    pub at_risk_count: usize,
     #[builder(default = 0)]
     pub on_track_count: usize,
     #[builder(default = 0)]
@@ -169,12 +177,12 @@ pub struct DigestUpdates {
     pub goal_events: u64,
     #[builder(default = BTreeSet::new())]
     pub goal_ids: BTreeSet<Uuid>,
-    /// Task IDs whose finished events were counted in `results`.
-    #[builder(default = BTreeSet::new())]
-    pub counted_results: BTreeSet<Uuid>,
-    /// Task IDs whose failed events were counted in `failed_tasks`.
-    #[builder(default = BTreeSet::new())]
-    pub counted_failed: BTreeSet<Uuid>,
+    /// Counts of finished events per task ID included in `results`.
+    #[builder(default = BTreeMap::new())]
+    pub counted_results: BTreeMap<Uuid, u64>,
+    /// Counts of failed events per task ID included in `failed_tasks`.
+    #[builder(default = BTreeMap::new())]
+    pub counted_failed: BTreeMap<Uuid, u64>,
     #[builder(default = Vec::new())]
     pub result_rows: Vec<DigestResult>,
 }

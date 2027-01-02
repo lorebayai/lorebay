@@ -38,15 +38,41 @@ notifications-digest-clear-subject-goals = { $count ->
        *[other] [qaa] { $org }: { $count } goals changed, nothing waiting on you · { $date }
     }
 notifications-digest-weekly-off-track-subject = { $off ->
-        [one] [qaa] { $org }: { $off } goal off track · { $date }
-       *[other] [qaa] { $org }: { $off } goals off track · { $date }
+        [one] [qaa] { $org }: { $off } goal off track
+       *[other] [qaa] { $org }: { $off } goals off track
     }
 notifications-digest-weekly-off-and-on-subject = { $off ->
-        [one] [qaa] { $org }: { $off } goal off track, { $on } on track · { $date }
-       *[other] [qaa] { $org }: { $off } goals off track, { $on } on track · { $date }
+        [one] [qaa] { $org }: { $off } goal is off track, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
+       *[other] [qaa] { $org }: { $off } goals are off track, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
     }
-notifications-digest-weekly-all-on-subject = [qaa] { $org }: all changed goals on track · { $date }
-notifications-digest-weekly-none-off-subject = [qaa] { $org }: no changed goals off track · { $date }
+notifications-digest-weekly-at-risk-subject = { $risk ->
+        [one] [qaa] { $org }: { $risk } goal at risk
+       *[other] [qaa] { $org }: { $risk } goals at risk
+    }
+notifications-digest-weekly-at-risk-and-on-subject = { $risk ->
+        [one] [qaa] { $org }: { $risk } goal is at risk, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
+       *[other] [qaa] { $org }: { $risk } goals are at risk, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
+    }
+notifications-digest-weekly-on-track-subject = { $count ->
+        [one] [qaa] { $org }: { $count } goal on track
+       *[other] [qaa] { $org }: { $count } goals on track
+    }
+notifications-digest-weekly-changed-subject = { $count ->
+        [one] [qaa] { $org }: { $count } goal changed
+       *[other] [qaa] { $org }: { $count } goals changed
+    }
 notifications-digest-nothing-personal = [qaa] For you: nothing new · { $date }
 notifications-digest-updates-personal = { $count ->
         [one] [qaa] For you: { $count } update · { $date }
@@ -70,15 +96,41 @@ notifications-digest-clear-subject-goals-personal = { $count ->
        *[other] [qaa] For you: { $count } goals changed, nothing waiting on you · { $date }
     }
 notifications-digest-weekly-off-track-subject-personal = { $off ->
-        [one] [qaa] For you: { $off } goal off track · { $date }
-       *[other] [qaa] For you: { $off } goals off track · { $date }
+        [one] [qaa] For you: { $off } goal off track
+       *[other] [qaa] For you: { $off } goals off track
     }
 notifications-digest-weekly-off-and-on-subject-personal = { $off ->
-        [one] [qaa] For you: { $off } goal off track, { $on } on track · { $date }
-       *[other] [qaa] For you: { $off } goals off track, { $on } on track · { $date }
+        [one] [qaa] For you: { $off } goal is off track, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
+       *[other] [qaa] For you: { $off } goals are off track, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
     }
-notifications-digest-weekly-all-on-subject-personal = [qaa] For you: all changed goals on track · { $date }
-notifications-digest-weekly-none-off-subject-personal = [qaa] For you: no changed goals off track · { $date }
+notifications-digest-weekly-at-risk-subject-personal = { $risk ->
+        [one] [qaa] For you: { $risk } goal at risk
+       *[other] [qaa] For you: { $risk } goals at risk
+    }
+notifications-digest-weekly-at-risk-and-on-subject-personal = { $risk ->
+        [one] [qaa] For you: { $risk } goal is at risk, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
+       *[other] [qaa] For you: { $risk } goals are at risk, { $on ->
+            [one] { $on } is on track
+           *[other] { $on } are on track
+        }
+    }
+notifications-digest-weekly-on-track-subject-personal = { $count ->
+        [one] [qaa] For you: { $count } goal on track
+       *[other] [qaa] For you: { $count } goals on track
+    }
+notifications-digest-weekly-changed-subject-personal = { $count ->
+        [one] [qaa] For you: { $count } goal changed
+       *[other] [qaa] For you: { $count } goals changed
+    }
 notifications-digest-quiet-daily = [qaa] Nothing new since yesterday
 notifications-digest-quiet-weekly = [qaa] Nothing new since last Monday
 notifications-digest-waiting-heading = [qaa] Waiting on you
@@ -125,17 +177,33 @@ notifications-digest-see-them = [qaa] See them
 notifications-digest-nothing-waiting = [qaa] Nothing is waiting on you.
 notifications-digest-result-name = [qaa] { $title }
 notifications-digest-result-maker = [qaa] { $agent }
-notifications-digest-weekly-range = [qaa] Changed goals · { $from }–{ $to }
-notifications-digest-weekly-day = [qaa] Changed goals · { $date }
+notifications-digest-weekly-range = [qaa] Your goals, { $from } to { $to }
+notifications-digest-weekly-day = [qaa] Your goals, { $date }
 notifications-digest-off-track = { $count ->
         [one] [qaa] goal off track
        *[other] [qaa] goals off track
     }
-notifications-digest-all-on-track = [qaa] All changed goals on track
-notifications-digest-no-off-track = [qaa] No changed goals off track
+notifications-digest-at-risk = { $count ->
+        [one] [qaa] goal at risk
+       *[other] [qaa] goals at risk
+    }
+notifications-digest-on-track = { $count ->
+        [one] [qaa] goal on track
+       *[other] [qaa] goals on track
+    }
+notifications-digest-changed-goals = { $count ->
+        [one] [qaa] goal changed
+       *[other] [qaa] goals changed
+    }
 notifications-digest-see-wrong = [qaa] See what's wrong
 notifications-digest-see-goals = [qaa] See your goals
 notifications-open-your-inbox = [qaa] Open your Inbox
+notifications-digest-daily-morning = [qaa] Every morning at { $time } { $zone }.
+notifications-digest-daily-morning-news = [qaa] Every morning at { $time } { $zone }, if something is new.
+notifications-digest-daily = [qaa] Every day at { $time } { $zone }.
+notifications-digest-daily-news = [qaa] Every day at { $time } { $zone }, if something is new.
+notifications-digest-weekly = [qaa] Every Monday at { $time } { $zone }.
+notifications-digest-weekly-news = [qaa] Every Monday at { $time } { $zone }, if something is new.
 notifications-card-request-subject = [qaa] { $asker } asks: { $words }
 notifications-card-approval-subject = [qaa] { $asker } asks you to approve: { $words }
 notifications-card-asks = [qaa] { $asker } asks you
