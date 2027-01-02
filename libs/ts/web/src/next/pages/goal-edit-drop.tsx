@@ -164,7 +164,7 @@ function buildGoalDiff(
     for (const check of removed) {
       push(
         `remove:${check.id ?? check.wording}`,
-        t("web.goalPages.page.fieldCheck", { key: check.key ?? "" }),
+        t("web.goalPages.page.fieldCheck"),
         check.wording,
         t("web.goalPages.page.fieldRemoved"),
       );
@@ -247,7 +247,7 @@ function buildGoalDiff(
       submittedFormIndices.push(formIndex);
       push(
         `edit:${check.id}`,
-        t("web.goalPages.page.fieldCheck", { key: prev.key ?? "" }),
+        t("web.goalPages.page.fieldCheck"),
         prev.wording,
         check.wording,
       );

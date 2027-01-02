@@ -252,7 +252,7 @@ export function GoalDecisionStory({
             },
             {
               id: "check",
-              label: `Check ${sample.checks[0]?.number ?? "C-1"}`,
+              label: "Check",
               before: sample.checks[0]?.title ?? "",
               after: `${sample.checks[0]?.title ?? ""} (confirmed by ${sample.owner})`,
             },
@@ -493,7 +493,7 @@ export function GoalDecisionStory({
   if (dialog.kind === "drop") {
     const full = state === "drop-preview-full";
     const preview = [
-      ...(sample.hasAgent ? [`Takes ${sample.agent} off ${sample.key}`] : []),
+      ...(sample.hasAgent ? [`Takes ${sample.agent} off ${sample.title}`] : []),
       full ? "Cancels 3 planned tasks" : "Cancels planned work",
       full
         ? "Tells 2 working tasks' agents"

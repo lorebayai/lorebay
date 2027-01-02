@@ -1,11 +1,9 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import {
-  ConfirmDialog,
-  type ConfirmDialogRow,
-} from "@lorebay/ui/confirm-dialog";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { Notice } from "@lorebay/ui/notice";
+import css from "./goal-change-review-dialog.module.css";
 
 export interface GoalChangeRow {
   id: string;
@@ -34,14 +32,21 @@ export function GoalChangeReviewDialog({
   onConfirm,
 }: GoalChangeReviewDialogProps) {
   const t = useTranslations();
-  const facts: ConfirmDialogRow[] = rows.map((row) => [
-    row.label,
-    t("web.goalPages.page.fieldArrow", {
-      before: row.before,
-      after: row.after,
-    }),
-    row.id,
-  ]);
+  const consequences = (
+    <dl className={css.list}>
+      {rows.map((row) => (
+        <div key={row.id} className={css.row}>
+          <dt className={css.label}>{row.label}</dt>
+          <dd className={css.value}>
+            {t("web.goalPages.page.fieldArrow", {
+              before: row.before,
+              after: row.after,
+            })}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
   return (
     <ConfirmDialog
       open
@@ -52,7 +57,7 @@ export function GoalChangeReviewDialog({
       description={t("web.goalPages.page.changeReviewDescription", {
         goal: `\u2068${goalTitle}\u2069`,
       })}
-      facts={facts}
+      consequences={consequences}
       notice={error ? <Notice role="alert">{error}</Notice> : undefined}
       cancelLabel={t("web.goalPages.page.backToEdit")}
       confirmLabel={t("web.goalPages.page.saveChanges")}

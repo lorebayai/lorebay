@@ -101,7 +101,7 @@
     "fieldDue": "Due date",
     "fieldCadence": "Updates",
     "fieldBudget": "Budget",
-    "fieldCheck": "Check {key}",
+    "fieldCheck": "Check",
     "fieldNewCheck": "New check",
     "fieldArrow": "{before} → {after}",
     "dropTitle": "Drop this goal?",
