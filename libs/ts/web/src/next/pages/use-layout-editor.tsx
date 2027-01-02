@@ -75,8 +75,6 @@ export function useLayoutEditor({
   }
   const [editing, setEditing] = useState<Editing>();
   const [draftKinds, setDraftKinds] = useState<readonly string[]>([]);
-  const [galleryOpen, setGalleryOpen] = useState(false);
-  const [templatesOpen, setTemplatesOpen] = useState(false);
   // A Save nobody answered goes again under the same key, so it can't apply twice.
   const attempt = useRef<{ payload: string; key: string }>(null);
   // A ref, so that a second press in the same frame already meets a running save.
@@ -171,14 +169,7 @@ export function useLayoutEditor({
         void submit(draft, template, replaced, editing.conflict);
       },
     },
-    catalog: {
-      ...overviewCatalog(t, released),
-      galleryOpen,
-      onGallery: setGalleryOpen,
-      templatesOpen,
-      onTemplates: setTemplatesOpen,
-      onAdded: () => {},
-    },
+    catalog: overviewCatalog(t, released),
   };
 
   return {
@@ -206,8 +197,6 @@ export function useLayoutEditor({
         setDraftKinds(
           pageWidgets(saved.widgets, released).map(({ kind }) => kind),
         );
-        setGalleryOpen(false);
-        setTemplatesOpen(false);
         setEditing({ session: 0, base: saved });
       },
     }),

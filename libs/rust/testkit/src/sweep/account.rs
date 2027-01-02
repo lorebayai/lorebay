@@ -120,7 +120,9 @@ async fn signed_out_routes(
     record(ledger, "POST", "/v1/me/recovery-links/state");
     confirmation_link(server).await?;
     record(ledger, "POST", "/v1/me/account/confirmation-links");
-    email_change_confirmation(server).await?;
+    email_change_link(server, "/v1/me/email-changes/state").await?;
+    record(ledger, "POST", "/v1/me/email-changes/state");
+    email_change_link(server, "/v1/me/email-changes/confirm").await?;
     record(ledger, "POST", "/v1/me/email-changes/confirm");
     sign_in_attempts(server, ledger, advertised).await?;
     let response = server
@@ -133,9 +135,9 @@ async fn signed_out_routes(
     Ok(())
 }
 
-async fn email_change_confirmation(server: &RunningServer) -> Result<()> {
+async fn email_change_link(server: &RunningServer, path: &str) -> Result<()> {
     let response = server
-        .request(Method::POST, "/v1/me/email-changes/confirm", None)
+        .request(Method::POST, path, None)
         .json(&json!({"code":"unknown"}))
         .send()
         .await?;

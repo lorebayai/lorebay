@@ -142,6 +142,7 @@ async fn trim_keeps_version_held_after_plan() {
                         version: 2,
                         reason: "Wrong edition".into(),
                         confirm: true,
+                        confirmation: None,
                     },
                 )
                 .await

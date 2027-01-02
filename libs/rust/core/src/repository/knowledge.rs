@@ -68,7 +68,6 @@ pub(crate) struct KnowledgeListRequest<'a> {
     pub space: &'a str,
     pub prefix: Option<&'a str>,
     pub after: Option<&'a str>,
-    pub limit: u64,
 }
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
@@ -658,19 +657,12 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         let backend = self.connection.get_database_backend();
         let mut query = latest_rows(request.space);
         query.and_where(Expr::col((Entity, Column::TenantId)).eq(stored_id(request.tenant)));
-        query.join_subquery(
-            JoinType::InnerJoin,
-            grouped_page(backend, &request),
-            KnowledgePage::Table,
-            Expr::col((Entity, Column::Number))
-                .eq(Expr::col((KnowledgePage::Table, KnowledgePage::Number))),
-        );
-        let position = Expr::col((KnowledgePage::Table, KnowledgePage::Position));
+        filter_page(&mut query, backend, &request);
+        let position = collated(backend, level_position(backend, request.prefix));
         query
             .column((VersionEntity, VersionColumn::Summary))
-            .expr_as(position.clone(), KnowledgePage::Position)
-            .order_by_expr(collated(backend, position), Order::Asc)
-            .limit(request.limit);
+            .expr_as(position, KnowledgePage::Position)
+            .order_by_expr(Expr::col(KnowledgePage::Position), Order::Asc);
         self.connection
             .query_all(&query)
             .await?
@@ -899,9 +891,7 @@ fn folder_match(backend: DbBackend, folder: &str) -> Condition {
 
 #[derive(DeriveIden)]
 enum KnowledgePage {
-    Number,
     Position,
-    Table,
 }
 
 fn latest_version_join() -> Condition {
@@ -934,28 +924,6 @@ fn latest_rows(space: &str) -> SelectStatement {
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space)))
         .and_where(Expr::col((Entity, Column::LatestVersion)).is_not_null())
         .and_where(Expr::col((Entity, Column::DeletedAt)).is_null())
-        .to_owned()
-}
-
-fn grouped_page(backend: DbBackend, request: &KnowledgeListRequest<'_>) -> SelectStatement {
-    let position = collated(backend, level_position(backend, request.prefix));
-    let mut query = Query::select();
-    query
-        .from(Entity)
-        .expr_as(position.clone(), KnowledgePage::Position)
-        .expr_as(
-            Func::min(Expr::col((Entity, Column::Number))),
-            KnowledgePage::Number,
-        )
-        .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(request.space)))
-        .and_where(Expr::col((Entity, Column::LatestVersion)).is_not_null())
-        .and_where(Expr::col((Entity, Column::DeletedAt)).is_null());
-    filter_page(&mut query, backend, request);
-    // Postgres compares parameter identities in grouping expressions, so reuse the selected alias.
-    query
-        .group_by_col(KnowledgePage::Position)
-        .order_by_expr(Expr::col(KnowledgePage::Position), Order::Asc)
-        .limit(request.limit)
         .to_owned()
 }
 

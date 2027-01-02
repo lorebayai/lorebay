@@ -115,7 +115,7 @@ pub(super) fn assert_request_notice(value: &Value, prefix: &str) {
     );
 }
 
-async fn private_question(server: &Server, agent: &Value) -> Value {
+pub(super) async fn private_question(server: &Server, agent: &Value) -> Value {
     let to = person_id(server, agent, "alice").await;
     call(
         server,
@@ -1260,6 +1260,40 @@ pub(crate) fn assert_shared_decision_link(server: &Server, error: &Value, reques
         error["detail"],
         format!("Decide in Lorebay; this sign-in cannot relay. Open in Lorebay: {address}")
     );
+}
+
+#[tokio::test]
+async fn shared_channel_erased_question_keeps_concealed_refusal() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let id = question["id"].as_str().unwrap();
+    super::erased_questions::erase_question_field(&server.directory, id, "prompt").await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let error = call_error(
+        &server,
+        &shared,
+        "answer_request",
+        json!({
+            "request_id": id,
+            "option": question["words"]["options"][0]["id"],
+            "quote": "Choose left"
+        }),
+    )
+    .await;
+    assert_eq!(error["code"], "request.relay_not_allowed");
+    assert_shared_decision_link(&server, &error, id);
+    assert!(
+        !error["detail"].as_str().unwrap().contains("alice"),
+        "{error}"
+    );
+    assert!(
+        !error["detail"]
+            .as_str()
+            .unwrap()
+            .contains("words were removed"),
+        "{error}"
+    );
+    server.stop().await;
 }
 
 #[tokio::test]

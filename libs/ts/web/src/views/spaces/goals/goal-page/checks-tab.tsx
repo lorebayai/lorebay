@@ -494,9 +494,13 @@ function CheckRow({
                   href={proofHref ?? check.proof?.href}
                   title={check.proof?.label}
                 >
-                  {proofHref && proofHref === check.proof?.href
-                    ? check.proof.label
-                    : t("web.goals.checksTab.seeProof")}
+                  {check.proof &&
+                  (proofHref === check.proof.href ||
+                    (!proofHref && check.proof.kind === "file")) ? (
+                    <bdi>{check.proof.label}</bdi>
+                  ) : (
+                    t("web.goals.checksTab.seeProof")
+                  )}
                 </Link>
               )
             }

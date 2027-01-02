@@ -105,3 +105,6 @@ request-decision-noun = [qaa] { $operation ->
 # What a decision that carries no words of its own came to, quoted inside another sentence.
 request-relayed-acknowledgment = [qaa] Acknowledged
 request-form-words-removed = [qaa] Question removed · { $asker } needs to ask again
+request-words-removed =
+    .title = [qaa] Question removed
+request-agent-words-removed = [qaa] Nothing was recorded. { $request }'s words were removed, so { $asker } needs to ask again.

@@ -2,6 +2,7 @@ mod confirmation;
 
 use std::time::Duration;
 
+use chrono::Utc;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -9,13 +10,13 @@ use uuid::Uuid;
 
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    call, call_error, create_password_session_ok, grant_org_admin, list_page, mcp_call,
+    call, call_error, create_password_session_ok, grant_org_admin, list_page, login, mcp_call,
     namespace_space_path, request,
 };
 use crate::idempotency::send;
 use crate::live::events;
 
-use crate::tasks::helpers::{create, setup, setup_on};
+use crate::tasks::helpers::{create, setup, setup_on, space_member};
 
 const GOALS: &str = "/v1/namespaces/team/spaces/team/goals";
 
@@ -33,6 +34,7 @@ async fn standing_goals_repeat_and_convert_through_web_api() {
     let mut repeating = input();
     repeating.as_object_mut().unwrap().remove("due");
     repeating["period"] = json!("week");
+    repeating["budget"] = json!({"amount": 100, "unit": "usd"});
     let response = request(&server, &person, Method::POST, GOALS, repeating).await;
     let status = response.status();
     let created: Value = response.json().await.unwrap();
@@ -40,6 +42,7 @@ async fn standing_goals_repeat_and_convert_through_web_api() {
     assert_eq!(created["kind"], "standing");
     let listed = list_page(&server, &agent, GOALS, &[("view", "repeating")]).await;
     assert_eq!(listed["items"][0]["id"], created["id"]);
+    assert_standing_parity_and_access(&server, &person, &agent, &created).await;
     request(&server, &person, Method::POST, GOALS, input())
         .await
         .error_for_status()
@@ -76,6 +79,82 @@ async fn standing_goals_repeat_and_convert_through_web_api() {
         Some(5.0)
     );
     server.stop().await;
+}
+
+fn assert_burn_rate_matches_sentence(goal: &Value) {
+    let standing = &goal["standing"];
+    assert_eq!(standing["held_count"], 0);
+    assert_eq!(standing["settled_count"], 0);
+    let percent = standing["burn_rate_percent"].as_i64().unwrap();
+    let sentence = standing["burn_rate"].as_str().unwrap();
+    assert!(
+        sentence.contains(&format!("spend {percent}% of")),
+        "{sentence}"
+    );
+}
+
+async fn assert_standing_parity_and_access(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    created: &Value,
+) {
+    let goal_id = created["id"].as_str().unwrap();
+    call(server, agent, "pursue_goal", json!({"goal_id": goal_id})).await;
+    call(
+        server,
+        agent,
+        "add_spend_report",
+        json!({"goal_id": goal_id, "amount": 20, "unit": "usd", "basis": "estimated", "as_of": Utc::now().to_rfc3339(), "period": 1, "period_amount": 20}),
+    )
+    .await;
+    let web_goal = list_page(server, agent, &format!("{GOALS}/G-1"), &[]).await;
+    let mcp_goal = call(server, agent, "get_goal", json!({"goal_id": goal_id})).await;
+    for field in ["held_count", "settled_count", "periods"] {
+        assert_eq!(web_goal["standing"][field], mcp_goal["standing"][field]);
+    }
+    assert_eq!(web_goal["spend"]["total"], mcp_goal["spend"]["total"]);
+    assert_eq!(web_goal["spend"]["budget"], mcp_goal["spend"]["budget"]);
+    assert_burn_rate_matches_sentence(&web_goal);
+    assert_burn_rate_matches_sentence(&mcp_goal);
+
+    let bob = login(server, "bob").await;
+    let bob_agent = authorize_for(server, &bob, "Bob reader").await;
+    let denied = request(
+        server,
+        &bob,
+        Method::GET,
+        &format!("{GOALS}/G-1"),
+        Value::Null,
+    )
+    .await;
+    assert_problem(denied, StatusCode::NOT_FOUND, "not_found.generic").await;
+    let denied_outline = request(
+        server,
+        &bob,
+        Method::GET,
+        &format!("{GOALS}/G-1/outline"),
+        Value::Null,
+    )
+    .await;
+    assert_problem(denied_outline, StatusCode::NOT_FOUND, "not_found.generic").await;
+    assert_eq!(
+        call_error(server, &bob_agent, "get_goal", json!({"goal_id": goal_id})).await["code"],
+        "not_found.generic"
+    );
+
+    space_member(server, person, Method::POST, "viewer").await;
+    let viewer_goal = list_page(server, &bob, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(viewer_goal["standing"]["held_count"], 0);
+    assert_eq!(viewer_goal["standing"]["settled_count"], 0);
+    assert_eq!(viewer_goal["spend"]["total"], web_goal["spend"]["total"]);
+    assert_burn_rate_matches_sentence(&viewer_goal);
+    let viewer_outline = list_page(server, &bob, &format!("{GOALS}/G-1/outline"), &[]).await;
+    assert_eq!(viewer_outline["chapters"][0]["over_budget"], json!(false));
+    assert_eq!(
+        viewer_outline["chapters"][0]["spend"][0]["amount"],
+        json!(20.0)
+    );
 }
 
 /// G-1 with its one check passed by the pursuing agent; the address and body of that finding.
@@ -537,7 +616,50 @@ async fn goal_outline_text_matches_mcp_and_defers_arguments() {
     )
     .await;
     assert_eq!(error["code"], "not_found.generic");
+    assert_standing_outline_parity(&server, &person, &agent).await;
     server.stop().await;
+}
+
+async fn assert_standing_outline_parity(server: &Server, person: &Value, agent: &Value) {
+    let mut repeating = input();
+    repeating.as_object_mut().unwrap().remove("due");
+    repeating["period"] = json!("week");
+    repeating["budget"] = json!({"amount": 100, "unit": "usd"});
+    let g2: Value = request(server, person, Method::POST, GOALS, repeating)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let g2_id = g2["id"].as_str().unwrap();
+    call(server, agent, "pursue_goal", json!({"goal_id": g2_id})).await;
+    call(
+        server,
+        agent,
+        "add_spend_report",
+        json!({"goal_id": g2_id, "amount": 25, "unit": "usd", "basis": "estimated", "as_of": Utc::now().to_rfc3339(), "period": 1, "period_amount": 25}),
+    )
+    .await;
+    let web_text = list_page(
+        server,
+        agent,
+        &format!("{GOALS}/G-2/outline"),
+        &[("text", "true")],
+    )
+    .await;
+    let mcp_text = call(server, agent, "get_goal_outline", json!({"goal_id": g2_id})).await;
+    assert_eq!(web_text, mcp_text);
+    assert_eq!(
+        web_text["chapters"][0]["spend_amounts"],
+        json!([{"amount": 25.0, "unit": "usd"}])
+    );
+    assert_eq!(web_text["chapters"][0]["over_budget"], json!(false));
+    assert!(web_text["chapters"][0].get("period_result").is_none());
+    let web_typed = list_page(server, agent, &format!("{GOALS}/G-2/outline"), &[]).await;
+    assert_eq!(
+        web_typed["chapters"][0]["spend"],
+        web_text["chapters"][0]["spend_amounts"]
+    );
+    assert_eq!(web_typed["chapters"][0]["over_budget"], json!(false));
 }
 
 #[tokio::test]

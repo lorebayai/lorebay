@@ -39,6 +39,7 @@ use crate::me::{self, namespaces};
         agents::decline,
         recovery_links::create,
         recovery_links::state,
+        email_changes::state,
         email_changes::confirm,
         confirmation_links::create,
         sessions::create,

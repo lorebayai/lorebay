@@ -34,7 +34,10 @@ export function StepUpShell({
   headingId,
   subtitle,
   kind = "rule",
+  provenanceWording,
   hideAskerPrefix = false,
+  hideTopActions = false,
+  visuallyHiddenTitle = false,
   isReversal = false,
   online,
   allDecided,
@@ -43,6 +46,7 @@ export function StepUpShell({
   decisionStatus,
   navigation,
   onRetryOnline,
+  onReload,
   frame,
   children,
 }: {
@@ -51,7 +55,10 @@ export function StepUpShell({
   headingId?: string;
   subtitle?: ReactNode;
   kind?: "rule" | "goal" | "goal-decision" | "approval";
+  provenanceWording?: "asksForApproval" | "asks" | "hasBeenTold";
   hideAskerPrefix?: boolean;
+  hideTopActions?: boolean;
+  visuallyHiddenTitle?: boolean;
   isReversal?: boolean;
   online: boolean;
   allDecided: boolean;
@@ -60,6 +67,7 @@ export function StepUpShell({
   decisionStatus?: WriteOutcome;
   navigation: RouteNavigation;
   onRetryOnline?: () => void;
+  onReload?: () => void;
   frame?: Pick<
     ComponentProps<typeof Frame>,
     | "back"
@@ -162,25 +170,35 @@ export function StepUpShell({
     }
   }
 
+  const framed = kind === "rule" || kind === "approval";
   return (
     <Frame
       title={title}
       headingId={headingId}
       subtitle={subtitle}
-      inFrame={kind === "rule"}
-      className={kind === "rule" ? ruleCss.rulePage : undefined}
+      inFrame={framed}
+      visuallyHiddenTitle={visuallyHiddenTitle}
+      className={
+        framed
+          ? kind === "approval"
+            ? [ruleCss.rulePage, ruleCss.approvalPage].filter(Boolean).join(" ")
+            : ruleCss.rulePage
+          : undefined
+      }
       back={
         <BackLink
           href={model.inboxHref}
           onNavigate={navigation.onNavigate}
           iconOnly={kind === "rule"}
+          label={kind === "approval" ? t("web.stepUp.inboxBack") : undefined}
+          compactPhoneLabel={kind === "approval"}
         />
       }
       topActions={
-        kind === "rule" ? (
+        framed && !hideTopActions ? (
           <RuleActionsMenu
             targetHref={model.target.href}
-            inboxHref={model.inboxHref}
+            inboxHref={model.openInInboxHref ?? model.inboxHref}
             navigation={navigation}
           />
         ) : undefined
@@ -193,9 +211,17 @@ export function StepUpShell({
             requestKey: model.requestKey ?? undefined,
             target: model.target,
           }}
-          compactRule={kind === "rule"}
+          compactRule={framed}
+          compactWording={
+            provenanceWording ??
+            (kind === "approval" ? "asks" : "asksForApproval")
+          }
+          compactInline={kind === "approval"}
+          showInlineMenu={kind === "rule"}
           hideAskerPrefix={hideAskerPrefix}
-          inboxHref={kind === "rule" ? model.inboxHref : undefined}
+          inboxHref={
+            framed ? (model.openInInboxHref ?? model.inboxHref) : undefined
+          }
           showTargetKey={kind === "goal" || kind === "goal-decision"}
           navigation={navigation}
         />
@@ -225,13 +251,25 @@ export function StepUpShell({
         </div>
       )}
       {refreshFailed && (
-        <div ref={refreshNotice} tabIndex={-1}>
-          <Notice tone="warning" role="status">
+        <div
+          ref={refreshNotice}
+          tabIndex={-1}
+          className={ruleCss.programmaticFocus}
+        >
+          <Notice
+            tone="warning"
+            role="status"
+            action={
+              onReload
+                ? { label: t("web.stepUp.reload"), onClick: onReload }
+                : undefined
+            }
+          >
             {t("web.stepUp.recordedRefreshFailed")}
           </Notice>
         </div>
       )}
-      {model.status === "withdrawn" && (
+      {model.status === "withdrawn" && kind !== "approval" && (
         <Notice tone="stale" title={t("web.stepUp.withdrawnTitle")}>
           {model.reason ?? t("web.stepUp.withdrawnDetail")}
         </Notice>

@@ -364,7 +364,7 @@ mod goal_round_decision;
 mod goal_round_found;
 mod goal_spend_report;
 pub(crate) use goal_check::GoalCheckRepository;
-pub(crate) use goal_finding::{CheckStanding, GoalFindingRepository};
+pub(crate) use goal_finding::{CheckStanding, GoalFindingRepository, VersionCheckRef};
 pub(crate) use goal_plan::GoalPlanRepository;
 pub(crate) use goal_plan_drop::GoalPlanDropRepository;
 pub(crate) use goal_plan_item::GoalPlanItemRepository;

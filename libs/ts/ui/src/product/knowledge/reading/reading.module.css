@@ -378,6 +378,18 @@
   overflow-wrap: anywhere;
 }
 
+.attachmentsSection {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.attachmentsHeading {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
 .tool[data-phone] {
   min-inline-size: var(--space-target-touch);
   min-block-size: var(--space-target-touch);

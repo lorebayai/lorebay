@@ -167,12 +167,15 @@
     "loadingLabel": "Loading goal history",
     "heading": "Goal history",
     "backToSpaces": "Back to Spaces",
+    "backToGoal": "Back to goal",
     "chapterLinkManual": "Chapter link to copy by hand",
-    "keyEvents": "Key events",
-    "copyLink": "Copy link",
-    "regionLabel": "History",
-    "countHeading": "History · {count}",
-    "failed": "Failed"
+    "chapterCount": "{count, plural, one {# chapter} other {# chapters}}",
+    "amount": "{amount} {unit}",
+    "copied": "Chapter link copied",
+    "emptyTitle": "No chapters yet",
+    "emptyLine": "Changes to this goal will appear here.",
+    "loadEarlier": "Load earlier chapters",
+    "loadFailed": "Couldn’t load earlier chapters. Try again."
   },
   "words": {
     "healthOffTrack": "Off track",

@@ -210,7 +210,7 @@ export const RestoredVersionListPhone: Story = {
     );
     await expect(
       within(versions).queryByRole("button", {
-        name: /^Use this version again|More actions for file/u,
+        name: /^(?:Use this version again|Delete|More actions for file)/u,
       }),
     ).not.toBeInTheDocument();
     await openPhoneRestore(canvas.getByRole("article"), versions, userEvent);
@@ -358,9 +358,41 @@ export const DeleteVersion: Story = {
   ...story("delete-version"),
   name: "Delete a file version",
 };
+export const DeleteVersionEmpty: Story = {
+  ...story("delete-version-empty"),
+  name: "Delete a file version with no references",
+};
+export const DeleteVersionFull: Story = {
+  ...story("delete-version-full"),
+  name: "Delete a file version with check, result, and pin",
+};
 export const DeleteVersionPhone: Story = {
   ...story("delete-version", true),
   name: "Delete a file version on a phone",
+};
+export const DeleteVersionHeld: Story = {
+  ...story("delete-version-held"),
+  name: "Delete a file version in a held read-only space",
+};
+export const DeleteVersionArchivedOwner: Story = {
+  ...story("delete-version-archived-owner"),
+  name: "Delete a file version in an archived space as Owner",
+};
+export const DeleteVersionArchivedAdmin: Story = {
+  ...story("delete-version-archived-admin"),
+  name: "Archived space hides Delete from Admin",
+};
+export const DeleteVersionContributor: Story = {
+  ...story("delete-version-contributor"),
+  name: "Contributor sees no Delete control",
+};
+export const DeletedVersionGone: Story = {
+  ...story("deleted-version-gone"),
+  name: "Deleted file version gone page",
+};
+export const DeletedVersionGonePhone: Story = {
+  ...story("deleted-version-gone", true),
+  name: "Deleted file version gone page on a phone",
 };
 export const RemoveAttachment: Story = {
   ...story("remove-attachment"),
@@ -917,4 +949,49 @@ export const PreviewLoadFailurePhone: Story = {
   name: "Preview load failure on a phone",
   args: { ...PreviewLoadFailure.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+const emptyPreviewFacts = {
+  width: null,
+  height: null,
+  pages: null,
+  slide_hashes: null,
+  duration_ms: null,
+  rows: null,
+  columns: null,
+  sheets: null,
+  entries: null,
+  frame_interval_ms: null,
+  plays_from_source: null,
+};
+
+const overLimitPreview = {
+  kind: "document" as const,
+  preview: {
+    version_id: "00000000-0000-0000-0000-000000000001",
+    state: "failed" as const,
+    reason: "over_limit",
+    detail: null,
+    renditions: [],
+    facts: emptyPreviewFacts,
+    changed_slides: null,
+  },
+  overLimit: { size: 40_100_000, limit: 40_000_000 },
+  fault: false,
+};
+
+export const OverLimitPreview: Story = {
+  name: "Over-limit preview sheet",
+  args: {
+    records: [
+      {
+        ...faultedFile,
+        versions: faultedFile.versions.map((copy) => ({
+          ...copy,
+          size: "38.2 MB",
+        })),
+      },
+    ],
+    plainPreview: overLimitPreview,
+  },
 };

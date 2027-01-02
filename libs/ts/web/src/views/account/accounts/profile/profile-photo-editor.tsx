@@ -41,6 +41,7 @@ export function ProfilePhotoEditor({
   container,
   save,
   onSave,
+  onRetry,
   onClose,
   finalFocus,
 }: {
@@ -52,6 +53,7 @@ export function ProfilePhotoEditor({
   container: HTMLElement;
   save?: ProfileSave;
   onSave: (file: File | null) => void;
+  onRetry?: () => void;
   onClose: () => void;
   finalFocus: () => HTMLElement | null;
 }) {
@@ -63,13 +65,18 @@ export function ProfilePhotoEditor({
       upload: t("web.account.profile.photo.upload"),
       replace: t("web.account.profile.photo.replace"),
       remove: t("web.account.profile.photo.clear"),
+      removeAriaLabel: (fileName) =>
+        t("web.account.profile.photo.removeFile", {
+          name: isolate(fileName),
+        }),
+      retry: t("web.account.profile.photo.sendAgain"),
+      retryAriaLabel: (fileName) =>
+        t("web.account.profile.photo.sendAgainFile", {
+          name: isolate(fileName),
+        }),
       hint: t("web.account.profile.photo.hint", { limit: isolate(limit) }),
       dropHint: t("web.account.profile.photo.dropHint"),
       uploading: t("web.account.profile.photo.opening"),
-      uploadingFile: (fileName) =>
-        t("web.account.profile.photo.openingFile", {
-          name: isolate(fileName),
-        }),
       progress: t("web.account.profile.photo.progress"),
       errors: {
         tooLarge: ({ name: fileName, limit }) =>
@@ -113,12 +120,22 @@ export function ProfilePhotoEditor({
   const adjust = useRef<HTMLButtonElement>(null);
   const cropBody = useRef<HTMLDivElement>(null);
   const cropPreviouslyOpened = useRef(false);
+  const [lastSubmitted, setLastSubmitted] = useState<
+    { kind: "upload"; file: File } | { kind: "remove" } | undefined
+  >(undefined);
+  const [selectionChanged, setSelectionChanged] = useState(false);
   const saving = save?.state === "saving";
-  const message = save?.state === "error" ? save.message : undefined;
+  const isUploading = saving && lastSubmitted?.kind !== "remove";
+  const message =
+    !selectionChanged && save?.state === "error"
+      ? save.code === "network"
+        ? t("web.account.profile.photo.noConnection")
+        : save.code === "too_large"
+          ? t("web.account.profile.photo.errorCropTooLarge")
+          : save.message || t("web.account.profile.photo.sendFailed")
+      : undefined;
   const cropMessage = cropTooLarge
-    ? t("web.account.profile.photo.errorCropTooLarge", {
-        limit: isolate(limit),
-      })
+    ? t("web.account.profile.photo.errorCropTooLarge")
     : message;
 
   useEffect(() => {
@@ -147,8 +164,20 @@ export function ProfilePhotoEditor({
       return;
     }
     setCropTooLarge(false);
+    setSelected(file);
+    setLastSubmitted({ kind: "upload", file });
+    setSelectionChanged(false);
+    setCrop(undefined);
     onSave(file);
   }
+
+  const canRetry =
+    save?.state === "error" &&
+    Boolean(save.retryable) &&
+    !selectionChanged &&
+    (Boolean(onRetry) ||
+      lastSubmitted?.kind === "upload" ||
+      displayedSelected instanceof File);
 
   return (
     <Dialog
@@ -200,6 +229,7 @@ export function ProfilePhotoEditor({
             </div>
           ) : (
             <FileInput
+              className={styles.photoInput}
               label={name}
               labels={photoLabels}
               fallbackAppearance="filled"
@@ -207,8 +237,39 @@ export function ProfilePhotoEditor({
               value={displayedSelected}
               disabled={saving}
               size={compact ? "phone" : "desktop"}
+              hideRemove={Boolean(
+                photo && !(displayedSelected instanceof File),
+              )}
+              progress={isUploading ? (save.progress ?? 0) : undefined}
+              indeterminate={
+                isUploading
+                  ? (save.indeterminate ?? save.progress === undefined)
+                  : undefined
+              }
+              onRetry={
+                canRetry
+                  ? () => {
+                      if (lastSubmitted?.kind === "remove") {
+                        onSave(null);
+                        return;
+                      }
+                      const file =
+                        lastSubmitted?.kind === "upload"
+                          ? lastSubmitted.file
+                          : displayedSelected instanceof File
+                            ? displayedSelected
+                            : undefined;
+                      if (file) onSave(file);
+                      else onRetry?.();
+                    }
+                  : undefined
+              }
               error={message}
-              onValueChange={setSelected}
+              onValueChange={(next) => {
+                setSelected(next);
+                setLastSubmitted(undefined);
+                setSelectionChanged(true);
+              }}
               renderAdjust={(preview) => (
                 <Button
                   ref={adjust}
@@ -222,7 +283,7 @@ export function ProfilePhotoEditor({
               )}
             />
           )}
-          {saving && (
+          {saving && !isUploading && (
             <p className={styles.saveMessage} role="status">
               {t("web.account.profile.photo.saving")}
             </p>
@@ -242,6 +303,8 @@ export function ProfilePhotoEditor({
                 variant="secondary"
                 disabled={saving}
                 onClick={() => {
+                  setSelectionChanged(false);
+                  setLastSubmitted({ kind: "remove" });
                   onSave(null);
                 }}
               >

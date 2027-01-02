@@ -31,6 +31,7 @@ use super::context::confirm_or_preview;
 use super::knowledge_health::space_by_ids;
 use super::pages::{parse_date, person_name};
 use super::records::{self, RecordKind};
+use super::uploads::{check_upload_path, complete_upload, file_start_body, prepare_upload};
 use super::{Listing, api_path, content, display_time, display_value, page_outcome, read_page};
 use super::{person_requests, space_members};
 
@@ -491,7 +492,7 @@ async fn run_existing(
             change(store, *options, goal_matches(matches, "change")?).await
         }
         GoalCommand::Bind { target, goal_mode } => bind_mode(store, &target, &goal_mode).await,
-        GoalCommand::Check(options) => check(store, options, mode).await,
+        GoalCommand::Check(options) => check(store, options).await,
         command @ (GoalCommand::Confirm { .. }
         | GoalCommand::NotYet { .. }
         | GoalCommand::Drop { .. }) => run_decision(command, store, mode).await,
@@ -1498,7 +1499,7 @@ async fn pursuit_write(
     ))
 }
 
-async fn check(store: &Store, options: GoalCheck, mode: OutputMode) -> Result<Outcome> {
+async fn check(store: &Store, options: GoalCheck) -> Result<Outcome> {
     let (space, goal) = goal_named(store, &options.target).await?;
     let reading = match &options.reading {
         Some(text) => {
@@ -1525,14 +1526,7 @@ async fn check(store: &Store, options: GoalCheck, mode: OutputMode) -> Result<Ou
                 "exit_code": USAGE_EXIT,
             })));
         }
-        check_with_file(
-            store,
-            &space,
-            (&goal, &options.check),
-            (&file_path, mode),
-            request,
-        )
-        .await?
+        check_with_file(&space, (&goal, &options.check), &file_path, request).await?
     } else {
         Http::for_session(&space.session)?
             .authorized(&space.session, Method::POST, &path, Some(&request))
@@ -1549,24 +1543,31 @@ async fn check(store: &Store, options: GoalCheck, mode: OutputMode) -> Result<Ou
 }
 
 async fn check_with_file(
-    store: &Store,
     space: &Space,
     (goal, check): (&str, &str),
-    (file_path, mode): (&Path, OutputMode),
+    file_path: &Path,
     mut request: Value,
 ) -> Result<Value> {
-    let upload = super::uploads::read_inline_upload(file_path)?;
-    request["file"] = upload.body;
+    check_upload_path(file_path)?;
+    let store = &space.session.store;
+    space.session.sign_in.ensure_limits(store).await?;
+    let inline_limit = space.session.sign_in.limits().inline_upload;
+    let prepared = prepare_upload(file_path, inline_limit)?;
+    request["file"] = file_start_body(&prepared);
     let http = Http::for_session(&space.session)?;
-    let write =
-        WriteKey::begin_with_target_and_digest(store, &space.session.sign_in, Some(&upload.digest))
-            .await?;
+    let write = WriteKey::begin_with_target_and_digest(
+        store,
+        &space.session.sign_in,
+        Some(&prepared.digest),
+    )
+    .await?;
     let result = async {
         let target = resolve_check_target(&http, space, store, &write, (goal, check)).await?;
         let path = target.path.as_deref().ok_or_else(invalid_response)?;
-        http.authorized_write(&space.session, (Method::POST, path), &request, &write)
-            .await
-            .map_err(|error| super::uploads::inline_refusal(error, mode))
+        let start_answer = http
+            .authorized_write(&space.session, (Method::POST, path), &request, &write)
+            .await?;
+        complete_upload(space, &http, &prepared, file_path, start_answer).await
     }
     .await;
     write

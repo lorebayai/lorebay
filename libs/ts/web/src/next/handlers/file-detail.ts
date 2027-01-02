@@ -158,16 +158,20 @@ export async function readFileView(
   const previews = !compare || previewsReleased;
   const pair = previews && from && to && from !== to ? { from, to } : undefined;
   const read = (v?: string) => call(getSpaceFile, { ...target, v });
-  let { file, notKept } = await readFileVersion(
+  const initial = await readFileVersion(
     read,
     pair || !previews ? undefined : (from ?? v),
+    { keepErased: !pair && previews },
   );
+  let { file, notKept } = initial;
+  const { newest } = initial;
   let comparison: FileComparison | undefined;
   let missingPair: string | undefined;
   const ignoredPair =
     !previews || ("link" in file && file.link) ? compare : undefined;
   if (pair && compare && !ignoredPair) {
-    const live = "id" in file ? file : undefined;
+    const live =
+      !("tombstone" in file) && "versions" in file ? file : undefined;
     if (
       live &&
       ![pair.from, pair.to].every((number) =>
@@ -202,7 +206,13 @@ export async function readFileView(
     }
   }
   if ("tombstone" in file)
-    return { kind: "erased", ...file, missingPair, ignoredPair } as const;
+    return {
+      kind: "erased",
+      ...file,
+      newest,
+      missingPair,
+      ignoredPair,
+    } as const;
   const task = file.task?.task_id;
   const scope = { namespace: target.namespace, space: file.space.id };
   const preview =

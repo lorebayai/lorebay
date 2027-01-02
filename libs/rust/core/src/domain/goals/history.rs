@@ -63,8 +63,16 @@ pub struct GoalChapterHeading {
     pub due_at: ApiTime,
     pub ended_at: Option<ApiTime>,
     pub plan_change: String,
+    /// Settled result of a closed standing period (`held`, `failed`, `update_missing`, or `skipped`), omitted when live, finite, or unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub period_result: Option<String>,
     /// Per-period spending on a standing goal, or figures known at a finite chapter's close.
     pub spend: Vec<GoalAmount>,
+    /// Whether reported split spend in the standing period's budget unit exceeds its budget, omitted when unavailable or finite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub over_budget: Option<bool>,
     pub has_failure: bool,
 }
 
@@ -289,6 +297,7 @@ pub(super) fn heading(
                 |r| r.headline.clone(),
             ),
     };
+    let spend = records.spend(chapter);
     Ok(GoalChapterHeading {
         number: chapter.number,
         name,
@@ -303,7 +312,9 @@ pub(super) fn heading(
         due_at: api_time(last.due_at),
         ended_at: chapter.end.map(api_time),
         plan_change: records.plan_change(chapter),
-        spend: records.spend(chapter),
+        period_result: records.period_result(chapter),
+        over_budget: records.over_budget(chapter, &spend),
+        spend,
         has_failure: records.has_failure(chapter),
     })
 }

@@ -9,6 +9,12 @@
   font: var(--type-body-lg);
 }
 
+.plain {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 .values {
   display: grid;
   gap: var(--space-xs);
@@ -16,13 +22,24 @@
   min-inline-size: 0;
 }
 
+.plain .values {
+  gap: 0;
+}
+
 .row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(5.5rem, 9.5rem) minmax(0, 1fr);
   align-items: baseline;
-  justify-content: space-between;
   gap: var(--space-3xs) var(--space-md);
   min-inline-size: 0;
+}
+
+.plain .row {
+  padding-block: var(--space-xs);
+}
+
+.plain .row + .row {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .name {
@@ -34,7 +51,6 @@
 
 .value {
   margin: 0;
-  margin-inline-start: auto;
   min-inline-size: 0;
   max-inline-size: 100%;
   color: var(--color-on-surface);
@@ -42,7 +58,14 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  text-align: end;
+  text-align: start;
+}
+
+@container (width <= 18rem) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3xs);
+  }
 }
 
 .terms {

@@ -185,12 +185,15 @@ async fn confirmed(
     let browser = create_browser_session(state, username).await?;
     let browser = token(&browser)?;
     let details = get_step(state, &device, browser, StatusCode::OK).await?;
-    let code = details["user_code"].as_str().context("missing code")?;
+    let _code = details["user_code"].as_str().context("missing code")?;
     assert_eq!(
-        details["step"]["question"],
-        format!(
-            "Confirm making a setup link for {target} from the Lorebay CLI on an unnamed computer? Code {code}"
-        )
+        details["step"],
+        json!({
+            "question": format!("An unnamed computer wants to make a setup link for {target}"),
+            "action": "Make setup link",
+            "confirmed": format!("An unnamed computer can make a setup link for {target} now"),
+            "target": target,
+        })
     );
     confirm_step(state, &device, browser, StatusCode::OK).await?;
     assert_step_state(state, &poll, bearer, "confirmed").await?;

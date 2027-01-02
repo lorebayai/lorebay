@@ -184,6 +184,9 @@ type ProfileScenario =
   | "name-saving"
   | "name-error"
   | "zone-updated"
+  | "photo-sending"
+  | "photo-network"
+  | "photo-too-big"
   | "photo-error"
   | "delete-recent"
   | "delete-failed"
@@ -196,6 +199,9 @@ const firstPanel: Partial<Record<ProfileScenario, ProfilePanel>> = {
   "name-saving": "name",
   "name-error": "name",
   photo: "photo",
+  "photo-sending": "photo",
+  "photo-network": "photo",
+  "photo-too-big": "photo",
   "photo-error": "photo",
   "username-taken": "username",
   "edit-email": "email",
@@ -221,10 +227,30 @@ const sampleSave: Partial<Record<ProfileScenario, ProfileSave>> = {
     state: "error",
     message: "Couldn’t save your name. Try again.",
   },
+  "photo-sending": {
+    field: "photo",
+    state: "saving",
+    progress: 0.62,
+  },
+  "photo-network": {
+    field: "photo",
+    state: "error",
+    code: "network",
+    retryable: true,
+    message: "No connection",
+  },
+  "photo-too-big": {
+    field: "photo",
+    state: "error",
+    code: "too_large",
+    message: "Too big",
+  },
   "photo-error": {
     field: "photo",
     state: "error",
-    message: "Couldn’t save your photo. Try again.",
+    code: "send_failed",
+    retryable: true,
+    message: "Couldn’t be sent",
   },
   "zone-updated": {
     field: "zone",
@@ -670,6 +696,17 @@ export function ProfileStory({
             onPanelChange={closeOrOpen}
             onSaveField={commitField}
             onSavePhoto={savePhoto}
+            onRetryPhoto={
+              scenario === "photo-network" || scenario === "photo-error"
+                ? () => {
+                    setSave({
+                      field: "photo",
+                      state: "saving",
+                      progress: 0.62,
+                    });
+                  }
+                : undefined
+            }
             exportHref={profileExportHref()}
             downloadRefusal={downloadRefusal}
             deletionRefusal={

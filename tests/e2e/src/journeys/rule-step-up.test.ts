@@ -302,8 +302,10 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
       ).toBeVisible();
       await expect(page.getByText(renamed)).toBeVisible();
       await page.getByRole("button", { name: "Approve", exact: true }).click();
-      await expect(page.getByText("Approved", { exact: true })).toBeVisible();
-      await expect(page.getByText(/on the web/)).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "You approved this" }),
+      ).toBeVisible();
+      await expect(page.getByText("You approved it")).toBeVisible();
     } finally {
       await ctx.close();
     }

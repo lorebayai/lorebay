@@ -7,7 +7,10 @@ import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { RecordList } from "@lorebay/ui/goal-live-road";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Button } from "@lorebay/ui/button";
-import { allowedRouteHref } from "../../../../shell/route-navigation";
+import {
+  allowedRouteHref,
+  followRouteLink,
+} from "../../../../shell/route-navigation";
 import { RecordPanel, TaskBody } from "@lorebay/ui/goal-live-road";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useActorDirectory } from "./actors";
@@ -95,6 +98,7 @@ export function Opened({
       {t("web.goalOutlines.panel.backToLive")}
     </Button>
   );
+  const { historyHref } = view;
   const actorByName = useActorDirectory();
   const pursuer = actorByName(scene.agent);
   const shortViewport = useMedia("(height < 480px)");
@@ -166,7 +170,21 @@ export function Opened({
         open={open}
         earlierPeriods={view.standing?.earlierPeriods}
       />,
-      backToLive,
+      <>
+        {backToLive}
+        {historyHref && (
+          <Button
+            size="page-action"
+            variant="secondary"
+            render={<a href={historyHref} />}
+            onClick={(event) => {
+              followRouteLink(event, historyHref, view.navigate);
+            }}
+          >
+            {t("web.goalOutlines.history.fullHistory")}
+          </Button>
+        )}
+      </>,
     );
   if (target.kind === "work")
     return frame(

@@ -530,11 +530,52 @@ export async function expectInboxUnreleased(
   await expectLinkNotice(page);
 }
 
+/** Records an unavailable flow mode or test-target prerequisite on the capability reporter without overloading typed `test.needs`. */
+export function markAbsent(
+  description:
+    | "target.mailbox"
+    | "target.allowSignUpAddress"
+    | "flow_modes.sign_up"
+    | "flow_modes.recovery"
+    | "flow_modes.email_change",
+): void {
+  test.info().annotations.push({ type: "absent", description });
+}
+
+/** Verifies `submit` triggers a main-frame document POST to the page's current address rather than an async request. */
+export async function expectDocumentPost(
+  page: Page,
+  submit: () => Promise<void>,
+): Promise<void> {
+  const before = new URL(page.url());
+  const [request] = await Promise.all([
+    page.waitForRequest(
+      (req) =>
+        req.isNavigationRequest() &&
+        req.frame() === page.mainFrame() &&
+        req.method() === "POST" &&
+        req.resourceType() === "document",
+    ),
+    submit(),
+  ]);
+  const target = new URL(request.url());
+  expect(target.origin).toBe(before.origin);
+  expect(target.pathname).toBe(before.pathname);
+}
+
 /** Whether the sign-in page links to Sign up for people without a setup link. */
 export function signUpOffered(discovery: Discovery): boolean {
   if (!needsAll("surface.sign_up", "sign_up")) return false;
   const policy = discovery.capabilities.sign_up;
   return policy === "open" || policy === "allowlist";
+}
+
+/** Whether hosted email sign-up can proceed, matching `emailSignUpOffered` in `@lorebay/web`. */
+export function hostedEmailSignUpOffered(discovery: Discovery): boolean {
+  const hasSurface = needs("surface.recovery");
+  const hasMode = discovery.capabilities.flow_modes.recovery !== null;
+  if (!hasMode) markAbsent("flow_modes.recovery");
+  return hasSurface && hasMode;
 }
 
 /** Expects a signed-out browser at the Inbox, a page that needs a sign-in, to land on sign-in returning to it. */
@@ -553,6 +594,7 @@ export function httpRefusal(status: number): void {
 
 /** A person's profile as the Web API reads it, with an email change that waits for its link. */
 export interface ProfileRecord {
+  readonly id: string;
   readonly name: string;
   readonly username: string;
   readonly email: string | null;

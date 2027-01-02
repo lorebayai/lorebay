@@ -31,7 +31,6 @@ import {
   SinceYouLooked,
   type SinceYouLookedProps,
 } from "@lorebay/ui/since-you-looked";
-import { Skeleton } from "@lorebay/ui/skeleton";
 import { StateChip, type StateChipTone } from "@lorebay/ui/state-chip";
 import { Count, Rows } from "@lorebay/ui/widget-content";
 import { WidgetFrame, type WidgetFrameProps } from "@lorebay/ui/widget-frame";
@@ -976,7 +975,6 @@ export function OverviewWidgetFrame({
   widget,
   frame,
   phone,
-  preview = false,
   navigation,
 }: {
   widget: OverviewWidget;
@@ -985,7 +983,6 @@ export function OverviewWidgetFrame({
     "size" | "headingLevel" | "plainHeading" | "optionsTarget"
   >;
   phone: boolean;
-  preview?: boolean;
   navigation: RouteNavigation;
 }) {
   const t = useTranslations();
@@ -1041,20 +1038,12 @@ export function OverviewWidgetFrame({
   const open = opensPage
     ? (destinationOpen ?? widget.open)
     : (widget.open ?? destinationOpen);
-  const title = preview || widget.loading || widget.retry ? undefined : open;
-  const pending = preview
-    ? undefined
-    : widget.retry
-      ? { kind: "failed" as const, onRetry: widget.retry }
-      : widget.loading
-        ? { kind: "loading" as const }
-        : undefined;
-  if (preview && (widget.loading || widget.retry))
-    return (
-      <WidgetFrame {...frame} title={widget.title} icon={widget.icon}>
-        <Skeleton shape="sheet" className={css.previewSheet} />
-      </WidgetFrame>
-    );
+  const title = widget.loading || widget.retry ? undefined : open;
+  const pending = widget.retry
+    ? { kind: "failed" as const, onRetry: widget.retry }
+    : widget.loading
+      ? { kind: "loading" as const }
+      : undefined;
   if (data.type === "live")
     return (
       <LiveNow
@@ -1062,9 +1051,8 @@ export function OverviewWidgetFrame({
         {...data.data}
         onTitleOpen={title}
         state={pending}
-        menu={preview ? { disabled: true } : undefined}
-        onOpen={preview ? undefined : data.data.onOpen}
-        seeAll={preview ? undefined : data.data.seeAll}
+        onOpen={data.data.onOpen}
+        seeAll={data.data.seeAll}
       />
     );
   if (data.type === "results")
@@ -1075,8 +1063,7 @@ export function OverviewWidgetFrame({
         onTitleOpen={title}
         state={pending ?? resultsState(data.data, frame.size)}
         limit={2}
-        menu={preview ? { disabled: true } : undefined}
-        seeAll={preview ? undefined : data.data.seeAll}
+        seeAll={data.data.seeAll}
       />
     );
   if (data.type === "pinned")
@@ -1086,8 +1073,8 @@ export function OverviewWidgetFrame({
         {...data.data}
         onTitleOpen={title}
         state={pending}
-        seeAll={preview ? undefined : data.data.seeAll}
-        onUnpin={preview ? undefined : data.data.onUnpin}
+        seeAll={data.data.seeAll}
+        onUnpin={data.data.onUnpin}
       />
     );
   if (data.type === "agents")
@@ -1095,12 +1082,11 @@ export function OverviewWidgetFrame({
       <AtWorkNow
         {...frame}
         {...data.data}
-        headerNotice={preview ? undefined : widget.headerNotice}
+        headerNotice={widget.headerNotice}
         onTitleOpen={title}
         state={pending}
-        onOpen={preview ? undefined : data.data.onOpen}
-        menu={preview ? { disabled: true } : undefined}
-        seeAll={preview ? undefined : data.data.seeAll}
+        onOpen={data.data.onOpen}
+        seeAll={data.data.seeAll}
       />
     );
   if (data.type === "returned")
@@ -1110,8 +1096,7 @@ export function OverviewWidgetFrame({
         {...data.data}
         onTitleOpen={title}
         state={pending}
-        menu={preview ? { disabled: true } : undefined}
-        seeAll={preview ? undefined : data.data.seeAll}
+        seeAll={data.data.seeAll}
       />
     );
   if (data.type === "spend")
@@ -1119,30 +1104,17 @@ export function OverviewWidgetFrame({
       <AgentSpend
         {...frame}
         {...data.data}
-        records={
-          preview
-            ? data.data.records.map((record) => ({
-                ...record,
-                agentHref: undefined,
-              }))
-            : data.data.records
-        }
         state={pending}
         onTitleOpen={title}
         showLastReported
-        menu={preview ? { disabled: true } : undefined}
-        seeAll={preview ? undefined : data.data.seeAll}
-        onNavigateAgent={
-          preview
-            ? undefined
-            : (href, event) => {
-                followRouteLink(event, href, navigation.onNavigate);
-              }
-        }
+        seeAll={data.data.seeAll}
+        onNavigateAgent={(href, event) => {
+          followRouteLink(event, href, navigation.onNavigate);
+        }}
       />
     );
   // The timeline keeps its date axis behind a loading or failed state, so the plain frame draws those.
-  if (!preview && !pending && data.type === "deadlines")
+  if (!pending && data.type === "deadlines")
     return (
       <Deadlines
         {...frame}
@@ -1161,14 +1133,13 @@ export function OverviewWidgetFrame({
         {...data.data}
         onTitleOpen={title}
         state={pending}
-        menu={preview ? { disabled: true } : undefined}
-        seeAll={preview ? undefined : data.data.seeAll}
+        seeAll={data.data.seeAll}
       />
     );
   if (data.type === "knowledgeHealth") {
     const healthHref = data.data.seeAll?.href;
     const healthTitleOpen =
-      preview || widget.loading || Boolean(widget.retry) || widget.empty
+      widget.loading || Boolean(widget.retry) || widget.empty
         ? undefined
         : (title ??
           (data.data.seeAll?.onClick
@@ -1181,26 +1152,14 @@ export function OverviewWidgetFrame({
               : undefined));
     return (
       <KnowledgeHealth
-        headingLevel={frame.headingLevel}
+        {...frame}
         {...data.data}
-        entries={
-          preview
-            ? data.data.entries?.map((entry) => ({
-                ...entry,
-                href: undefined,
-              }))
-            : data.data.entries
-        }
         onTitleOpen={healthTitleOpen}
         state={pending}
-        seeAll={preview ? undefined : data.data.seeAll}
-        onNavigateEntry={
-          preview
-            ? undefined
-            : (href, event) => {
-                followRouteLink(event, href, navigation.onNavigate);
-              }
-        }
+        seeAll={data.data.seeAll}
+        onNavigateEntry={(href, event) => {
+          followRouteLink(event, href, navigation.onNavigate);
+        }}
       />
     );
   }
@@ -1224,9 +1183,9 @@ export function OverviewWidgetFrame({
           : (pending ??
             (widget.empty ? { kind: "empty", content: body } : undefined))
       }
-      menu={preview || !order ? undefined : { order }}
+      menu={!order ? undefined : { order }}
       seeAll={
-        !preview && data.type === "rows" && data.rows.length && data.seeAll
+        data.type === "rows" && data.rows.length && data.seeAll
           ? {
               ...data.seeAll,
               label: t("web.spaceOverview.overview.seeAllInFeed"),

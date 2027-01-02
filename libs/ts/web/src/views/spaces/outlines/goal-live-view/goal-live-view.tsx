@@ -169,6 +169,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
   );
   const liveHref = sceneRouteHref(base, props, "goal_live", goalKey);
   const goalHref = sceneRouteHref(base, props, "goal", goalKey);
+  const historyHref = sceneRouteHref(base, props, "goal_history", goalKey);
   const spaceHref = sceneRouteHref(base, props, "space");
   const back = spaceHref ? props.onBack : undefined;
   if (
@@ -638,6 +639,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           {...props}
           webBase={base}
           tasksHref={tasksHref}
+          historyHref={historyHref}
           writable={writable}
           scene={projectScene(scene)}
           standing={projectStanding(props.standing)}
@@ -790,6 +792,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
 
 function LiveSurface({
   tasksHref,
+  historyHref,
   writable,
   navigation,
   duplicateTaskKeys,
@@ -836,6 +839,7 @@ function LiveSurface({
   playback,
 }: GoalLiveViewProps & {
   tasksHref?: string;
+  historyHref?: string;
   writable: boolean;
   focusedSubmission: ReturnType<typeof useGoalDecisionSubmission>;
   focusedCapture: DecisionCapture;
@@ -1028,6 +1032,7 @@ function LiveSurface({
     duplicateTaskKeys,
     webBase,
     tasksHref,
+    historyHref,
     standing,
     live: liveChapter(scene),
     phone,

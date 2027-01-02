@@ -142,6 +142,9 @@ export function Provenance({
   showRequestKey = true,
   showTargetKey = true,
   compactRule = false,
+  compactWording = "asksForApproval",
+  compactInline = false,
+  showInlineMenu = true,
   hideAskerPrefix = false,
   inboxHref,
   navigation,
@@ -152,8 +155,13 @@ export function Provenance({
   >;
   showRequestKey?: boolean;
   showTargetKey?: boolean;
-  /** Draws the compact Rule approval asker header, moving key, link and age into Details. */
+  /** Draws the compact asker header, moving key, link and age into Details. */
   compactRule?: boolean;
+  compactWording?: "asksForApproval" | "asks" | "hasBeenTold";
+  /** Uses a 28 px square and single inline line matching the approved Inbox question header. */
+  compactInline?: boolean;
+  /** Renders the overflow menu inside the card header when true. */
+  showInlineMenu?: boolean;
   /** Omits "{asker} asks" for reversing changes where the server note replaces the proposer. */
   hideAskerPrefix?: boolean;
   inboxHref?: string;
@@ -182,7 +190,7 @@ export function Provenance({
 
   if (compactRule) {
     return (
-      <div className={css.whoCompact}>
+      <div className={css.whoCompact} data-inline={compactInline || undefined}>
         {asker.kind === "agent" ? (
           <AgentMark
             name={asker.name}
@@ -190,17 +198,28 @@ export function Provenance({
             harness={asker.harness}
             tone={asker.tone}
             badge="corner"
-            size="lg"
+            size={compactInline ? "sm" : "lg"}
+            className={compactInline ? css.whoCompactTile : undefined}
             hideName
           />
         ) : (
           <PersonMark person={asker} />
         )}
-        <div className={css.whoCompactText}>
+        <div
+          className={css.whoCompactText}
+          data-inline={compactInline || undefined}
+        >
           <p className={css.contextCompact}>
-            {t.rich("web.requestReview.shared.asksForApproval", {
-              who: () => <strong dir="auto">{asker.name}</strong>,
-            })}
+            {t.rich(
+              compactWording === "hasBeenTold"
+                ? "web.requestReview.shared.hasBeenTold"
+                : compactWording === "asks"
+                  ? "web.requestReview.shared.asks"
+                  : "web.requestReview.shared.asksForApproval",
+              {
+                who: () => <strong dir="auto">{asker.name}</strong>,
+              },
+            )}
           </p>
           {target.space && (
             <span className={css.spaceLine}>
@@ -208,12 +227,14 @@ export function Provenance({
             </span>
           )}
         </div>
-        <RuleActionsMenu
-          className={css.whoCompactMore}
-          targetHref={target.href}
-          inboxHref={inboxHref}
-          navigation={navigation}
-        />
+        {showInlineMenu && (
+          <RuleActionsMenu
+            className={css.whoCompactMore}
+            targetHref={target.href}
+            inboxHref={inboxHref}
+            navigation={navigation}
+          />
+        )}
       </div>
     );
   }
@@ -264,14 +285,23 @@ export function Provenance({
 export function SheetDetails({
   label,
   phone = false,
+  inPlace = false,
   phoneLabel,
   backLabel,
+  defaultOpen,
+  open,
+  onOpenChange,
   children,
 }: {
   label?: string;
   phone?: boolean;
+  /** Keeps the disclosure inline at every width instead of opening a second phone sheet. */
+  inPlace?: boolean;
   phoneLabel?: string;
   backLabel?: string;
+  defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children?: ReactNode;
 }) {
   const t = useTranslations();
@@ -279,10 +309,13 @@ export function SheetDetails({
   const fallback = label ?? t("web.requestReview.shared.details");
   return (
     <SharedSheetDetails
-      phone={phone}
+      phone={inPlace ? false : phone}
       label={fallback}
       phoneLabel={phoneLabel ?? fallback}
       backLabel={backLabel ?? t("web.requestReview.shared.backToInbox")}
+      defaultOpen={defaultOpen}
+      open={open}
+      onOpenChange={onOpenChange}
     >
       {children}
     </SharedSheetDetails>

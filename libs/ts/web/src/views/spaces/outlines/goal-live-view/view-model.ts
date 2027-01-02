@@ -237,6 +237,7 @@ export type LiveView = Pick<
   ask?: Ask;
   webBase: string;
   tasksHref?: string;
+  historyHref?: string;
   largeText: boolean;
   live?: Chapter;
   askAt: number;
