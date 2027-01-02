@@ -1,4 +1,10 @@
-# Configuration reference
+# All settings
+
+**Applies to:** Self-hosted only.
+
+Every server, preview renderer, and web setting for self-hosted server owners,
+with defaults, allowed ranges, and loading order. For step-by-step
+instructions, see [Change a setting](../../server/set-up/settings.md).
 
 Lorebay's server (`lorebayd`) loads defaults first, then `--config` JSON,
 `--dotenv`, and `LOREBAY__` environment variables in that order. Names are
@@ -558,6 +564,7 @@ text is measured; lowering a limit leaves already stored text whole.
 | `bases.previews` | unset | HTTPS or loopback HTTP URL on its own origin | Optional separate-domain base for `/previews/...` paths. |
 | `web_process_url` | unset | HTTP(S) origin | Upstream origin of the `@lorebay/app` web process for Public page fallback (unset serves no pages, so agents' asks for approval are refused). |
 | `help_email` | unset | Email address | Support address returned in discovery and shown as "Email us". |
+| `docs_url` | `https://docs.lorebay.ai` | Absolute HTTP(S) URL with a host, or empty | User manual address returned in discovery and used by the agent introduction. Empty returns discovery `null` and omits the agent manual line; invalid nonempty values refuse startup. |
 | `default_language` | `en` | Offered language tag | Language offered to browsers whose `Accept-Language` matches none. |
 
 ### Org and people

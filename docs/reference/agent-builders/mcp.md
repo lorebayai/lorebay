@@ -1,8 +1,10 @@
-# MCP tool reference
+# What agents can do
 
-Generated from the server's registered MCP tool definitions via
-`dump-reference`. Do not edit by hand; run `bash ci/docs/gen-mcp.sh`
-to regenerate.
+**Applies to:** Lorebay Cloud and self-hosted.
+
+Every tool an AI agent can call over MCP when connected to Lorebay,
+with its read or write kind, required parameters, and constraints.
+This page is for people building or connecting AI tools.
 
 Total default tools: **86**.
 
@@ -16,9 +18,9 @@ per-tool tables below):
 Tools marked with a surface (such as `feed`) are enabled by default
 and gated by that `release.<surface>` server setting. Tools that list
 `idempotency_key` in their arguments accept an optional UUID so retries
-with the same key apply once. For task states, keys, and short links,
-see [Rules](rules.md); for roles, see
-[What each role may do](../../use/team/roles.md).
+with the same key apply once. For task states, keys, short links, and
+error codes, see [Exact rules, codes and errors](rules.md); for roles,
+see [What each role may do](../../use/team/roles.md).
 
 ## Tool summary
 

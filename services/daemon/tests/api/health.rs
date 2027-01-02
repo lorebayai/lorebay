@@ -573,11 +573,16 @@ fn assert_no_ready_log(output: &[u8]) {
 }
 
 #[tokio::test]
-async fn startup_refuses_missing_required_key_naming_it() {
+async fn startup_refuses_invalid_configuration_before_creating_data_directory() {
     let directory = TempDir::new().unwrap();
     let data = directory.path().join("data");
     let config = executable_config(directory.path(), &data, None).await;
     let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["docs_url"] = json!("ftp://lorebay.test/manual");
+    let output = refused_config(&config, &settings).await;
+    assert!(String::from_utf8_lossy(&output.stderr).contains("docs_url"));
+    assert!(!data.exists());
+    settings.as_object_mut().unwrap().remove("docs_url");
     settings.as_object_mut().unwrap().remove("database_url");
     let output = refused_config(&config, &settings).await;
     assert!(String::from_utf8_lossy(&output.stderr).contains("database_url"));
@@ -614,7 +619,7 @@ async fn startup_refuses_users_file_without_bootstrap_org() {
 pub(crate) async fn refused_config(config: &Path, settings: &Value) -> Output {
     fs::write(config, settings.to_string()).unwrap();
     let output = timeout(
-        TEST_TIMEOUT,
+        STARTUP_TIMEOUT,
         Command::new(env!("CARGO_BIN_EXE_lorebayd"))
             .arg("--config")
             .arg(config)

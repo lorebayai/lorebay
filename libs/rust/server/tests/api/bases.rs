@@ -504,7 +504,7 @@ fn default_discovery(bases: Value) -> Value {
             "create_org":false, "org_join_prompt":false, "limits_shown":false,
             "preview_kinds":[], "search_ranking":false
         }, "extensions":[], "commands":[{"group":"server","verb":"setup-link","surface":"server_settings"}],
-        "help_email":null, "default_language":"en",
+        "help_email":null, "docs_url":"https://docs.lorebay.ai", "default_language":"en",
         "limits":limits
     })
 }

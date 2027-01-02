@@ -5,7 +5,7 @@
       "title": "Sign-in"
     },
     {
-      "id": "agents",
+      "id": "ai-agents",
       "title": "Agents"
     },
     {
@@ -99,7 +99,7 @@
     {
       "key": "agents.writes_per_minute",
       "section": "everyday",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__WRITES_PER_MINUTE",
       "label": "Changes one agent can make a minute",
       "meaning": "Writes one agent can make in a minute before waiting.",
@@ -110,7 +110,7 @@
     {
       "key": "agents.sign_ins_per_person",
       "section": "everyday",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__SIGN_INS_PER_PERSON",
       "label": "Agent sign-ins each person can have",
       "meaning": "Live agent sign-ins allowed per person in an organization.",
@@ -121,7 +121,7 @@
     {
       "key": "agents.disconnect_unused_after",
       "section": "everyday",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__DISCONNECT_UNUSED_AFTER",
       "label": "How long an unused agent sign-in lasts",
       "meaning": "Unused agent sign-ins disconnect after this long.",
@@ -925,7 +925,7 @@
     {
       "key": "agents.advanced.flag_unused_after",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__FLAG_UNUSED_AFTER",
       "label": "When an unused agent sign-in is flagged",
       "meaning": "Age at which an unused agent sign-in is flagged (unset: half of `agents.disconnect_unused_after`).",
@@ -936,7 +936,7 @@
     {
       "key": "agents.advanced.sign_in_starts_per_hour",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__SIGN_IN_STARTS_PER_HOUR",
       "label": "New agent sign-ins each hour",
       "meaning": "New agent sign-in starts per person per fixed hour.",
@@ -947,7 +947,7 @@
     {
       "key": "agents.advanced.chats_per_sign_in",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__CHATS_PER_SIGN_IN",
       "label": "Chats one agent sign-in keeps open",
       "meaning": "Chats an agent sign-in keeps open per connection.",
@@ -958,7 +958,7 @@
     {
       "key": "agents.advanced.ended_shown_for",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__ENDED_SHOWN_FOR",
       "label": "How long an ended agent sign-in is listed",
       "meaning": "How long an ended agent sign-in remains listed with its reason (unset: `history.advanced.ended_sign_ins`).",
@@ -969,7 +969,7 @@
     {
       "key": "agents.advanced.unused_app_after",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__UNUSED_APP_AFTER",
       "label": "When a never-used app is removed",
       "meaning": "How long an OAuth app that never completed a sign-in stays registered.",
@@ -980,7 +980,7 @@
     {
       "key": "agents.advanced.use_saved_every",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__USE_SAVED_EVERY",
       "label": "How often an agent's last use is saved",
       "meaning": "Minimum interval between saves of an agent sign-in's last-used timestamp (capped at half the unused limits).",
@@ -991,7 +991,7 @@
     {
       "key": "agents.advanced.start_tasks_considered",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__START_TASKS_CONSIDERED",
       "label": "Tasks looked at when a session starts",
       "meaning": "Candidate tasks inspected when building a session-start list.",
@@ -1002,7 +1002,7 @@
     {
       "key": "agents.advanced.waiting_considered",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__WAITING_CONSIDERED",
       "label": "Requests looked at for an agent's list",
       "meaning": "Waiting requests inspected when building an agent's list.",
@@ -1013,7 +1013,7 @@
     {
       "key": "agents.advanced.checkpoint_preview",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__CHECKPOINT_PREVIEW",
       "label": "Checkpoint text an agent reads with a task",
       "meaning": "Checkpoint characters included when an agent reads a task with its outline.",
@@ -1024,7 +1024,7 @@
     {
       "key": "agents.advanced.finished_tasks_shown",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__FINISHED_TASKS_SHOWN",
       "label": "Finished tasks shown for each agent",
       "meaning": "Recent finished tasks returned per agent row.",
@@ -1035,7 +1035,7 @@
     {
       "key": "agents.advanced.feed.cards",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__FEED__CARDS",
       "label": "Feed cards an agent gets at once",
       "meaning": "Feed cards returned per `list_feed` MCP call.",
@@ -1046,7 +1046,7 @@
     {
       "key": "agents.advanced.feed.changes",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__FEED__CHANGES",
       "label": "Changes kept on each agent Feed card",
       "meaning": "Newest changes kept per card before merging in `list_feed`.",
@@ -1057,7 +1057,7 @@
     {
       "key": "agents.advanced.feed.text",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__FEED__TEXT",
       "label": "Change text an agent sees in the Feed",
       "meaning": "Characters kept per change text before ellipsis truncation in `list_feed`.",
@@ -1068,7 +1068,7 @@
     {
       "key": "agents.advanced.hook.reminder_every",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__HOOK__REMINDER_EVERY",
       "label": "How often the plugin reminds an agent to stop",
       "meaning": "Time between plugin stop reminders, delivered through discovery.",
@@ -1079,7 +1079,7 @@
     {
       "key": "agents.advanced.hook.pause_after_failure",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__HOOK__PAUSE_AFTER_FAILURE",
       "label": "Plugin pause after a failed call",
       "meaning": "Pause after a failed plugin call before trying again, delivered through discovery.",
@@ -1090,7 +1090,7 @@
     {
       "key": "agents.advanced.hook.refresh_every",
       "section": "advanced/agents",
-      "group": "agents",
+      "group": "ai-agents",
       "env": "LOREBAY__AGENTS__ADVANCED__HOOK__REFRESH_EVERY",
       "label": "How often the plugin refreshes its settings",
       "meaning": "Time between plugin discovery refreshes, delivered through discovery.",
@@ -3901,6 +3901,17 @@
       "default": "unset",
       "range": "Email address",
       "example": "help@example.com"
+    },
+    {
+      "key": "docs_url",
+      "section": "setup/bases-and-pages",
+      "group": "server-and-web",
+      "env": "LOREBAY__DOCS_URL",
+      "label": "User manual address",
+      "meaning": "User manual address returned in discovery and used by the agent introduction. Empty returns discovery `null` and omits the agent manual line; invalid nonempty values refuse startup.",
+      "default": "`https://docs.lorebay.ai`",
+      "range": "Absolute HTTP(S) URL with a host, or empty",
+      "example": "https://docs.example.com"
     },
     {
       "key": "default_language",
