@@ -3312,6 +3312,12 @@ function KnowledgeWorkspace({
           code,
           detail: error,
         });
+      } else {
+        setAttachmentUpload((previous) =>
+          previous?.phase === "sending"
+            ? { phase: "chosen", received: 0 }
+            : previous,
+        );
       }
       setEditor((active) =>
         isSameSession(active, submitted) && active ? nextSession : active,
@@ -3335,6 +3341,11 @@ function KnowledgeWorkspace({
       const current = latestEditorRef.current;
       if (!isSameSession(current, submitted)) return undefined;
       setDialog(undefined);
+      setAttachmentUpload((previous) =>
+        previous?.phase === "sending"
+          ? { phase: "chosen", received: 0 }
+          : previous,
+      );
       const removed = {
         who: settled.value.who,
         date: settled.value.date,
@@ -3356,6 +3367,11 @@ function KnowledgeWorkspace({
       const current = latestEditorRef.current;
       if (!current || !isSameSession(current, submitted)) return undefined;
       setDialog(undefined);
+      setAttachmentUpload((previous) =>
+        previous?.phase === "sending"
+          ? { phase: "chosen", received: 0 }
+          : previous,
+      );
       const nextSession = receiveConflict(
         current,
         settled.value,
@@ -3380,6 +3396,12 @@ function KnowledgeWorkspace({
         setEditor(undefined);
         setDialog(undefined);
         setAttachmentUpload(undefined);
+      } else {
+        setAttachmentUpload((previous) =>
+          previous?.phase === "sending"
+            ? { phase: "chosen", received: 0 }
+            : previous,
+        );
       }
       const backHref = submitted.creating
         ? folderHref
@@ -4948,14 +4970,28 @@ function KnowledgeWorkspace({
                   }}
                   onRetryAttachment={() => {
                     const current = latestEditorRef.current;
-                    if (!current || publishingRef.current) return;
+                    if (
+                      !current ||
+                      publishingRef.current ||
+                      current.pendingConflict ||
+                      blocked
+                    ) {
+                      return;
+                    }
                     publishingRef.current = true;
                     const received =
                       attemptRef.current?.uploaded?.received ?? 0;
                     setAttachmentUpload({ phase: "sending", received });
                     void runPublish(current)
                       .then((outcome) => {
-                        if (!outcome) return;
+                        if (!outcome) {
+                          setAttachmentUpload((previous) =>
+                            previous?.phase === "sending"
+                              ? { phase: "chosen", received: 0 }
+                              : previous,
+                          );
+                          return;
+                        }
                         if (outcome.kind === "unknown") {
                           setAttachmentUpload({
                             phase: "failed",

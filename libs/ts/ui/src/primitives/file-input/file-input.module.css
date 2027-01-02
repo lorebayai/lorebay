@@ -553,11 +553,17 @@
 }
 
 @media (pointer: coarse) {
+  .logoRow {
+    --file-upload-end-size: var(--space-target-touch);
+  }
+
   .actions > button {
     min-height: var(--space-target-touch);
   }
 
   .rowEnd {
+    --icon-button-size: var(--space-target-touch);
+
     inline-size: var(--space-target-touch);
     block-size: var(--space-target-touch);
   }

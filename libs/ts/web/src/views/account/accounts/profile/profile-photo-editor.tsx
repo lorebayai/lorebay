@@ -123,6 +123,7 @@ export function ProfilePhotoEditor({
   const [lastSubmitted, setLastSubmitted] = useState<
     { kind: "upload"; file: File } | { kind: "remove" } | undefined
   >(undefined);
+  const [selectionChanged, setSelectionChanged] = useState(false);
   const saving = save?.state === "saving";
   const isUploading = saving && lastSubmitted?.kind !== "remove";
   const message =
@@ -165,6 +166,7 @@ export function ProfilePhotoEditor({
     setCropTooLarge(false);
     setSelected(file);
     setLastSubmitted({ kind: "upload", file });
+    setSelectionChanged(false);
     setCrop(undefined);
     onSave(file);
   }
@@ -172,6 +174,7 @@ export function ProfilePhotoEditor({
   const canRetry =
     save?.state === "error" &&
     Boolean(save.retryable) &&
+    !selectionChanged &&
     (Boolean(onRetry) ||
       lastSubmitted?.kind === "upload" ||
       displayedSelected instanceof File);
@@ -257,8 +260,12 @@ export function ProfilePhotoEditor({
                     }
                   : undefined
               }
-              error={message}
-              onValueChange={setSelected}
+              error={selectionChanged ? undefined : message}
+              onValueChange={(next) => {
+                setSelected(next);
+                setLastSubmitted(undefined);
+                setSelectionChanged(true);
+              }}
               renderAdjust={(preview) => (
                 <Button
                   ref={adjust}
@@ -292,6 +299,7 @@ export function ProfilePhotoEditor({
                 variant="secondary"
                 disabled={saving}
                 onClick={() => {
+                  setSelectionChanged(false);
                   setLastSubmitted({ kind: "remove" });
                   onSave(null);
                 }}
