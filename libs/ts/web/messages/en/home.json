@@ -307,6 +307,7 @@
     "cantShow": "This widget can’t be shown.",
     "cantView": "You can’t view this widget.",
     "currentGoalsIn": "Current goals in {space}",
+    "storageIn": "Storage in {space}",
     "leftSpace": "You left <spaceMark>{space}</spaceMark>",
     "leftThisSpace": "You left this space",
     "remove": "Remove",

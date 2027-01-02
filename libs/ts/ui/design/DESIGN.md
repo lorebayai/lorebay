@@ -1690,9 +1690,10 @@ here.
   the limit); show the update age for stale readings.
 - **Storage.** One card of the common size showing the marked storage bar,
   free space and, when it is nearly full, one line. The full breakdown,
-  12-week projection, table and Trim older versions action are in what it
-  opens. With no limit, show the space's amount alone; show the dashed track at
-  zero.
+  12-week projection and table are in what it opens. Where trimming is offered,
+  leads see Trim older versions at every size, including the opened card.
+  In archived spaces, only Owners see it. With no limit, show the space's amount
+  alone; show the dashed track at zero.
 - **GoalStatus.** Goal rows put the state and checked fraction beside one
   progress bar. Repeating goals show the last eight periods in the history.
   List space counts from off track, to at risk, to on track.
@@ -3285,6 +3286,7 @@ components:
   storage-bar-story: {width: 280px}
   storage-bar-story-narrow: {width: 310px}
   storage-bar-story-phone: {width: 358px}
+  storage-trim-amount: {typography: "600 4rem/1.05 var(--font-fraunces)"}
   stat-figure-pair: {width: 132px}
   spend-figure-value: {typography: "500 0.875rem/1.2 var(--font-ibm-plex-mono)"}
   spend-figure-popover: {width: 288px}

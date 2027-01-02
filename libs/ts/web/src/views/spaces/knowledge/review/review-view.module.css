@@ -45,6 +45,30 @@
   border-inline-end: 1px solid var(--color-outline-subtle);
 }
 
+.sheet[data-single] {
+  min-block-size: 0;
+}
+
+.page:not([data-phone]) .sheet[data-single]:has(> .queue) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+}
+
+.page:not([data-phone]) .sheet[data-single]:has(> .queue) > :first-child {
+  grid-row: 1 / -1;
+}
+
+.sheet[data-single] > .queue {
+  padding-inline: var(--space-md);
+  border-inline-end: 0;
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+
+.sheet[data-single] .note {
+  padding: var(--space-xs) var(--space-md);
+}
+
 @media (width >= 1600px) {
   .queue {
     flex-basis: 320px;

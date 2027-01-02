@@ -590,6 +590,8 @@ function KnowledgeReview({
   const bare = empty && !alsoCount && !hiddenRules;
   // Notes alone don't earn a column; they follow the pane.
   const noQueue = erasedOnly || !rows.length;
+  const singlePane =
+    noQueue || (rows.length === 1 && current?.condition === "decided");
   const notes = (
     <>
       {!also.length && otherWaits.length > 0 && (
@@ -784,7 +786,7 @@ function KnowledgeReview({
           {!bare && list}
         </>
       ) : (
-        <div className={css.sheet}>
+        <div className={css.sheet} data-single={singlePane || undefined}>
           {!phone && (
             <Spine
               folder={{
@@ -797,7 +799,12 @@ function KnowledgeReview({
             />
           )}
           {!noQueue && list}
-          {pane && <div className={css.pane}>{pane}</div>}
+          {pane && (
+            <div className={css.pane}>
+              {pane}
+              {noQueue && notes}
+            </div>
+          )}
         </div>
       )}
     </article>

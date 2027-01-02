@@ -323,6 +323,8 @@ enum TrimPlan {
     LeadAccountId,
     LeadPersonId,
     More,
+    Newest,
+    Protected,
     SpaceId,
     State,
     Table,
@@ -367,6 +369,13 @@ async fn create_trim_tables(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     manager.create_table(trim_plan_version()).await?;
     manager.create_table(trim_run()).await?;
     manager
+        .create_index(super::index(
+            "trim_run_tenant_id_space_id_started_at_idx",
+            TrimRun::Table,
+            [TrimRun::TenantId, TrimRun::SpaceId, TrimRun::StartedAt],
+        ))
+        .await?;
+    manager
         .create_index(
             Index::create()
                 .name("trim_plan_unstarted_key")
@@ -404,6 +413,8 @@ fn trim_plan() -> TableCreateStatement {
         .col(text(State))
         .col(big_integer(Count))
         .col(big_integer(Bytes))
+        .col(big_integer(Newest).default(0))
+        .col(big_integer(Protected).default(0))
         .col(boolean(More))
         .col(timestamp_with_time_zone(CreatedAt))
         .col(timestamp_with_time_zone(ExpiresAt))
@@ -417,6 +428,8 @@ fn trim_plan() -> TableCreateStatement {
             Expr::col(Count).between(0, 100_000),
         ))
         .check(("trim_plan_bytes_check", Expr::col(Bytes).gte(0)))
+        .check(("trim_plan_newest_check", Expr::col(Newest).gte(0)))
+        .check(("trim_plan_protected_check", Expr::col(Protected).gte(0)))
         .foreign_key(&mut composite_fk(
             "trim_plan_space_fkey",
             Table,

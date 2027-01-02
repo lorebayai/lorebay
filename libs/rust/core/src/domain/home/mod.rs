@@ -12,8 +12,8 @@ use crate::{
     messages,
 };
 
-pub(super) use kinds::offers;
 pub use kinds::{HomeFilters, WidgetKindEntry, WidgetKinds};
+pub(super) use kinds::{WidgetLocation, offers};
 pub use purge::home_purge_functions;
 pub use read::get_home_layout;
 pub use templates::{HomeTemplate, TemplateWidget};

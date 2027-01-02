@@ -15,11 +15,50 @@ import {
   type WidgetContentProps,
 } from "../widget-content";
 import type { StorageUsage } from "./storage";
+import { StorageTrimAction, type StorageTrimControls } from "./trim";
 
 type Props = Pick<WidgetContentProps, "size" | "phone" | "preview"> & {
   usage?: StorageUsage;
   parts?: readonly StoragePart[];
+  trim?: StorageTrimControls;
 };
+
+export function storageParts(
+  t: Translate,
+  amounts: {
+    current: number;
+    older: number;
+    evidence: number;
+    other?: number;
+  },
+): StoragePart[] {
+  return [
+    {
+      id: "current",
+      gb: amounts.current,
+      label: t("ui.fileWidgets.storage.trim.current"),
+    },
+    {
+      id: "versions",
+      gb: amounts.older,
+      label: t("ui.fileWidgets.storage.trim.olderPart"),
+    },
+    {
+      id: "evidence",
+      gb: amounts.evidence,
+      label: t("ui.fileWidgets.storage.trim.evidence"),
+    },
+    ...(amounts.other === undefined
+      ? []
+      : [
+          {
+            id: "other",
+            gb: amounts.other,
+            label: t("ui.fileWidgets.storage.trim.other"),
+          },
+        ]),
+  ];
+}
 
 /** Keeps the largest parts, and other spaces last, and sums the rest, so the rows still add up. */
 function largestParts(
@@ -44,7 +83,14 @@ function largestParts(
   ];
 }
 
-export function HomeStorage({ usage, parts, size, phone, preview }: Props) {
+export function HomeStorage({
+  usage,
+  parts,
+  size,
+  phone,
+  preview,
+  trim,
+}: Props) {
   const t = useTranslations();
   const locale = useLocale();
   if (!usage)
@@ -79,6 +125,7 @@ export function HomeStorage({ usage, parts, size, phone, preview }: Props) {
           }))}
         />
       )}
+      {!preview && trim && <StorageTrimAction {...trim} phone={phone} />}
     </>
   );
 }

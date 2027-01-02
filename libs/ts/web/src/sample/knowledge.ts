@@ -1677,6 +1677,7 @@ export const reviewOptions = {
   "review-contributor": "Review · Contributor",
   "review-others-rule": "Review · another’s Rule change",
   "review-decided": "Review · decided elsewhere",
+  "review-decided-single": "Review · decided with one change waiting",
   "review-withdrawn": "Withdrawn batch with a recorded decline",
   "review-mixed": "Review · partly stale, one declined",
   "review-taken-back": "Review · one approval taken back",
@@ -1810,6 +1811,14 @@ export function initialDecisions(state: string): Record<string, Decision> {
 }
 
 export function reviewFixture(state: string) {
+  if (state === "review-decided-single")
+    return {
+      queue: [decided, newEntry],
+      initial: decided.id,
+      others: [],
+      hiddenRules: 0,
+      opening: { viewed: [] },
+    };
   const alone = proposalStates[state];
   if (alone)
     return {

@@ -22,13 +22,6 @@
   text-wrap: pretty;
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs) 10px;
-}
-
 .frame[data-size="phone"] .actions > * {
   inline-size: 100%;
 }

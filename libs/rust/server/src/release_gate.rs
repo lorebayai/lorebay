@@ -116,7 +116,10 @@ async fn check_trim(State(state): State<AppState>, request: Request, next: Next)
     if request
         .extensions()
         .get::<MatchedPath>()
-        .is_some_and(|path| path.as_str().ends_with("/files/versions"))
+        .is_some_and(|path| {
+            path.as_str().ends_with("/files/versions")
+                || path.as_str().ends_with("/files/versions/trim")
+        })
     {
         return check(
             State((state, TRIM_SURFACE, Some(WEB_API_SURFACE))),

@@ -208,6 +208,7 @@ use crate::{
     files::tasks,
     files::delete::delete,
     files::trim::trim,
+    files::trim::status,
     files::link,
     files::start,
     files::upload,

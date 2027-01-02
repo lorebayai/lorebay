@@ -3,14 +3,16 @@ import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
+import { readKnowledge } from "../../api/knowledge";
 import {
   getNamespacePersonRequest,
   getPersonRequest,
+  inboxKnowledgeProposals,
 } from "../../api/requests";
 import { listSpaceGoals } from "../../api/objects";
 import { getTaskRequest, readTask } from "../../api/tasks";
-import { isReleased } from "../../capabilities";
-import { readReleasedSurfaces } from "../../server/discovery";
+import { emailOffered, isReleased } from "../../capabilities";
+import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
@@ -19,6 +21,7 @@ import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { getViewer } from "../../server/session";
 import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
+import { withdrawnBatchDecisions } from "../../views/spaces/requests/knowledge-batch-receipt";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { Messages, withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
@@ -198,6 +201,19 @@ async function readTaskPage(
   const knowledgeProposal =
     focusedRaw != null && isKnowledgeProposal(focusedRaw);
   const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
+  const proposalErasure =
+    focusedRaw && knowledgeProposal && page.space.role === "owner" && viewer
+      ? await readTaskProposalErasure(
+          page,
+          focusedRaw.proposals,
+          viewer.userId,
+          Object.fromEntries(
+            (withdrawnBatchDecisions(t, focusedRaw) ?? []).map(
+              ({ id, words }) => [id, words],
+            ),
+          ),
+        )
+      : undefined;
   const knowledge =
     focusedRaw && knowledgeProposal && focusedRaw.status === "pending"
       ? await readKnowledgeBatch(
@@ -318,6 +334,7 @@ async function readTaskPage(
     reviewRequest,
     staleResult,
     focusedRequest,
+    proposalErasure,
     verdictNotMe,
     filingGoals,
     offerPeople,
@@ -378,6 +395,7 @@ export async function TaskRoute({
     reviewRequest,
     staleResult,
     focusedRequest,
+    proposalErasure,
     verdictNotMe,
     filingGoals,
     offerPeople,
@@ -416,6 +434,7 @@ export async function TaskRoute({
         reviewRequest={reviewRequest}
         staleResult={staleResult}
         focusedRequest={focusedRequest}
+        proposalErasure={proposalErasure}
         verdictNotMe={verdictNotMe}
         filingGoals={filingGoals}
         offerPeople={offerPeople}
@@ -443,6 +462,45 @@ export async function TaskRoute({
   );
 }
 
+async function readTaskProposalErasure(
+  page: Awaited<ReturnType<typeof readSpacePage>>,
+  rows: readonly unknown[],
+  reader: string,
+  labels: Readonly<Record<string, string>>,
+) {
+  const proposals = inboxKnowledgeProposals
+    .safeParse(rows)
+    .data?.filter(({ status, erased }) => status !== "pending" && !erased);
+  if (!proposals?.length) return;
+  const target = { namespace: page.namespace.id, space: page.space.id };
+  const targets = await Promise.all(
+    proposals.map(async (proposal) => {
+      if (proposal.action === "create")
+        return [proposal.id, proposal.proposed_title] as const;
+      try {
+        const entry = await call(readKnowledge, {
+          ...target,
+          entry: proposal.target.id,
+        });
+        return entry.name ? ([proposal.id, entry.name] as const) : undefined;
+      } catch (error) {
+        if (error instanceof WebApiError && error.status !== 401)
+          return undefined;
+        throw error;
+      }
+    }),
+  );
+  return {
+    ...target,
+    reader,
+    labels,
+    names: Object.fromEntries(
+      targets.flatMap((entry) => (entry ? [entry] : [])),
+    ),
+    emailOffered: emailOffered((await readDiscovery()).capabilities),
+  };
+}
+
 export default withAreas(
   [
     "comments",
@@ -450,6 +508,7 @@ export default withAreas(
     "ui.diffView",
     "ui.files",
     "web.knowledge",
+    "web.knowledgeErase",
     "ui.knowledgeParts",
     "web.focusedRequest",
     "web.requestReview",

@@ -69,6 +69,10 @@ import {
 import { FocusedRequestClient } from "./focused-request-client";
 import type { FocusedRequestModel } from "./request-projection";
 import {
+  TaskProposalErase,
+  type TaskProposalErasure,
+} from "./task-proposal-erase";
+import {
   canActInSpace,
   canCancelTask,
   canFileTask,
@@ -139,6 +143,7 @@ export function TaskClient({
   reviewRequest: readReviewRequest,
   staleResult,
   focusedRequest,
+  proposalErasure,
   verdictNotMe,
   filingGoals = [],
   offerPeople,
@@ -158,6 +163,7 @@ export function TaskClient({
   reviewRequest?: TaskRequestDetail;
   staleResult?: ComponentProps<typeof StaleResultNotice>;
   focusedRequest?: FocusedRequestModel;
+  proposalErasure?: TaskProposalErasure;
   verdictNotMe?: { requestId: string; decisionId: string };
   filingGoals?: readonly TaskGoalOption[];
   offerPeople?: readonly OfferPerson[];
@@ -1109,6 +1115,26 @@ export function TaskClient({
         key={focusedRequest?.id}
         variant="drawer"
         model={focusedRequest}
+        erasableProposals={
+          proposalErasure &&
+          Object.fromEntries(
+            Object.keys(proposalErasure.names).map((id) => [
+              id,
+              {
+                label: proposalErasure.labels[id],
+                render: (onErased: () => void) => (
+                  <TaskProposalErase
+                    key={id}
+                    scope={proposalErasure}
+                    proposal={id}
+                    phone={phone}
+                    onErased={onErased}
+                  />
+                ),
+              },
+            ]),
+          )
+        }
         closed={space.closed}
         navigation={navigation}
         phone={phone}

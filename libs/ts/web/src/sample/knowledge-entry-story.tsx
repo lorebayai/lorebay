@@ -705,6 +705,7 @@ function KnowledgeRecordStory({
   handoff,
   entryId,
   entryNotice,
+  initialVersion,
   linkedLibrary: suppliedLibrary,
   routedFiles,
 }: {
@@ -713,6 +714,7 @@ function KnowledgeRecordStory({
   phone?: boolean;
   entryId?: string;
   entryNotice?: React.ReactNode;
+  initialVersion?: number;
   linkedLibrary?: LinkedKnowledgeLibrary;
   routedFiles?: AttachmentFileSession;
   handoff?: {
@@ -788,7 +790,6 @@ function KnowledgeRecordStory({
     );
   const viewer = access.role === "Viewer";
   const contributor = access.role === "Contributor";
-  const admin = access.role === "Admin";
   const writable = contentWritable(access) && edge !== "busy";
   const canEdit = !viewer;
   const hasEraseAuthority = access.role === "Owner";
@@ -897,19 +898,21 @@ function KnowledgeRecordStory({
   }
   const [selected, setSelected] = useState(
     () =>
+      initialVersion ??
       (state === "erase-version" ||
       state === "reversing-proposal" ||
       state === "history-earlier"
         ? savedVersions[1]
         : savedVersions[0]
-      )?.n ?? 1,
+      )?.n ??
+      1,
   );
   const [mode, setMode] = useState(
     handoff && (!writable || !spaceLead(access))
       ? "read"
       : editorStates.has(state)
         ? "edit"
-        : historyStates.has(state)
+        : historyStates.has(state) && !(phone && state === "erase-version")
           ? "history"
           : [
                 "review-rule",
@@ -2155,10 +2158,6 @@ function KnowledgeRecordStory({
     }
     if (action === "/erase" && canErase) {
       setDialog("erase");
-      return;
-    }
-    if (action === "/erase-rights" && admin) {
-      setReceipt("Only a space Owner can erase Knowledge for good.");
       return;
     }
     const opened = currentEntry.attachments?.find(

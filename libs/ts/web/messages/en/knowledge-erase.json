@@ -1,0 +1,11 @@
+{
+  "eraseProposalDescription": "{brand} erases the proposal’s text, rationale, revisions, comments, replies, and pins. Its decision record stays.",
+  "eraseTitle": "Erase for good?",
+  "eraseVerb": "Erase for good",
+  "typeToConfirm": "Type <value>{name}</value> to confirm",
+  "mismatchMessage": "Enter the entry’s name as shown.",
+  "keepProposal": "Keep proposal",
+  "eraseForGoodAction": "Erase for good…",
+  "recallProposal": "{email, select, yes {What agents hold in their tools and email {brand} already sent can’t be recalled.} other {What agents hold in their tools can’t be recalled.}}",
+  "changed": "What this erases changed. Review the new details and confirm again."
+}

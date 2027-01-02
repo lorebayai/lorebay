@@ -125,6 +125,7 @@ const unscoped: readonly string[] = [
   "start",
   "pinned",
   "spend",
+  "storage",
 ];
 export const takesSpaces = (kind: string) => !unscoped.includes(kind);
 

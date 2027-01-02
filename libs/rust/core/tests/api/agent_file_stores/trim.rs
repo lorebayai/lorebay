@@ -6,8 +6,8 @@ use lorebay_core::{
     GoalVerdict, LibraryState, NewFinding, PageOptions, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, PursuitTarget, Settings, SpaceRole, TRIM_SURFACE, TrimPlan, TrimRun,
     WriteOperation, add_finding, add_pin, ask_control_operation, claim_file_trim,
-    delete_file_version, list_person_requests, plan_file_trim, pursue_goal, read_space_file_detail,
-    set_goal, start_file_trim, step_file_trim,
+    delete_file_version, list_person_requests, plan_file_trim, pursue_goal, read_file_trim,
+    read_space, read_space_file_detail, set_goal, start_file_trim, step_file_trim,
 };
 use lorebay_http::PageSizes;
 use sea_orm::DbBackend;
@@ -18,8 +18,10 @@ use uuid::Uuid;
 use super::support::StoreFixture;
 use crate::goals::input as goal_input;
 use crate::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, browser, change_space_member_role, with_blob_stores,
+    Fixture, Gates, Pause, Records, SPACE, archive_space_confirmed, browser,
+    change_space_member_role, with_blob_stores,
 };
+use crate::isolation::other_tenant;
 use crate::person_requests::control_changes::approve_as_read;
 use crate::task_claims::StepClock;
 
@@ -66,6 +68,13 @@ async fn start(
         .await
 }
 
+async fn run_status(state: &LibraryState, reader: &Caller) -> Result<TrimRun, AgentFileError> {
+    read_file_trim(state, reader, SPACE)
+        .await?
+        .run
+        .ok_or(AgentFileError::NotFound)
+}
+
 async fn version(state: &LibraryState, caller: &Caller, file: &str, number: i64) -> FileDetailBody {
     read_space_file_detail(state, caller, FileAt { space: SPACE, file }, Some(number))
         .await
@@ -110,6 +119,95 @@ async fn evidence(state: &LibraryState, f: &Fixture, file: &str) {
 }
 
 #[tokio::test]
+async fn trim_preview_counts_kept_versions_when_capped() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let mut settings = Settings::default();
+        settings.files.trim.candidates = 1;
+        let state = state(
+            f,
+            Gates {
+                core: Some(settings),
+                ..Default::default()
+            },
+        );
+        let caller = lead(f);
+        let held = versions(store, "pinned.bin", 2).await;
+        versions(store, "draft.bin", 3).await;
+        state
+            .run_write(async |write| {
+                add_pin(write, &caller, SPACE, (&held.key, Some(1)), None).await
+            })
+            .await
+            .unwrap();
+        let preview = state
+            .run_write(async |write| plan_file_trim(write, &caller, SPACE, "").await)
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                preview.versions,
+                preview.newest,
+                preview.protected,
+                preview.more
+            ),
+            (1, 2, 1, true)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn trim_status_refuses_other_orgs_and_non_leads() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let state = state(f, Gates::default());
+        let space = read_space(&state, &f.person, SPACE).await.unwrap();
+        let outsider = other_tenant(f).await;
+        let error = read_file_trim(&state, &outsider, &space.id)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "space.not_found");
+        let (member, _) = super::member(f, "contributor", &[SPACE]).await;
+        assert!(matches!(
+            read_file_trim(&state, &member, &space.id).await,
+            Err(AgentFileError::TrimRoleRequired { .. })
+        ));
+        assert!(
+            read_file_trim(&state, &f.person, &space.id)
+                .await
+                .unwrap()
+                .run
+                .is_none()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn trim_status_in_archived_spaces_is_owner_only() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let state = state(f, Gates::default());
+        let (admin, _) = super::member(f, "admin", &[SPACE]).await;
+        change_space_member_role(&state, &f.person, SPACE, "admin", SpaceRole::Admin)
+            .await
+            .unwrap();
+        assert!(read_file_trim(&state, &admin, SPACE).await.is_ok());
+        archive_space_confirmed(&state, &f.person, SPACE)
+            .await
+            .unwrap();
+        let error = read_file_trim(&state, &admin, SPACE).await.unwrap_err();
+        assert_eq!(error.code(), "space.archived");
+        assert!(read_file_trim(&state, &f.person, SPACE).await.is_ok());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn trim_keeps_version_held_after_plan() {
     with_blob_stores(async |store| {
         let f = &store.fixture;
@@ -151,6 +249,8 @@ async fn trim_keeps_version_held_after_plan() {
             .unwrap();
         let later = versions(store, "later.bin", 2).await;
         let run = start(&state, &caller, &plan).await.unwrap();
+        let shown = run_status(&state, &caller).await.unwrap();
+        assert_eq!((shown.id, shown.state.as_str()), (run.id, "done"));
         assert_eq!(
             (run.versions_deleted, run.versions_kept, run.state.as_str()),
             (1, 3, "done")
@@ -234,6 +334,8 @@ async fn trim_stops_on_refused_step() {
         let file = versions(store, "draft.bin", 4).await;
         let plan = plan(&state, &caller).await;
         let started = start(&state, &caller, &plan).await.unwrap();
+        let shown = run_status(&state, &f.person).await.unwrap();
+        assert_eq!((shown.id, shown.state.as_str()), (started.id, "running"));
         assert_eq!(
             (started.state.as_str(), started.versions_deleted),
             ("running", 1)
@@ -252,7 +354,7 @@ async fn trim_stops_on_refused_step() {
         change_space_member_role(&f.state, &f.person, SPACE, "lead", SpaceRole::Admin)
             .await
             .unwrap();
-        let stopped = start(&state, &caller, &plan).await.unwrap();
+        let stopped = run_status(&state, &f.person).await.unwrap();
         assert_eq!(stopped.state, "stopped");
         assert_eq!(
             stopped.stop_code.as_deref(),

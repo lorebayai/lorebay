@@ -18,13 +18,22 @@ const query = z.strictObject({
   namespace: liveSlug,
   source: z.enum(homeSourceNames),
   goals: z.literal("all").optional(),
+  spaces: z
+    .string()
+    .transform((value) => value.split(","))
+    .pipe(z.array(z.uuid()))
+    .optional(),
 });
 
 export function GET(request: Request) {
   return browserRead(
     request,
     query,
-    async ({ namespace, source, goals }, userId, { discovery, released }) => {
+    async (
+      { namespace, source, goals, spaces },
+      userId,
+      { discovery, released },
+    ) => {
       try {
         // The part's own surface has to be released too, and the person's mode has to show Home.
         const served = Object.values(homeWidgets).some(
@@ -52,6 +61,7 @@ export function GET(request: Request) {
           t,
           locale,
           allGoals: goals === "all",
+          storageSpaces: spaces && new Set(spaces),
         });
         return await readHomeSource(source, context);
       } catch (error) {

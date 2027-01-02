@@ -25,7 +25,7 @@ defaults to `<web>/api`, so `/v1/openapi.json` is served at
 `POST /v1/me/sessions` and `/openapi.json`) are mounted directly at
 the Internal listener root.
 
-Default endpoints enabled in `lorebayd`: **289** (238 public, 51 internal).
+Default endpoints enabled in `lorebayd`: **290** (239 public, 51 internal).
 Conditional endpoints (disabled by default): **1** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
@@ -42,7 +42,7 @@ called out in Notes. Errors return `application/problem+json`.
 - [Namespaces and spaces](#namespaces-and-spaces) (45)
 - [Goals](#goals) (37)
 - [Tasks](#tasks) (25)
-- [Files and previews](#files-and-previews) (19)
+- [Files and previews](#files-and-previews) (20)
 - [Knowledge](#knowledge) (25)
 - [Personal context](#personal-context) (7)
 - [Requests](#requests) (21)
@@ -276,6 +276,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/storage` | `get_file_storage` | Bearer | Public | 200, 401, 402, 403, 404, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/tasks` | `list_space_file_tasks` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/files/versions` | `trim_file_versions` | Bearer | Public | 200, 202, 403, 404, 409, 422, 501 | — |
+| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/versions/trim` | `read_file_trim` | Bearer | Public | 200, 401, 403, 404, 409, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}` | `get_space_file` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 500, 501, 503 | — |
 | `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}` | `remove_file` | Bearer | Public | 200, 400, 401, 403, 404, 409, 422, 500 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/compare` | `get_file_compare` | Bearer | Public | 200, 400, 401, 403, 404, 422, 500, 503 | — |

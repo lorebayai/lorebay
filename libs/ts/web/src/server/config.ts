@@ -180,6 +180,11 @@ const environment = z.object({
     300_000,
     defaultWebSettings.live.previewRenewMs,
   ),
+  WEB__LIVE__TRIM_POLL: duration(
+    1_000,
+    300_000,
+    defaultWebSettings.live.trimPollMs,
+  ),
   WEB__LIVE__CLOCK: duration(1_000, 3_600_000, defaultWebSettings.live.clockMs),
   WEB__FORMS__SEARCH_DELAY: duration(
     1,
@@ -371,6 +376,7 @@ function buildConfig(values: z.output<typeof environment>): Config {
       recheckMs: values.WEB__LIVE__RECHECK,
       sessionCheckMs: values.WEB__LIVE__SESSION_CHECK,
       previewRenewMs: values.WEB__LIVE__PREVIEW_RENEW,
+      trimPollMs: values.WEB__LIVE__TRIM_POLL,
       clockMs: values.WEB__LIVE__CLOCK,
     }),
     forms: Object.freeze({

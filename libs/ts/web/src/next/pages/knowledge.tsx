@@ -523,6 +523,7 @@ export default withAreas(
     "ui.knowledgeParts",
     "web.knowledgeReview",
     "web.library",
+    "web.knowledgeErase",
     "ui.markdownEditor",
     "requests",
     "spaces",

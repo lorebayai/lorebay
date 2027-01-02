@@ -16,7 +16,6 @@ import {
   type WidgetFrameSeeAll,
   type WidgetFrameState,
 } from "../../../patterns/widget-frame";
-import { Button } from "../../../primitives/button";
 import { cx } from "../../../styles/cx";
 import {
   StorageBar,
@@ -27,6 +26,7 @@ import {
   type StoragePart,
 } from "../../files/storage-bar";
 import styles from "./storage.module.css";
+import { StorageTrimAction, type StorageTrimStatus } from "./trim";
 
 const isolate = (text: string) => `\u2068${text}\u2069`;
 
@@ -93,6 +93,7 @@ export type StorageProps = Omit<
   /** The saved result scope is independent of the frame's scope controls. */
   scopeIds?: readonly string[];
   onTrimOlderVersions?: () => void;
+  trimStatus?: StorageTrimStatus;
   /** Nothing stored can be trimmed. */
   trimDisabled?: boolean;
   /** Drawn only with a limit. */
@@ -243,6 +244,7 @@ export function Storage({
   spaceId,
   scopeIds,
   onTrimOlderVersions,
+  trimStatus,
   trimDisabled,
   limitLineEnd,
   footer,
@@ -319,16 +321,12 @@ export function Storage({
         <p className={styles.consequence}>{storageLimitConsequence(t)}</p>
       )}
       {onTrimOlderVersions && (
-        <div className={styles.actions}>
-          <Button
-            size={size === "phone" ? "touch" : "sm"}
-            variant="secondary"
-            disabled={trimDisabled}
-            onClick={onTrimOlderVersions}
-          >
-            {t("ui.fileWidgets.storage.trimOlderVersions")}
-          </Button>
-        </div>
+        <StorageTrimAction
+          phone={size === "phone"}
+          disabled={trimDisabled}
+          onOpen={onTrimOlderVersions}
+          status={trimStatus}
+        />
       )}
     </div>
   );

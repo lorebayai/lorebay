@@ -12,6 +12,8 @@ export interface Endpoint<In extends z.ZodType, Out extends z.ZodType> {
   readonly accept?: string;
   /** Sends a POST or DELETE input as query parameters; otherwise sends a JSON body. */
   readonly queryInput?: true;
+  /** Fixed query parameters sent alongside the input. */
+  readonly query?: Readonly<Record<string, string>>;
   /** Omits the idempotency key for an operation whose server does not accept one. */
   readonly noIdempotencyKey?: true;
 }

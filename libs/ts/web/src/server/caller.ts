@@ -198,6 +198,8 @@ function addressAndBody(
     invalidInput();
   }
 
+  for (const [name, value] of Object.entries(endpoint.query ?? {}))
+    url.searchParams.set(name, value);
   const queried =
     endpoint.method === "GET" ||
     ((endpoint.method === "DELETE" || endpoint.method === "POST") &&

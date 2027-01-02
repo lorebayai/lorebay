@@ -4,6 +4,7 @@ import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { useRef, useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
+import { shownStorage, TrimOlderVersionsDialog } from "@lorebay/ui/storage";
 import { world } from "@lorebay/ui/story-data";
 import { sampleNavigation, sharedFrame } from "../../../sample/frame";
 import { contributors, sampleHomeData } from "../../../sample/home";
@@ -985,6 +986,81 @@ function StorageLayoutStory() {
     />
   );
 }
+
+function HomeStorageTrimStory({ phone }: { phone?: boolean }) {
+  const [open, setOpen] = useState(true);
+  const space = requiredFixture(
+    homeData.spaces.find(({ id }) => id === "crew"),
+    "Crew launch space",
+  );
+  const data = homeProps();
+  const storage = homeData.widgets.storage;
+  const { usage, parts } = shownStorage(
+    storage?.usage,
+    storage?.breakdowns?.find(({ spaceIds }) => spaceIds[0] === space.id),
+  );
+  return (
+    <HomePageView
+      {...data}
+      phone={phone}
+      layout={{
+        ...homeData.layout,
+        items: [{ ...widget("storage", "M"), subjectSpaceId: space.id }],
+      }}
+      queue={{ requests: [] }}
+      widgets={{
+        ...data.widgets,
+        storage: {
+          ...storage,
+          spaces: [
+            {
+              id: space.id,
+              name: space.name,
+              usage: usage ?? world.storage,
+              parts: parts ?? [],
+              trim: {
+                onOpen: () => {
+                  setOpen(true);
+                },
+              },
+            },
+          ],
+        },
+      }}
+      trimDialog={
+        open && (
+          <TrimOlderVersionsDialog
+            phone={phone}
+            preview={{
+              gb: 1.4,
+              versions: 84,
+              newest: 37,
+              protected: 3,
+              more: false,
+            }}
+            onConfirm={() => {
+              setOpen(false);
+            }}
+            onClose={() => {
+              setOpen(false);
+            }}
+          />
+        )
+      }
+    />
+  );
+}
+
+export const StorageTrim: Story = {
+  ...story("lead", false, "Trim older versions on Home"),
+  render: ({ phone }) => <HomeStorageTrimStory phone={phone} />,
+};
+
+export const StorageTrimPhone: Story = {
+  ...StorageTrim,
+  ...story("lead", true, "Trim older versions on Home on a phone"),
+  render: StorageTrim.render,
+};
 
 export const StorageByGoal: Story = {
   ...story("lead", false, "Storage split by goal"),

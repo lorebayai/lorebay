@@ -2838,7 +2838,7 @@ function KnowledgeWorkspace({
           openProposalErase(proposalUuid, eraseTargetName, proposal.id);
         }}
       >
-        {t("web.library.client.eraseForGoodAction")}
+        {t("web.knowledgeErase.eraseForGoodAction")}
       </Button>
     );
   }
@@ -2865,7 +2865,7 @@ function KnowledgeWorkspace({
           openProposalErase(proposalUuid, eraseTargetName, ownerId);
         }}
       >
-        {t("web.library.client.eraseForGoodAction")}
+        {t("web.knowledgeErase.eraseForGoodAction")}
       </Button>
     );
   }

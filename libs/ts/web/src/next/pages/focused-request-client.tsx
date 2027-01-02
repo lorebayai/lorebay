@@ -161,6 +161,7 @@ export function FocusedRequestClient({
   onClose,
   finalFocus,
   inboxPaneDetails,
+  erasableProposals,
 }: {
   variant: "page" | "drawer";
   model: FocusedRequestModel | undefined;
@@ -173,6 +174,12 @@ export function FocusedRequestClient({
   onClose?: () => void;
   finalFocus?: string;
   inboxPaneDetails?: ReactNode;
+  erasableProposals?: Readonly<
+    Record<
+      string,
+      { label?: string; render: (onErased: () => void) => ReactNode }
+    >
+  >;
 }) {
   const t = useTranslations();
   const fmt = useFormats();
@@ -375,6 +382,13 @@ export function FocusedRequestClient({
       });
     });
   }, [onClose, pathname, router]);
+  const eraseProposal =
+    erasableProposals &&
+    ((id: string) =>
+      erasableProposals[id]?.render(() => {
+        closeDrawer();
+        refresh();
+      }));
 
   if (!model) {
     if (!failure) return null;
@@ -800,6 +814,18 @@ export function FocusedRequestClient({
     currentModel.status,
     settled,
   );
+  const shownProposals = new Set(
+    outcome?.knowledgeDecisions?.map(({ id }) => id) ??
+      (request.review?.kind === "knowledge"
+        ? request.review.proposals.map(({ id }) => id)
+        : []),
+  );
+  const otherEraseActions = Object.entries(erasableProposals ?? {}).flatMap(
+    ([id, { label }]) =>
+      shownProposals.has(id)
+        ? []
+        : [{ id, label, action: eraseProposal?.(id) }],
+  );
   const knowledgeReview: KnowledgeReviewActions | undefined =
     !closed && currentModel.status === "pending"
       ? {
@@ -931,6 +957,8 @@ export function FocusedRequestClient({
       onClose={variant === "drawer" ? closeDrawer : undefined}
       request={request}
       knowledgeReview={knowledgeReview}
+      eraseProposal={eraseProposal}
+      otherEraseActions={otherEraseActions}
       proposalNotMe={proposalNotMe.control}
       actor={currentModel.actor}
       space={currentModel.space}

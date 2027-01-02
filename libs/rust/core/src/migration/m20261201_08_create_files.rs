@@ -104,6 +104,10 @@ async fn create_version_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr
             vec![Version::SpaceId, Version::Id],
         ),
         (
+            "space_agent_file_version_tenant_id_space_id_id_idx",
+            vec![Version::TenantId, Version::SpaceId, Version::Id],
+        ),
+        (
             "space_agent_file_version_completed_at_id_idx",
             vec![Version::CompletedAt, Version::Id],
         ),

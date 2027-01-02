@@ -116,11 +116,12 @@ async function readPage(address: string) {
     t: await getTranslations(),
     locale: await getLocale(),
   });
-  const mode = spaces.length
-    ? ("ready" as const)
-    : namespace.kind === "personal"
-      ? ("personal" as const)
-      : ("no-space" as const);
+  const mode =
+    spaces.length || archived.length
+      ? ("ready" as const)
+      : namespace.kind === "personal"
+        ? ("personal" as const)
+        : ("no-space" as const);
   const inboxUpdates =
     mode === "personal" &&
     !isReleased("personal_spaces", frame.released) &&
@@ -181,6 +182,7 @@ async function readPage(address: string) {
     namespace: {
       id: namespace.id,
       slug: namespace.slug,
+      personId: namespace.person_id,
       permissions: [...namespace.permissions],
     },
     firstName: personFirstName(frame.viewer.name),
@@ -247,6 +249,8 @@ export default withAreas(
     "ui.spaces",
     "ui.diffView",
     "ui.files",
+    "ui.fileWidgets",
+    "ui.compositions",
     "web.home",
     "ui.homeOnlyWidgets",
     "ui.homeWidgets",

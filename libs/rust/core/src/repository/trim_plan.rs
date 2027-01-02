@@ -22,6 +22,13 @@ impl<C: ConnectionTrait> TrimPlanRepository<'_, C> {
         row.update(self.connection).await
     }
 
+    pub async fn by_id(&self, tenant: Uuid, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id)
+            .filter(Column::TenantId.eq(tenant))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn lock(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find_by_id(id);
         if self.connection.get_database_backend() == DbBackend::Postgres {

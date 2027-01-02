@@ -8,6 +8,7 @@ export const homeSourceNames = [
   "agents",
   "results",
   "done",
+  "storage",
 ] as const;
 
 /** A read that fills Home widgets; each is made at most once per page. */
@@ -175,6 +176,7 @@ export const homeWidgets: Readonly<Record<string, HomeWidgetDefinition>> = {
   pinned: { view: "pinned", surface: "pins" },
   get_started: { view: "start", surface: "home" },
   connected_tools: { view: "tools", surface: "my_agents", source: "agents" },
+  storage: { view: "storage", surface: "web_api", source: "storage" },
 };
 
 const codes = new Map(

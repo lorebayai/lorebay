@@ -10,6 +10,10 @@
   }
 }
 
+.moment[data-removed-phone] {
+  padding-inline: var(--space-md);
+}
+
 .loading {
   display: grid;
   gap: var(--space-xl);

@@ -188,6 +188,7 @@ export interface HomePageViewProps {
   canEdit?: boolean;
   canStart?: boolean;
   canSeeStorage?: boolean;
+  trimDialog?: ReactNode;
   canBrowseSpaces?: boolean;
   spaceOwner?: { name: string; href: string };
   personal?: PersonalLandingState;
@@ -733,6 +734,7 @@ function HomePageContent({
   canEdit = false,
   canStart = false,
   canSeeStorage = false,
+  trimDialog,
   canBrowseSpaces = false,
   spaceOwner,
   personal,
@@ -1164,7 +1166,10 @@ function HomePageContent({
   }
   const activityHref = (id?: string) => spaceRoute(id, "space_feed");
   const spaceName = (id?: string) =>
-    spaceFor(id)?.name ?? id ?? t("web.home.view.yourSpace");
+    spaceFor(id)?.name ??
+    widgets.storage?.spaces?.find((space) => space.id === id)?.name ??
+    id ??
+    t("web.home.view.yourSpace");
   const visibleSpaceIds = spaces.map(({ id }) => id);
   const sentence = homeSentence({
     name: firstName,
@@ -1344,15 +1349,18 @@ function HomePageContent({
       { id: "done-fallback", kind: "done", size: "M" as const },
     ];
   })();
-  const storageSpaces = canSeeStorage
-    ? (navigation.spaces ?? []).filter(({ lead }) => lead)
-    : [];
+  const liveStorageSpaces = widgets.storage?.spaces;
+  const storageSpaces =
+    liveStorageSpaces ??
+    (canSeeStorage ? (navigation.spaces ?? []).filter(({ lead }) => lead) : []);
   function storageSubject(item: LayoutItem) {
     return (
       item.subjectSpaceId ??
       (item.scope?.length === 1 ? item.scope[0] : item.space)
     );
   }
+  const storageTitle = (id: string) =>
+    t("web.home.view.storageIn", { space: `\u2068${spaceName(id)}\u2069` });
   function widgetAllowed(kind: WidgetKind, item?: LayoutItem) {
     if (offered && !offered(kind)) return false;
     if (kind === "waiting") return canAnswer;
@@ -1370,7 +1378,9 @@ function HomePageContent({
     if (kind === "storage") {
       const subject = item ? storageSubject(item) : undefined;
       return subject
-        ? storageSpaces.some(({ id }) => id === subject)
+        ? storageSpaces.some(({ id }) => id === subject) ||
+            (liveStorageSpaces === undefined &&
+              widgetStates?.storage !== undefined)
         : !item && storageSpaces.length > 0;
     }
     return !viewer || !memberWidgetKinds.includes(kind);
@@ -1616,7 +1626,9 @@ function HomePageContent({
       ? t("web.home.view.currentGoalsIn", {
           space: `\u2068${spaceName(current)}\u2069`,
         })
-      : widgetCatalog[kind].title;
+      : kind === "storage" && subjectSpaceId && liveStorageSpaces
+        ? storageTitle(subjectSpaceId)
+        : widgetCatalog[kind].title;
     const actionsUnavailable = widgetActionsUnavailable(kind);
     const leftName = leftSpace?.itemId === item.id ? leftSpace.name : undefined;
     const left =
@@ -1950,7 +1962,9 @@ function HomePageContent({
       ? t("web.home.view.currentGoalsIn", {
           space: `\u2068${spaceName(current)}\u2069`,
         })
-      : widgetCatalog[kind].title;
+      : kind === "storage" && subjectSpaceId && liveStorageSpaces
+        ? storageTitle(subjectSpaceId)
+        : widgetCatalog[kind].title;
     const availability = reading(kind, null).state;
     const status = widgetStates?.[kind];
     const staleAge = status?.state === "stale" ? status.age : null;
@@ -2519,13 +2533,27 @@ function HomePageContent({
       [...draftItems, ...onEntries].map(({ kind }) => kind),
     );
     const offEntries: LayoutListEntry[] = cardOptions
-      .filter(([kind]) => !onKinds.has(kind))
+      .filter(([kind]) => !onKinds.has(kind) && kind !== "storage")
       .map(([kind, { title }]) => ({
         id: `off:${kind}`,
         kind,
         label: title,
         on: false,
       }));
+    if (widgetAllowed("storage")) {
+      const stored = new Set(
+        draftItems.filter(({ kind }) => kind === "storage").map(storageSubject),
+      );
+      for (const { id } of storageSpaces) {
+        if (!stored.has(id))
+          offEntries.push({
+            id: `off:storage:${id}`,
+            kind: "storage",
+            label: storageTitle(id),
+            on: false,
+          });
+      }
+    }
     const setItems = templates(t).map((entry) => {
       const allowed = entry.items.filter(
         ({ kind }) => !widgetKind(kind) || widgetAllowed(kind),
@@ -2615,8 +2643,10 @@ function HomePageContent({
         }}
         onToggle={(id, on, index) => {
           if (on) {
-            if (index === undefined) editing.onAdd(id.replace(/^off:/u, ""));
-            else {
+            if (index === undefined) {
+              const [, kind, spaceId] = id.split(":");
+              if (kind) editing.onAdd(kind, spaceId);
+            } else {
               const row = removedItems.current.get(id);
               if (row) {
                 const visible = new Set(
@@ -3386,6 +3416,7 @@ function HomePageContent({
             )}
           />
         ))}
+      {trimDialog}
     </>
   );
 }

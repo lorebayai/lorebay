@@ -11,6 +11,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::file_deletion::{delete_versions_locked, deletion_reason};
+use super::space_access::{READ_ROLES, check_space};
 use super::stored::require_stored_id;
 use crate::entity::{
     space_agent_file as file, trim_plan as plan, trim_plan_version as candidate, trim_run as run,
@@ -20,9 +21,9 @@ use crate::repository::{
     TrimPlanRepository, TrimPlanVersionRepository, TrimRunRepository, lock_comments,
 };
 use crate::{
-    AgentFileError, CallTarget, Caller, CallerError, LibraryState, SpaceAccessError, SpaceEntry,
-    SpaceRole, TRIM_SURFACE, TenantError, TenantKind, Write, WriteOperation, lock_tenant_for_write,
-    open_space,
+    AgentFileError, CallTarget, Caller, CallerError, LibraryState, OperationAccess,
+    SpaceAccessError, SpaceEntry, SpaceRole, TRIM_SURFACE, TenantError, TenantKind, Write,
+    WriteOperation, lock_tenant_for_write, open_space,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -30,8 +31,12 @@ use crate::{
 pub struct TrimPlan {
     #[schema(value_type = String)]
     pub plan: Uuid,
+    #[schema(value_type = String)]
+    pub space_id: Uuid,
     pub versions: i64,
     pub bytes: i64,
+    pub newest: i64,
+    pub protected: i64,
     pub more: bool,
     pub expires_at: ApiTime,
 }
@@ -41,6 +46,8 @@ pub struct TrimPlan {
 pub struct TrimRun {
     #[schema(value_type = String)]
     pub id: Uuid,
+    #[schema(value_type = String)]
+    pub space_id: Uuid,
     pub plan: TrimPlan,
     pub state: String,
     pub stop_code: Option<String>,
@@ -49,6 +56,14 @@ pub struct TrimRun {
     pub versions_kept: i64,
     pub started_at: ApiTime,
     pub ended_at: Option<ApiTime>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TrimStatus {
+    #[schema(value_type = String)]
+    pub space_id: Uuid,
+    pub run: Option<TrimRun>,
 }
 
 /// A confirmed plan and a per-attempt batch bounded by the server's trim setting.
@@ -66,6 +81,10 @@ pub struct FileTrimStart {
 pub(super) struct TrimCandidates {
     pub ids: Vec<Uuid>,
     pub bytes: i64,
+    #[serde(default)]
+    pub newest: i64,
+    #[serde(default)]
+    pub protected: i64,
     pub more: bool,
 }
 
@@ -83,10 +102,9 @@ pub async fn plan_file_trim(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    reason: &str,
+    _reason: &str,
 ) -> Result<TrimPlan, AgentFileError> {
     let (caller, space_id, name) = authorize(write, caller, space, false).await?;
-    trim_reason(write, reason.to_owned())?;
     let repo = TrimPlanRepository::builder()
         .connection(write.transaction())
         .build();
@@ -105,10 +123,61 @@ pub async fn plan_file_trim(
             .delete(id)
             .await?;
     }
-    let counted = count_candidates(write, space_id).await?;
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let counted = count_candidates(write, tenant, space_id).await?;
     let row = insert_plan(write, &caller, space_id, counted, "unstarted").await?;
     write.finish_without_record();
     Ok(plan_response(row))
+}
+
+/// Reads a space's running trim, or the most recent finished or stopped run.
+pub async fn read_file_trim(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<TrimStatus, AgentFileError> {
+    if !state.settings().released.contains(TRIM_SURFACE) {
+        return Err(AgentFileError::TrimUnsupported);
+    }
+    state
+        .run_read(
+            caller,
+            "read_file_trim",
+            CallTarget::Space(space),
+            async |handle| {
+                caller.person()?;
+                let access =
+                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                let space = access.space;
+                if let Some(token) = &caller.token {
+                    return Err(CallerError::Refused(token.control()).into());
+                }
+                if !matches!(access.role, SpaceRole::Owner | SpaceRole::Admin) {
+                    return Err(AgentFileError::TrimRoleRequired { space: space.name });
+                }
+                if space.state == "archived" && access.role != SpaceRole::Owner {
+                    return Err(SpaceAccessError::Archived { space: space.name }.into());
+                }
+                let connection = handle.transaction();
+                let runs = TrimRunRepository { connection };
+                let plans = TrimPlanRepository { connection };
+                let run = match runs.latest_for_space(space.tenant_id, space.id).await? {
+                    Some(run) => {
+                        let plan = plans
+                            .by_id(space.tenant_id, run.plan_id)
+                            .await?
+                            .ok_or(AgentFileError::NotFound)?;
+                        Some(run_response(run, plan))
+                    }
+                    None => None,
+                };
+                Ok(TrimStatus {
+                    space_id: space.id,
+                    run,
+                })
+            },
+        )
+        .await
 }
 
 /// Starts exactly the counted IDs, or reads the caller's existing run on a repeated start.
@@ -241,15 +310,19 @@ pub(super) async fn refuse_running(
 
 pub(super) async fn count_candidates(
     write: &Write<'_>,
+    tenant: Uuid,
     space: Uuid,
 ) -> Result<TrimCandidates, AgentFileError> {
     let settings = write.state().settings().core.files.trim;
     let repo = AgentFileVersionRepository::builder()
         .connection(write.transaction())
         .build();
+    let (newest, protected) = repo.trim_stay_counts(tenant, space).await?;
     let mut counted = TrimCandidates {
         ids: Vec::new(),
         bytes: 0,
+        newest,
+        protected,
         more: false,
     };
     let mut after = None;
@@ -297,6 +370,8 @@ pub(super) async fn insert_plan(
             state: Set(state.into()),
             count: Set(counted.ids.len() as i64),
             bytes: Set(counted.bytes),
+            newest: Set(counted.newest),
+            protected: Set(counted.protected),
             more: Set(counted.more),
             created_at: Set(now.into()),
             expires_at: Set(expires.into()),
@@ -536,8 +611,11 @@ async fn end_run(
 fn plan_response(row: plan::Model) -> TrimPlan {
     TrimPlan {
         plan: row.id,
+        space_id: row.space_id,
         versions: row.count,
         bytes: row.bytes,
+        newest: row.newest,
+        protected: row.protected,
         more: row.more,
         expires_at: ApiTime(row.expires_at.to_utc()),
     }
@@ -546,6 +624,7 @@ fn plan_response(row: plan::Model) -> TrimPlan {
 fn run_response(row: run::Model, plan: plan::Model) -> TrimRun {
     TrimRun {
         id: row.id,
+        space_id: row.space_id,
         plan: plan_response(plan),
         state: row.state,
         stop_code: row.stop_code,

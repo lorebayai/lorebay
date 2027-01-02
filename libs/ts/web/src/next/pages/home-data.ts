@@ -11,7 +11,12 @@ import { unstable_rethrow } from "next/navigation";
 import type { ListedAgent } from "../../api/agents";
 import { listAgents } from "../../api/agents";
 import { getDoneLately, type DoneLatelyFigure } from "../../api/figures";
-import { listNamespaceResults, type LatestResultAnswer } from "../../api/files";
+import {
+  getFileStorage,
+  getFileTrimStatus,
+  listNamespaceResults,
+  type LatestResultAnswer,
+} from "../../api/files";
 import type { TilePreviewEntry } from "../../api/previews";
 import {
   feedRequestKind,
@@ -22,8 +27,9 @@ import { listInbox } from "../../api/notifications";
 import { waitingProposals } from "./inbox-projection";
 import { listWaitingFirst, type InboxRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
-import { call } from "../../server/caller";
+import { call, WebApiError } from "../../server/caller";
 import { getConfig } from "../../server/config";
+import { readAllSpaces } from "../../server/frame";
 import { loadTilePreviewMap } from "../../server/preview-grants";
 import { endSessionOnRefusal } from "../../server/session";
 import { routePath } from "../../routes";
@@ -70,6 +76,7 @@ export type HomeContext = {
   locale: string;
   /** Done lately counts every goal, not only the reader's. */
   allGoals?: boolean;
+  storageSpaces?: ReadonlySet<string>;
 };
 
 // What Home's orders, filters, chart and links read, so a projection can't leave one out.
@@ -93,7 +100,13 @@ export function homeContext({
   ...read
 }: Pick<
   HomeContext,
-  "userId" | "released" | "timeZone" | "t" | "locale" | "allGoals"
+  | "userId"
+  | "released"
+  | "timeZone"
+  | "t"
+  | "locale"
+  | "allGoals"
+  | "storageSpaces"
 > & {
   namespace: Pick<PageNamespace, "id" | "slug" | "person_id">;
 }): HomeContext {
@@ -639,12 +652,59 @@ async function readDone(context: HomeContext) {
   return doneWeeks(figure, context.locale);
 }
 
+export type HomeStorageRead = Awaited<ReturnType<typeof readStorage>>[number];
+
+async function readStorage(context: HomeContext) {
+  const [active, archived] = await Promise.all([
+    readAllSpaces(context.namespaceId),
+    readAllSpaces(context.namespaceId, "archived"),
+  ]);
+  const spaces = [...active, ...archived].filter(
+    ({ id }) => !context.storageSpaces || context.storageSpaces.has(id),
+  );
+  const trimReleased = isReleased("trim", context.released);
+  const result = [];
+  const batch = getConfig().lists.spacesAtOnce;
+  for (let from = 0; from < spaces.length; from += batch) {
+    const rows = await Promise.all(
+      spaces.slice(from, from + batch).map(async (space) => {
+        const target = { namespace: context.namespaceId, space: space.id };
+        try {
+          const canTrim =
+            trimReleased &&
+            (space.role === "owner" ||
+              (space.role === "admin" && !space.archived_at));
+          const status = canTrim
+            ? await call(getFileTrimStatus, target).catch((error: unknown) => {
+                if (
+                  error instanceof WebApiError &&
+                  [403, 404, 409].includes(error.status)
+                )
+                  return undefined;
+                throw error;
+              })
+            : undefined;
+          const storage = await call(getFileStorage, target);
+          return { id: space.id, name: space.name, storage, trim: status };
+        } catch (error) {
+          if (error instanceof WebApiError && [403, 404].includes(error.status))
+            return undefined;
+          throw error;
+        }
+      }),
+    );
+    result.push(...rows.flatMap((row) => (row ? [row] : [])));
+  }
+  return result;
+}
+
 const sources = {
   agents: readAgents,
   done: readDone,
   feed: readActivity,
   results: readResults,
   seen: readChanges,
+  storage: readStorage,
   waiting: readWaiting,
 } satisfies Record<HomeSource, (context: HomeContext) => Promise<unknown>>;
 

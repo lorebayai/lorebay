@@ -61,13 +61,14 @@ import { HoldMove } from "../layouts/moved-address";
 import type { Connect } from "./connect-ai-data";
 import type { HomeAnswers } from "./home-data";
 import { homeSources, joinHome, neededSources } from "./home-reads";
+import { useHomeStorage } from "./home-storage";
 import { useDecisionOutcomes } from "./request-held";
 import { buildTilePreview } from "./tile-preview-view";
 import { usePhone } from "./use-phone";
 import { useSources } from "./use-sources";
 
 const homeHintSources: Partial<Record<HintKind, readonly HomeSource[]>> = {
-  files: ["results"],
+  files: ["results", "storage"],
   figures: ["done"],
   requests: ["waiting", "agents", "results", "done"],
   tasks: ["waiting", "agents", "results", "done"],
@@ -113,7 +114,12 @@ type Editing = {
 };
 
 export interface HomeClientProps {
-  namespace: { id: string; slug: string; permissions: readonly string[] };
+  namespace: {
+    id: string;
+    slug: string;
+    personId?: string;
+    permissions: readonly string[];
+  };
   webBase: string;
   firstName: string;
   firstVisit: boolean;
@@ -332,6 +338,13 @@ export function HomeClient({
     // Follow along counts every goal, not only the reader's.
     if (source === "done" && saved.template === "follow_along")
       address.searchParams.set("goals", "all");
+    if (source === "storage" && !editing) {
+      const spaces = saved.widgets.flatMap(({ kind, from_space }) =>
+        kind === "storage" && from_space ? [from_space] : [],
+      );
+      if (spaces.length)
+        address.searchParams.set("spaces", [...new Set(spaces)].join(","));
+    }
     return address.href;
   }
 
@@ -422,6 +435,9 @@ export function HomeClient({
     }),
   }));
   const reads = joinHome(data, { ...answers, results: latestResults });
+  const storage = useHomeStorage(namespace, reads.storage, phone, () => {
+    reread(["storage"]);
+  });
 
   const offered = (kind: WidgetKind) => homeWidgetServed(kind, frame.released);
   const drawn = (widgets: readonly HomeWidgetAnswer[]) =>
@@ -762,6 +778,7 @@ export function HomeClient({
       if (!code || !widgetKind(kind)) return false;
       const remembered = restore && removedRef.current.get(restore.id);
       if (restore && !remembered) return false;
+      if (kind === "storage" && !spaceId && !remembered) return false;
       const draft = [...editing.draft];
       const widget = added(
         code,
@@ -778,7 +795,11 @@ export function HomeClient({
           ...widget,
           from_space: remembered.widget.from_space,
         });
-      } else draft.push(widget);
+      } else
+        draft.push({
+          ...widget,
+          from_space: kind === "storage" ? (spaceId ?? null) : null,
+        });
       setEditing((old) => (old ? { ...old, draft } : old));
       enqueueSave({ widgets: draft, template: editing.template });
       return true;
@@ -1078,7 +1099,11 @@ export function HomeClient({
       agents={reads.agents}
       contributors={reads.contributors}
       changes={reads.changes}
-      widgets={reads.widgets}
+      widgets={{
+        ...reads.widgets,
+        storage: { ...reads.widgets.storage, spaces: storage.spaces },
+      }}
+      trimDialog={storage.dialog}
     />
   );
 }

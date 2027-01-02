@@ -905,6 +905,7 @@ export function KnowledgeProposal({
   revised,
   declineDrafts,
   handoff,
+  eraseAction,
   around,
   sheet,
   ruleSheet,
@@ -946,6 +947,7 @@ export function KnowledgeProposal({
   revised?: { at?: string | null; show: () => void };
   declineDrafts?: KnowledgeDeclineDrafts;
   handoff?: ReactNode;
+  eraseAction?: ReactNode;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -1603,6 +1605,7 @@ export function KnowledgeProposal({
           </ActionRow>
         )
       )}
+      {eraseAction}
     </div>
   );
   if (around?.named)
@@ -2152,6 +2155,7 @@ export function SelectedReview({
   spaceName,
   knowledge,
   knowledgeSuspended,
+  eraseProposal,
   proposalNotMe,
   revised,
   declineDrafts,
@@ -2167,6 +2171,7 @@ export function SelectedReview({
   spaceName?: string;
   knowledge?: KnowledgeReviewActions;
   knowledgeSuspended?: boolean;
+  eraseProposal?: (id: string) => ReactNode;
   proposalNotMe?: ProposalNotMeControl;
   revised?: ReturnType<typeof useHeldRequest>["revised"];
   declineDrafts?: KnowledgeDeclineDrafts;
@@ -2241,6 +2246,7 @@ export function SelectedReview({
           takeBack={knowledge?.takeBack?.(proposal.id)}
           revised={revised?.(proposal)}
           suspended={knowledgeSuspended}
+          eraseAction={eraseProposal?.(proposal.id)}
           declineDrafts={declineDrafts}
           handoff={handoff}
         />
