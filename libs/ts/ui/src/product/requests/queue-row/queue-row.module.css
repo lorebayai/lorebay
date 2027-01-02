@@ -368,8 +368,17 @@
     white-space: normal;
   }
 
+  .indexEntry[data-variant="compact"][data-single-line] .indexAttribution {
+    display: block;
+    white-space: normal;
+  }
+
   .indexEntry[data-variant="compact"][data-single-line] .detailText {
     white-space: normal;
+  }
+
+  .indexEntry[data-variant="compact"][data-single-line] .quietSuffix {
+    white-space: pre-wrap;
   }
 }
 
