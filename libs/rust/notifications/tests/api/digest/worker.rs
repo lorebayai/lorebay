@@ -1026,3 +1026,91 @@ async fn digest_weekly_caps_waiting_unheads_outside_and_styles_zero_check_goal()
     assert!(email.html.contains("Off track."), "{}", email.html);
     Ok(())
 }
+
+#[tokio::test]
+async fn digest_weekly_same_day_window_names_one_day() -> Result<()> {
+    let email = send_same_day_weekly().await?;
+    assert!(
+        email.text.contains("Your goals, December 7"),
+        "{}",
+        email.text
+    );
+    assert!(
+        !email.text.contains("December 7 to December 6"),
+        "{}",
+        email.text
+    );
+    Ok(())
+}
+
+async fn restarted_directory(tenant: Uuid, recipient: Uuid) -> Result<Directory> {
+    let mut directory = Directory::default();
+    add_member(&mut directory, ACCOUNT, tenant, recipient, "Europe/Berlin");
+    directory
+        .digest_scopes
+        .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+    directory
+        .stops
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(
+            ACCOUNT,
+            AccountStop::Restarted {
+                at: "2026-12-07T06:00:00Z".parse()?,
+            },
+        );
+    directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+    Ok(directory)
+}
+
+async fn send_same_day_weekly() -> Result<RenderedEmail> {
+    let mut out = None;
+    with_database(async |db| {
+        let clock = Arc::new(TestClock::new(
+            "2026-12-07T05:00:00Z".parse::<DateTime<Utc>>()?,
+        ));
+        let (event, _) = fan_out(1)?;
+        let tenant = event.tenant_id.context("tenant")?;
+        let directory = restarted_directory(tenant, event.recipients[0]).await?;
+        seed_directory(db, Some(tenant), &directory).await?;
+        let setting = DigestSetting {
+            account_id: ACCOUNT,
+            frequency: DigestFrequency::Weekly,
+            hour: 8,
+            quiet_days: QuietDays::Skip,
+            zone: TimeZone::get("Europe/Berlin")?,
+        };
+        set_digest_setting(
+            &db.database,
+            &setting,
+            clock.as_ref(),
+            &EmailSettings::default(),
+        )
+        .await?;
+        clock.set("2026-12-07T07:00:00Z".parse::<DateTime<Utc>>()?);
+        run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let mut settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+        let goal = weekly_goal("Launch Crew", "on_track", 3, 6)?;
+        settings.sections = Arc::new(FixedSections(DigestContributions {
+            requests: Vec::new(),
+            goals: vec![
+                DigestSpace::builder()
+                    .name("Product")
+                    .goals(vec![goal])
+                    .goals_url(Some("https://lorebay.example.com/team/goals".parse()?))
+                    .on_track_count(1usize)
+                    .total_goals(1usize)
+                    .build(),
+            ],
+        }));
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let delivery = delivery_when(db, ACCOUNT, |row| row.state != DeliveryState::Pending).await;
+        jobs.stop().await;
+        assert_eq!(delivery?.state, DeliveryState::Sent);
+        out = notifier.emails().into_iter().next();
+        Ok(())
+    })
+    .await?;
+    out.context("same-day weekly digest")
+}

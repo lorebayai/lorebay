@@ -64,7 +64,11 @@ impl DeliveryWorker {
             .sections(&ask)
             .await
             .map_err(|_| Resolution::unavailable())?;
-        let week_end = previous_day(ask.window.end, &ask.zone);
+        let week_end = if same_day(ask.window.start, ask.window.end, &ask.zone) {
+            ask.window.end
+        } else {
+            previous_day(ask.window.end, &ask.zone)
+        };
         let digest = Digest {
             tenant,
             namespace,
