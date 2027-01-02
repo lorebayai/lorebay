@@ -3,13 +3,14 @@ use std::sync::Arc;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind};
 
 use lorebay_core::{
-    AgentFileError, FileAt, FileDetailBody, FileVersion, FileVersionDeletion, FileVersionState,
-    RemovalConfirmation, SearchQuery, TaskEnding, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, delete_file_version, finish_task, get_file_storage, read_space_file,
-    search_records,
+    AgentFileError, AgentFileStore, CreatedTask, FileAt, FileDetailBody, FileVersion,
+    FileVersionDeletion, FileVersionState, RemovalConfirmation, ReturnTaskInput, SearchQuery,
+    TaskEnding, TaskFinishInput, TaskInclude, TaskReason, TaskResultDraft, TaskResultInput,
+    claim_task, delete_file_version, finish_task, get_file_storage, read_space_file, read_task,
+    return_task, search_records,
 };
 
-use crate::helpers::{Gates, change_space_member_role, confirm_delete_file_version, page};
+use crate::helpers::{Fixture, Gates, change_space_member_role, confirm_delete_file_version, page};
 
 use super::uploaded;
 use crate::helpers::{SPACE, delete, preview_delete, target, with_blob_stores};
@@ -533,4 +534,83 @@ async fn finish_with_file_evidence(
         .run_write(async |w| finish_task(w, &f.agent, target(task), finish).await)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn result_names_newer_file_in_place_of_deleted_one() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Result slides").await;
+        let slides = super::uploaded_named(store, &task, "slides.md", b"v1").await;
+        let secret = super::uploaded_named(store, &task, "notes.md", b"erased").await;
+        finish_with_file_evidence(store, &task, &slides.file_id).await;
+        remove(store, &f.person, &slides.key, (1, "Outdated", true))
+            .await
+            .unwrap();
+        let secret_scope = Scope {
+            kind: ScopeKind::Version,
+            id: secret.id.parse().unwrap(),
+        };
+        super::support::erase_with_cause(store, secret_scope, ErasureCause::Erasure).await;
+        return_and_claim_task(f, &task).await;
+        let v2 = super::uploaded_named(store, &task, "slides.md", b"v2").await;
+        assert_result_newer_file(f, &task, &v2).await;
+    })
+    .await;
+}
+
+async fn return_and_claim_task(f: &Fixture, task: &CreatedTask) {
+    let ret = ReturnTaskInput::builder()
+        .version(1)
+        .reason(TaskReason::try_from("Update slides".to_owned()).unwrap())
+        .build();
+    f.state
+        .run_write(async |w| return_task(w, &f.person, target(task), ret).await)
+        .await
+        .unwrap();
+    f.state
+        .run_write(async |w| claim_task(w, &f.agent, target(task)).await)
+        .await
+        .unwrap();
+}
+
+async fn assert_result_newer_file(f: &Fixture, task: &CreatedTask, v2: &AgentFileStore) {
+    let results = read_task(
+        &f.state,
+        &f.person,
+        SPACE,
+        &task.key,
+        Some(TaskInclude::Results(page())),
+    )
+    .await
+    .unwrap()
+    .results
+    .unwrap();
+    let result = &results.items[0].result;
+    let deliverables: Vec<_> = result
+        .deliverables
+        .iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .collect();
+    let deleted = deliverables
+        .iter()
+        .find(|d| d["tombstone_code"] == "file_gone.deleted")
+        .unwrap();
+    assert_eq!(deleted["newer"]["file_id"], v2.file_id);
+    assert_eq!(deleted["newer"]["key"], v2.key);
+    assert_eq!(deleted["newer"]["name"], "slides.md");
+    assert!(deleted["newer"]["made_at"].is_number());
+    assert_eq!(
+        deleted["newer"]["agent_id"],
+        f.agent.agent_id().unwrap().to_string()
+    );
+    assert!(deleted["newer"]["agent_name"].is_string());
+    let erased = deliverables
+        .iter()
+        .find(|d| d["tombstone_code"] == "file_gone.erased")
+        .unwrap();
+    assert!(erased["newer"].is_null());
+    let evidence = serde_json::to_value(&result.verified[0]).unwrap();
+    assert!(evidence["evidence_tombstone"]["newer"].is_null());
 }

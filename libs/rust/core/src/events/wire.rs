@@ -583,6 +583,11 @@ pub const TASK_CANCELED: EventKind = EventKind {
     name: "task.canceled",
     version: 1,
 };
+/// A canceled blocker removed from a task's dependencies.
+pub const TASK_BLOCKER_REMOVED: EventKind = EventKind {
+    name: "task.blocker_removed",
+    version: 1,
+};
 /// A departure returns a held plan to its planner.
 pub const TASK_UNCLAIMED: EventKind = EventKind {
     name: "task.unclaimed",
@@ -821,6 +826,7 @@ const CORE_KINDS: &[EventKind] = &[
     SPACE_CREATED,
     SPACE_RESTORED,
     TASK_ACCEPTED,
+    TASK_BLOCKER_REMOVED,
     TASK_CANCELED,
     TASK_UNCLAIMED,
     TASK_CHANGED,
@@ -915,6 +921,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::SetGoal => "SetGoal",
         WriteOperation::MovePin => "MovePin",
         WriteOperation::RemovePin => "RemovePin",
+        WriteOperation::RemoveTaskBlocker => "RemoveTaskBlocker",
         WriteOperation::AddComment => "AddComment",
         WriteOperation::AddExportContents => "AddExportContents",
         WriteOperation::AddMember => "AddMember",
@@ -1123,6 +1130,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::SetGoal => Some(GOAL_SET),
         WriteOperation::MovePin => Some(PIN_MOVED),
         WriteOperation::RemovePin => Some(PIN_REMOVED),
+        WriteOperation::RemoveTaskBlocker => Some(TASK_BLOCKER_REMOVED),
         WriteOperation::AddComment => Some(COMMENT_ADDED),
         WriteOperation::AddMember => Some(MEMBER_ADDED),
         WriteOperation::AddPerson => Some(PERSON_ADDED),
@@ -1408,6 +1416,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::SetGoal
         | WriteOperation::MovePin
         | WriteOperation::RemovePin
+        | WriteOperation::RemoveTaskBlocker
         | WriteOperation::ChangeSpaceLayout
         | WriteOperation::ChangeSpaceTemplate
         | WriteOperation::RestoreSpaceLayout

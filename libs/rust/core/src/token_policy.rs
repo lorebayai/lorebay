@@ -199,6 +199,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::BindGoal
         | WriteOperation::BlockGoal
         | WriteOperation::CancelTask
+        | WriteOperation::RemoveTaskBlocker
         | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
         | WriteOperation::ChangeGoalHealth

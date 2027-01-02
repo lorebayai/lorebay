@@ -2740,3 +2740,114 @@ async fn unsupported_surface_and_local_usage_do_not_refresh_stale_limits() {
         assert_eq!(proxy.calls.load(Ordering::SeqCst), before, "{command:?}");
     }
 }
+
+async fn mount_remove_blocker_links(
+    fake: &FakeServer,
+    (space_id, other_space_id): (&str, &str),
+    (task_id, blocker_id): (&str, &str),
+) {
+    fake.mount_namespace_reads().await;
+    for ns_ref in ["team", fake.namespace_id.as_str()] {
+        let prefix = format!("/api{}", api(&format!("/namespaces/{ns_ref}")));
+        fake.mount_json(
+            "GET",
+            &format!("{prefix}/spaces/team"),
+            200,
+            json!({"id": space_id, "slug": "team", "name": "Team", "role": "admin", "namespace": {"id": fake.namespace_id}}),
+        )
+        .await;
+        fake.mount_json(
+            "GET",
+            &format!("{prefix}/spaces/other"),
+            200,
+            json!({"id": other_space_id, "slug": "other", "name": "Other", "role": "admin", "namespace": {"id": fake.namespace_id}}),
+        )
+        .await;
+        for space_ref in ["team", space_id] {
+            fake.mount_json(
+                "GET",
+                &format!("{prefix}/spaces/{space_ref}/tasks/T-2"),
+                200,
+                json!({"task_id": task_id, "key": "T-2", "space": {"id": space_id, "slug": "team"}}),
+            )
+            .await;
+        }
+        fake.mount_json(
+            "GET",
+            &format!("{prefix}/links/abcd1234"),
+            200,
+            json!({
+                "kind": "task",
+                "id": blocker_id,
+                "key": "T-1",
+                "address": format!("{}/team/team/tasks/T-1", fake.url),
+                "space": {"id": space_id, "slug": "team"},
+                "namespace": {"id": fake.namespace_id, "slug": "team"},
+            }),
+        )
+        .await;
+    }
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    Mock::given(method("DELETE"))
+        .and(path(format!(
+            "{ns_path}/spaces/{space_id}/tasks/{task_id}/blockers/T-1"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "outcome": "done",
+            "task_id": task_id,
+            "key": "T-2",
+            "title": "After",
+        })))
+        .expect(2)
+        .mount(&fake.server)
+        .await;
+}
+
+#[tokio::test]
+async fn remove_blocker_accepts_address_and_short_link_in_same_space() {
+    let fake = FakeServer::start().await;
+    let (space_id, other_space_id) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    let (task_id, blocker_id) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    mount_remove_blocker_links(&fake, (&space_id, &other_space_id), (&task_id, &blocker_id)).await;
+
+    let task_address = format!("{}/team/team/tasks/T-2", fake.url);
+    let blocker_address = format!("{}/team/team/tasks/T-1", fake.url);
+    let blocker_short = format!("{}/t/abcd1234", fake.url);
+    let by_short = fake
+        .run(&[
+            "task",
+            "remove-blocker",
+            &task_address,
+            &blocker_short,
+            "--json",
+        ])
+        .await;
+    assert_success(&by_short);
+    assert_eq!(body(&by_short)["key"], "T-2");
+
+    let by_address = fake
+        .run(&[
+            "task",
+            "remove-blocker",
+            "T-2",
+            &blocker_address,
+            "--space",
+            "team",
+            "--json",
+        ])
+        .await;
+    assert_success(&by_address);
+
+    let cross_space = fake
+        .run(&[
+            "task",
+            "remove-blocker",
+            "T-2",
+            &format!("{}/team/other/tasks/T-9", fake.url),
+            "--space",
+            "team",
+            "--json",
+        ])
+        .await;
+    assert_json_error(&cross_space, 2, "cli.usage");
+}

@@ -614,6 +614,36 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         self.file_number_rows(versions, Entity::find()).await
     }
 
+    /// Live deliverable versions (agent-stored or lead-restored) for `file_ids`.
+    pub async fn live_deliverables_for_files(
+        &self,
+        tenant: Uuid,
+        file_ids: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in unique_uuids(file_ids).chunks(super::RESULT_BATCH) {
+            rows.extend(
+                live_versions()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::FileId.is_in(chunk.iter().copied()))
+                    .filter(Column::VersionNumber.is_not_null())
+                    .filter(Column::TombstoneCode.is_null())
+                    .filter(
+                        scope_has_tombstone(ScopeKind::Version, Expr::col((Entity, Column::Id)))
+                            .not(),
+                    )
+                    .filter(
+                        Condition::any()
+                            .add(Column::AgentId.is_not_null())
+                            .add(Column::RestoredAgentId.is_not_null()),
+                    )
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn live_numbers_for_files(
         &self,
         tenant_id: Uuid,

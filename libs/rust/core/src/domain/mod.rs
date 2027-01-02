@@ -210,7 +210,9 @@ pub use task_holds::*;
 pub use task_input::*;
 pub use task_leases::*;
 pub(crate) use task_links::PERSON_SUBTASKS_MAX;
-pub use task_links::{TaskKnowledgeLink, TaskLink};
+pub use task_links::{
+    RemoveTaskBlockerInput, RemovedBlocker, TaskKnowledgeLink, TaskLink, remove_task_blocker,
+};
 pub use task_list::*;
 pub use task_not_me::*;
 pub use task_outline::*;

@@ -1,10 +1,11 @@
 use lorebay_core::{
     AgentFileError, Caller, CancelTaskInput, CreatedTask, FileAt, FileVersionDeletion, FoundLink,
     LibraryState, LinkAddress, LinkKind, LinkReadError, NewAgentFileLink, NewTask, PersonDetails,
-    RemovalConfirmation, TaskCancelCode, TaskCancelReason, TaskError, TaskFlagKind, TaskGroupQuery,
-    TaskOutlineInput, TaskState, add_person, cancel_task, claim_task, link_agent_file,
-    list_namespace_tasks, list_task_groups, plan_task, read_browser_link, read_item_link,
-    read_linked_file, read_space, read_task, read_task_by_id, read_task_outline,
+    RemovalConfirmation, RemoveTaskBlockerInput, TaskCancelCode, TaskCancelReason, TaskError,
+    TaskFlagKind, TaskGroupQuery, TaskOutlineInput, TaskState, add_person, cancel_task, claim_task,
+    link_agent_file, list_arrivals, list_namespace_tasks, list_task_groups, plan_task,
+    read_browser_link, read_item_link, read_linked_file, read_space, read_task, read_task_by_id,
+    read_task_outline, remove_task_blocker,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind};
 use serde_json::json;
@@ -573,4 +574,126 @@ async fn delete_link_version(fixture: &Fixture, key: &str, version: i64) {
     )
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn remove_task_blocker_starts_task_at_once_and_tells_planner() {
+    with_postgres(assert_remove_blocker_starts_task).await;
+    with_sqlite(async |fixture, _| assert_remove_blocker_starts_task(fixture).await).await;
+}
+
+#[tokio::test]
+async fn remove_task_blocker_refuses_blocker_that_is_not_canceled() {
+    with_postgres(assert_remove_blocker_refuses_open).await;
+    with_sqlite(async |fixture, _| assert_remove_blocker_refuses_open(fixture).await).await;
+}
+
+#[tokio::test]
+async fn remove_task_blocker_refuses_person_who_may_not_cancel() {
+    with_postgres(assert_remove_blocker_refuses_contributor).await;
+    with_sqlite(async |fixture, _| assert_remove_blocker_refuses_contributor(fixture).await).await;
+}
+
+async fn setup_blocked_planned_task(fixture: &Fixture) -> (CreatedTask, CreatedTask, CreatedTask) {
+    fixture.space().await;
+    let parent = fixture.task("Parent").await;
+    let t39 = plan(fixture, &parent, "Open blocker").await;
+    let t40 = fixture.task("Canceled blocker").await;
+    cancel_as_duplicate(&fixture.state, &fixture.agent, &t40, &parent.key)
+        .await
+        .unwrap();
+    let child = NewTask::builder()
+        .title(title("Blocked task"))
+        .blocked_by(vec![t40.key.clone(), t39.key.clone()])
+        .build();
+    let t41 = fixture
+        .state
+        .run_write(async |w| {
+            plan_task(w, &fixture.agent, SPACE, parent.task_id.expose(), child).await
+        })
+        .await
+        .unwrap();
+    (t39, t40, t41)
+}
+
+async fn call_remove_blocker(
+    fixture: &Fixture,
+    caller: &Caller,
+    task: &CreatedTask,
+    blocker: &str,
+) -> Result<lorebay_core::TaskWrite, TaskError> {
+    let input = RemoveTaskBlockerInput::builder().blocker(blocker).build();
+    fixture
+        .state
+        .run_write(async |w| remove_task_blocker(w, caller, target(task), input).await)
+        .await
+}
+
+async fn assert_remove_blocker_starts_task(fixture: &Fixture) {
+    let (t39, t40, t41) = setup_blocked_planned_task(fixture).await;
+    list_arrivals(&fixture.state, &fixture.agent, None)
+        .await
+        .unwrap();
+    let write = call_remove_blocker(fixture, &fixture.person, &t41, &t40.key)
+        .await
+        .unwrap();
+    assert_eq!(write.read.task.blocked_by.len(), 1);
+    assert_eq!(write.read.task.blocked_by[0].key, t39.key);
+    assert!(
+        !write
+            .read
+            .task
+            .flags
+            .iter()
+            .any(|flag| flag.kind == TaskFlagKind::UpstreamCanceled)
+    );
+    let read = read_task(&fixture.state, &fixture.person, SPACE, &t41.key, None)
+        .await
+        .unwrap()
+        .task;
+    assert_eq!(read.blocked_by.len(), 1);
+    assert_eq!(read.blockers_removed.len(), 1);
+    assert_eq!(read.blockers_removed[0].task.key, t40.key);
+    assert_eq!(read.blockers_removed[0].by.id, fixture.person.person_id);
+    assert_eq!(read.blockers_removed[0].by.name, "alice");
+    assert!(!read.blockers_removed[0].by.former);
+    let arrivals = list_arrivals(&fixture.state, &fixture.agent, None)
+        .await
+        .unwrap();
+    let notice = arrivals
+        .items
+        .iter()
+        .find(|item| item.kind == "blocker_removed")
+        .unwrap();
+    assert_eq!(notice.key.as_deref(), Some(t41.key.as_str()));
+    assert_eq!(read.state, TaskState::Planned);
+}
+
+async fn assert_remove_blocker_refuses_open(fixture: &Fixture) {
+    let (t39, _, t41) = setup_blocked_planned_task(fixture).await;
+    let error = call_remove_blocker(fixture, &fixture.person, &t41, &t39.key)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "task.state_invalid");
+    let read = read_task(&fixture.state, &fixture.person, SPACE, &t41.key, None)
+        .await
+        .unwrap()
+        .task;
+    assert_eq!(read.blocked_by.len(), 2);
+    assert!(read.blockers_removed.is_empty());
+}
+
+async fn assert_remove_blocker_refuses_contributor(fixture: &Fixture) {
+    let (_, t40, t41) = setup_blocked_planned_task(fixture).await;
+    let (contributor, _) = super::agent_file_stores::member(fixture, "writer", &[SPACE]).await;
+    let error = call_remove_blocker(fixture, &contributor, &t41, &t40.key)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "access.role_not_allowed");
+    let read = read_task(&fixture.state, &fixture.person, SPACE, &t41.key, None)
+        .await
+        .unwrap()
+        .task;
+    assert_eq!(read.blocked_by.len(), 2);
+    assert!(read.blockers_removed.is_empty());
 }

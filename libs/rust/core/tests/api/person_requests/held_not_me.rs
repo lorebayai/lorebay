@@ -948,3 +948,41 @@ async fn erase_held_proposal(f: &Fixture, due: bool) {
         assert_eq!(refused["resolution"], after["resolution"]);
     }
 }
+
+#[tokio::test]
+async fn answer_during_due_not_me_refuses_erased_question() {
+    with_sqlite(async |fixture, _| answer_during_due_not_me(fixture).await).await;
+    with_postgres(answer_during_due_not_me).await;
+}
+
+async fn answer_during_due_not_me(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, false).await;
+    let (state, web, id) = (&relayed.state, &relayed.web, &relayed.id);
+    super::relays::erase_question_field(fixture, state, id, "prompt").await;
+    hold(&relayed).await;
+    questions::backdate(fixture, id).await.unwrap();
+    let error = state
+        .run_write(async |write| {
+            answer_request(
+                write,
+                web,
+                SPACE,
+                id,
+                RequestAnswer {
+                    text: Some("West".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.words_removed");
+    let current = read(state, web, id).await;
+    assert_eq!(current["state"], "open");
+    assert!(current["resolution"].is_null(), "{current}");
+    assert_eq!(
+        not_me_state(fixture, id, relayed.decision).await.as_deref(),
+        Some("voided")
+    );
+}

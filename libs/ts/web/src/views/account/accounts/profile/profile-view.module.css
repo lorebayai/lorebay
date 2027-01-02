@@ -181,3 +181,10 @@
 .loadingRow > :nth-child(2) {
   inline-size: 65%;
 }
+
+.photoInput [data-actions] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: stretch;
+  inline-size: 100%;
+}

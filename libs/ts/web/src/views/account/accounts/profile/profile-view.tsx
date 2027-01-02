@@ -891,11 +891,9 @@ export function ProfileView(props: ProfileViewProps) {
   const offlinePhotoSave = {
     field: "photo",
     state: "error",
-    message:
-      refusalText(t, {
-        messageKey: connectionMissingKey,
-        detail: connectionMissing,
-      }) ?? connectionMissing,
+    code: "network",
+    retryable: true,
+    message: t("web.account.profile.photo.noConnection"),
   } as const;
   if (state === "deleted")
     return (
@@ -979,6 +977,13 @@ export function ProfileView(props: ProfileViewProps) {
                 if (lifecycle.open && photo?.state === "ready")
                   photo.onSavePhoto?.(file);
               }}
+              onRetry={
+                photo?.state === "ready" && photo.onRetryPhoto
+                  ? () => {
+                      if (lifecycle.open) photo.onRetryPhoto?.();
+                    }
+                  : undefined
+              }
               onClose={() => {
                 if (
                   lifecycle.open &&

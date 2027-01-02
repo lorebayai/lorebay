@@ -1102,12 +1102,17 @@ here.
 - **FileInput.** Put a round photo preview beside the upload action and
   file rule. On a phone, center the larger preview above full-width actions.
   The photo row accepts a drop and highlights the circle. A logo field takes
-  drops in a dashed zone and becomes a thumbnail row with the name, size and
-  Remove after selection. Keep the native chooser available on both layouts.
-  Accept PNG, JPEG and WebP up to the caller's limit, 5 MB (5,000,000 bytes)
-  by default. Put specific errors below the action,
-  and show upload progress in the photo ring or along the bottom of the logo
-  row. An uploaded photo offers Replace, Adjust when supplied, and Remove.
+  drops in a dashed zone and becomes the unified upload row (40px thumbnail,
+  wrapping 16px name, 14px status or red error, optional `Send again` action,
+  and 36px `Remove` cross, or 44px `⋯` sheet on phone) after selection. Keep
+  the native chooser available on both layouts. Accept PNG, JPEG and WebP up
+  to the caller's limit, 5 MB (5,000,000 bytes) by default. Keep the chosen
+  preview visible on upload errors, hide `Remove` while sending, and show
+  upload progress as a ring around the photo (spinning arc when indeterminate)
+  or a 3px bar along the bottom of the logo row using `Sending` and the shared
+  failure wording (`No connection`, `Couldn’t be sent`, `Too big`,
+  `Send again`). Reduced motion stops both animations. An uploaded photo offers
+  Replace, Adjust when supplied, and Remove.
 - **ImageCropper.** Pan the image under a fixed round photo mask or a square
   logo mask with the tile's rounded corners. Dim the image beyond the mask.
   Place a zoom slider between minus and plus, and keep the crop accessible to

@@ -38,7 +38,7 @@ use super::record_deletion::DeletedOfferOutcome;
 use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::request_name as quoted_name;
 use super::request_ask::{approval_page, clean_optional, invalid, person_in_cli, unapprovable};
-use super::request_forms::{FormAnswer, FormOutcome, words_removed_line};
+use super::request_forms::{FormAnswer, FormOutcome, asker_name, words_removed_line};
 use super::request_not_me::{record_hold, settle_void};
 use super::request_reads::conceals_request_details;
 use super::request_relays::{
@@ -1160,6 +1160,7 @@ async fn record_hold_taken_back(
         return record_hold(write, row, ids, crate::REQUEST_HOLD_TAKEN_BACK).await;
     }
     if hold.kind == "pick"
+        && !(matches!(action, HoldAction::Keep) && is_erased_question(row))
         && let Some(reason) = action.pick_reason()
     {
         return record_pick_not_sent(write, row, (hold, accounts), reason).await;
@@ -2352,9 +2353,7 @@ async fn decide_locked(
     carry_request(write, &row);
     refuse_before_settle(write, caller, &row, (operation, entry)).await?;
     let form = matches!(source, AnswerSource::Form { .. });
-    if form && row.status == "pending" && row.words_removed {
-        return Err(words_removed_error(write, caller, &row).await?);
-    }
+    check_words_removed(write, caller, &row, (operation, &input, form)).await?;
     if form {
         open_form_spaces(write, caller, &row, entry).await?;
     }
@@ -2374,6 +2373,8 @@ async fn decide_locked(
     let settled = hold.as_ref().is_some_and(|hold| hold.state != "held") || reconciled.is_some();
     if form {
         check_form_after_settle(write, caller, &row, settled).await?;
+    } else {
+        check_words_removed(write, caller, &row, (operation, &input, false)).await?;
     }
     if row.status == "pending" {
         validate_decider(write, caller, &row, operation).await?;
@@ -2421,11 +2422,33 @@ async fn check_form_after_settle(
         }
         return Err(error);
     }
-    if row.status == "pending" && row.words_removed {
+    if is_erased_question(row) && row.status == "pending" {
         if settled {
             super::goals::refresh_request_goals(write, from_ref(row)).await?;
         }
-        return Err(words_removed_error(write, caller, row).await?);
+        return Err(words_removed_error(write, caller, row, true).await?);
+    }
+    Ok(())
+}
+
+fn is_erased_question(row: &space_person_request::Model) -> bool {
+    row.kind == "question" && row.words_removed
+}
+
+async fn check_words_removed(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    (operation, input, form): (WriteOperation, &RequestAnswer, bool),
+) -> Result<(), PersonRequestError> {
+    if matches!(
+        operation,
+        WriteOperation::AnswerRequest | WriteOperation::DeclineRequest
+    ) && input.undo != Some(true)
+        && row.status == "pending"
+        && is_erased_question(row)
+    {
+        return Err(words_removed_error(write, caller, row, form).await?);
     }
     Ok(())
 }
@@ -2434,6 +2457,7 @@ async fn words_removed_error(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
+    form: bool,
 ) -> Result<PersonRequestError, PersonRequestError> {
     let request = Box::pin(project_request_result(
         &caller.tenant_id,
@@ -2443,9 +2467,17 @@ async fn words_removed_error(
         write.pick_now().await?,
     ))
     .await?;
-    Ok(PersonRequestError::WordsRemoved(words_removed_line(
-        &request,
-    )))
+    let line = if !form && caller.is_agent() {
+        message!(
+            messages,
+            "request-agent-words-removed",
+            request = named_request(row, "the-start"),
+            asker = Value::Text(asker_name(&request).to_owned())
+        )
+    } else {
+        words_removed_line(&request)
+    };
+    Ok(PersonRequestError::WordsRemoved(line))
 }
 
 async fn open_form_spaces(
@@ -3934,6 +3966,9 @@ async fn can_settle_hold_read(
     let Some(deadline) = pick.effective.expired_at() else {
         return Ok(None);
     };
+    if pick.hold.kind == "pick" && is_erased_question(row) {
+        return Ok(None);
+    }
     let kind = match host_kind(state, row) {
         Ok(Some(kind)) if !pick.scope_held => kind,
         Ok(None) => return Ok(Some(deadline)),

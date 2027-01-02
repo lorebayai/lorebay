@@ -227,7 +227,7 @@ pub struct AgentFile {
     pub restored_from_version: Option<u64>,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder, utoipa::ToSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder, utoipa::ToSchema)]
 #[builder(field_defaults(setter(into)))]
 pub struct FileAdder {
     pub id: String,

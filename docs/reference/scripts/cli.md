@@ -2471,6 +2471,18 @@ Usage: `lorebay task outline [OPTIONS] <TASK>`
 | `--revision <REVISION>` | No | Revision the text gave; part 2 and later need it |
 | `--order <ORDER>` | No | Order of chapters and records (default oldest) [possible values: newest, oldest] |
 
+### `lorebay task remove-blocker`
+
+Take one canceled blocker out of what a task waits on
+
+Usage: `lorebay task remove-blocker [OPTIONS] <TASK> <BLOCKER>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<TASK>` | Yes | Task key, ID, text reference, address or short link |
+| `<BLOCKER>` | Yes | Canceled blocker task key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the task |
+
 ### `lorebay task return`
 
 Return a finished task's result version for another attempt

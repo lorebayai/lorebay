@@ -449,7 +449,7 @@ async fn submit_form(
         .await
 }
 
-async fn erase_question_field(
+pub(super) async fn erase_question_field(
     fixture: &Fixture,
     state: &LibraryState,
     request_id: &str,

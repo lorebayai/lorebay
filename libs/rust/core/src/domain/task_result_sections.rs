@@ -13,14 +13,16 @@ use uuid::Uuid;
 
 use super::agent_file_reports::LinkReports;
 use super::agent_file_stores::file_scopes;
-use super::agent_files::{file_display_name, file_person_names};
-use super::agent_names::{agent_names_for_reader, former_person_name};
+use super::agent_files::{FileAdder, file_adder, file_display_name, file_person_names};
+use super::agent_names::{agent_name, agent_names_for_reader, former_person_name};
 use super::export_build::load_export_people;
 use super::file_gone::{FILE_GONE_DELETED, FILE_GONE_ERASED, erased_values, gone_line};
 use super::id::primary_key;
 use super::key::{KeyKind, format_key, parse_key};
 use super::people::people_with_former;
+use super::short_links::{LinkKind, short_link};
 use super::space_files::{FileVisibility, SpaceFileSummary, file_summary};
+use super::stored::{require_stored_id, wire_time};
 use super::task_input::validate_one_line_form;
 use super::task_passages::ResolvedPassage;
 use super::task_verified::{VerifiedItem, VerifiedItemInput, prepare_verified_items};
@@ -188,6 +190,25 @@ impl TombstoneDeliverableRole {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub struct NewerFile {
+    pub file_id: String,
+    pub key: String,
+    pub short_link: Option<String>,
+    pub name: String,
+    pub made_at: i64,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<FileAdder>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct ResultDeliverableTombstone {
     pub key: String,
     pub short_link: Option<String>,
@@ -196,6 +217,8 @@ pub struct ResultDeliverableTombstone {
     pub tombstone: String,
     pub tombstone_code: String,
     pub tombstone_values: Map<String, Value>,
+    #[builder(default = None)]
+    pub newer: Option<Box<NewerFile>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -667,7 +690,7 @@ pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
     map.extend(
         load_done_deliverables(
             connection,
-            (tenant_id, reader.is_none()),
+            (tenant_id, reader),
             (task_numbers, agents, settings),
             &done,
             &mut note_file,
@@ -936,7 +959,7 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
 
 async fn load_done_deliverables<C: ConnectionTrait>(
     connection: &C,
-    (tenant_id, export): (&str, bool),
+    (tenant_id, reader): (&str, Option<&Caller>),
     (task_numbers, agents, settings): (
         &HashMap<Uuid, i64>,
         &HashMap<Uuid, String>,
@@ -945,6 +968,7 @@ async fn load_done_deliverables<C: ConnectionTrait>(
     done: &[&space_task_result::Model],
     note_file: &mut impl FnMut(Uuid, Uuid, Option<Uuid>),
 ) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
+    let export = reader.is_none();
     let results: HashMap<_, _> = done.iter().map(|row| (row.id, *row)).collect();
     let rows = TaskResultDeliverableRepository::builder()
         .connection(connection)
@@ -966,38 +990,364 @@ async fn load_done_deliverables<C: ConnectionTrait>(
     let reports = LinkReports::load(connection, &files).await?;
     let by_people = load_deliverable_people(connection, tenant_id, &rows, export).await?;
     let file_map: HashMap<_, _> = files.into_iter().map(|file| (file.id, file)).collect();
+    let mut newer_by_row = load_newer_deliverables(
+        connection,
+        (tenant_id, reader),
+        (&results, &rows, &file_map),
+        (&versions, &covered, agents, &people, settings),
+    )
+    .await?;
     let mut map = HashMap::<_, Vec<_>>::new();
     for row in rows {
         let result_id = row.task_result_id;
-        let entry = if let Some(file_id) = row.file_id {
-            let file = file_map
-                .get(&file_id)
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("Missing deliverable file {file_id}"))?;
-            let result = results.get(&result_id).ok_or_else(|| {
-                anyhow::anyhow!("Missing deliverable task for result {result_id}")
-            })?;
-            let number = task_number(task_numbers, result.task_id)?;
-            let version = row
-                .file_version_number
-                .and_then(|number| versions.get(&(file_id, number)));
-            let tombstone = FileVisibility::tombstone_at(&file, version, &covered);
-            if tombstone.is_some() || (file.link_address.is_none() && version.is_none()) {
-                covered_deliverable(&row, tombstone, (&file, version, &people))?
-            } else {
-                note_file(result_id, file.id, version.map(|row| row.id));
-                let mut summary =
-                    file_deliverable(version, file, number, agents, (&people, settings))?;
-                turned_down.mark(file_id, &mut summary.file);
-                reports.mark(file_id, &mut summary.file);
-                ResultDeliverable::File(Box::new(summary))
-            }
-        } else {
-            tombstone_deliverable(row, &by_people)?
-        };
+        let newer = newer_by_row.remove(&row.id);
+        let entry = build_done_deliverable_entry(
+            (row, newer),
+            (&results, &file_map, &versions, &covered),
+            (task_numbers, agents, &people, &by_people, settings),
+            (&turned_down, &reports),
+            note_file,
+        )?;
         map.entry(result_id).or_default().push(entry);
     }
     Ok(map)
+}
+
+type SnapshotMaps<'a> = (
+    &'a HashMap<Uuid, &'a space_task_result::Model>,
+    &'a HashMap<Uuid, space_agent_file::Model>,
+    &'a HashMap<(Uuid, i64), space_agent_file_version::Model>,
+    &'a HashMap<Scope, (&'static str, DateTime<FixedOffset>)>,
+);
+
+type DeliverableFormatters<'a> = (
+    &'a HashMap<Uuid, i64>,
+    &'a HashMap<Uuid, String>,
+    &'a HashMap<String, (String, bool)>,
+    &'a HashMap<String, (String, bool)>,
+    &'a crate::LibrarySettings,
+);
+
+fn build_done_deliverable_entry(
+    (row, newer): (space_task_result_deliverable::Model, Option<NewerFile>),
+    (results, file_map, versions, covered): SnapshotMaps<'_>,
+    (task_numbers, agents, people, by_people, settings): DeliverableFormatters<'_>,
+    (turned_down, reports): (&TurnedDown, &LinkReports),
+    note_file: &mut impl FnMut(Uuid, Uuid, Option<Uuid>),
+) -> Result<ResultDeliverable, TaskError> {
+    let Some(file_id) = row.file_id else {
+        return tombstone_deliverable(row, by_people, newer);
+    };
+    let result_id = row.task_result_id;
+    let file = file_map
+        .get(&file_id)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("Missing deliverable file {file_id}"))?;
+    let result = results
+        .get(&result_id)
+        .ok_or_else(|| anyhow::anyhow!("Missing deliverable task for result {result_id}"))?;
+    let number = task_number(task_numbers, result.task_id)?;
+    let version = row
+        .file_version_number
+        .and_then(|number| versions.get(&(file_id, number)));
+    let tombstone = FileVisibility::tombstone_at(&file, version, covered);
+    if tombstone.is_some() || (file.link_address.is_none() && version.is_none()) {
+        return covered_deliverable(&row, tombstone, (&file, version, people), newer);
+    }
+    note_file(result_id, file.id, version.map(|row| row.id));
+    let mut summary = file_deliverable(version, file, number, agents, (people, settings))?;
+    turned_down.mark(file_id, &mut summary.file);
+    reports.mark(file_id, &mut summary.file);
+    Ok(ResultDeliverable::File(Box::new(summary)))
+}
+
+struct DeletedDeliverableTarget {
+    row_id: Uuid,
+    task_id: Uuid,
+    file_id: Option<Uuid>,
+    version_number: Option<i64>,
+    name: Option<String>,
+    snapshot_at: DateTime<FixedOffset>,
+}
+
+type NewerContext<'a> = (
+    &'a HashMap<(Uuid, i64), space_agent_file_version::Model>,
+    &'a HashMap<Scope, (&'static str, DateTime<FixedOffset>)>,
+    &'a HashMap<Uuid, String>,
+    &'a HashMap<String, (String, bool)>,
+    &'a crate::LibrarySettings,
+);
+
+fn deleted_deliverable_targets(
+    results: &HashMap<Uuid, &space_task_result::Model>,
+    rows: &[space_task_result_deliverable::Model],
+    file_map: &HashMap<Uuid, space_agent_file::Model>,
+    versions: &HashMap<(Uuid, i64), space_agent_file_version::Model>,
+    covered: &HashMap<Scope, (&'static str, DateTime<FixedOffset>)>,
+) -> Vec<DeletedDeliverableTarget> {
+    rows.iter()
+        .filter_map(|row| {
+            let result = results.get(&row.task_result_id)?;
+            if let Some(file_id) = row.file_id {
+                let file = file_map.get(&file_id)?;
+                let version = row
+                    .file_version_number
+                    .and_then(|number| versions.get(&(file_id, number)));
+                let tombstone = FileVisibility::tombstone_at(file, version, covered);
+                let is_tombstone =
+                    tombstone.is_some() || (file.link_address.is_none() && version.is_none());
+                let code = tombstone.map_or(FILE_GONE_DELETED, |(code, _)| code);
+                if !is_tombstone || code != FILE_GONE_DELETED {
+                    return None;
+                }
+                return Some(DeletedDeliverableTarget {
+                    row_id: row.id,
+                    task_id: result.task_id,
+                    file_id: Some(file_id),
+                    version_number: row.file_version_number,
+                    name: file.file_name.clone(),
+                    snapshot_at: row.created_at,
+                });
+            }
+            if row.tombstone_code.as_deref() != Some(FILE_GONE_DELETED)
+                || row.deleted_name.is_none()
+            {
+                return None;
+            }
+            Some(DeletedDeliverableTarget {
+                row_id: row.id,
+                task_id: result.task_id,
+                file_id: None,
+                version_number: None,
+                name: row.deleted_name.clone(),
+                snapshot_at: row.created_at,
+            })
+        })
+        .collect()
+}
+
+async fn load_newer_deliverables<C: ConnectionTrait>(
+    connection: &C,
+    (tenant_id, reader): (&str, Option<&Caller>),
+    (results, rows, file_map): (
+        &HashMap<Uuid, &space_task_result::Model>,
+        &[space_task_result_deliverable::Model],
+        &HashMap<Uuid, space_agent_file::Model>,
+    ),
+    (versions, covered, agents, people, settings): NewerContext<'_>,
+) -> Result<HashMap<Uuid, NewerFile>, TaskError> {
+    if reader.is_none() {
+        return Ok(HashMap::new());
+    }
+    let targets = deleted_deliverable_targets(results, rows, file_map, versions, covered);
+    if targets.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let tenant = require_stored_id(tenant_id)?;
+    let visible_files = load_visible_candidate_files(connection, tenant, &targets).await?;
+    if visible_files.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let candidate_ids: Vec<_> = visible_files.iter().map(|file| file.id).collect();
+    let candidate_versions = AgentFileVersionRepository::builder()
+        .connection(connection)
+        .build()
+        .live_deliverables_for_files(tenant, &candidate_ids)
+        .await?;
+    let mut versions_by_file: HashMap<Uuid, Vec<space_agent_file_version::Model>> = HashMap::new();
+    for version in candidate_versions {
+        versions_by_file
+            .entry(version.file_id)
+            .or_default()
+            .push(version);
+    }
+    let mut files_by_task: HashMap<Uuid, Vec<&space_agent_file::Model>> = HashMap::new();
+    for file in &visible_files {
+        if let Some(task_id) = file.task_id {
+            files_by_task.entry(task_id).or_default().push(file);
+        }
+    }
+    let winners: Vec<_> = targets
+        .iter()
+        .filter_map(|target| {
+            let best = pick_newer_version(target, &files_by_task, &versions_by_file)?;
+            Some((target.row_id, best))
+        })
+        .collect();
+    build_newer_files(
+        connection,
+        (tenant_id, reader),
+        (agents, people, settings),
+        &winners,
+    )
+    .await
+}
+
+async fn load_visible_candidate_files<C: ConnectionTrait>(
+    connection: &C,
+    tenant: Uuid,
+    targets: &[DeletedDeliverableTarget],
+) -> Result<Vec<space_agent_file::Model>, TaskError> {
+    let task_ids: Vec<_> = targets.iter().map(|t| t.task_id).collect();
+    let file_ids: Vec<_> = targets.iter().filter_map(|t| t.file_id).collect();
+    let names: Vec<_> = targets.iter().filter_map(|t| t.name.clone()).collect();
+    let candidates = AgentFileRepository::builder()
+        .connection(connection)
+        .build()
+        .deliverable_candidates(tenant, &task_ids, &file_ids, &names)
+        .await?;
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let candidate_covered = FileVisibility::load_covered(
+        connection,
+        candidates
+            .iter()
+            .flat_map(|file| file_scopes(file.tenant_id, file)),
+    )
+    .await?;
+    Ok(candidates
+        .into_iter()
+        .filter(|file| {
+            file_scopes(file.tenant_id, file)
+                .iter()
+                .all(|scope| !candidate_covered.contains_key(scope))
+        })
+        .collect())
+}
+
+type NewerCandidate<'a> = (
+    (DateTime<FixedOffset>, i64, i64),
+    &'a space_agent_file::Model,
+    &'a space_agent_file_version::Model,
+);
+
+type NewerFormatters<'a> = (
+    &'a HashMap<Uuid, String>,
+    &'a HashMap<String, (String, bool)>,
+    &'a crate::LibrarySettings,
+);
+
+fn pick_newer_version<'a>(
+    target: &DeletedDeliverableTarget,
+    files_by_task: &HashMap<Uuid, Vec<&'a space_agent_file::Model>>,
+    versions_by_file: &'a HashMap<Uuid, Vec<space_agent_file_version::Model>>,
+) -> Option<(
+    &'a space_agent_file::Model,
+    &'a space_agent_file_version::Model,
+)> {
+    let files = files_by_task.get(&target.task_id)?;
+    let mut best: Option<NewerCandidate<'_>> = None;
+    for &file in files {
+        let Some(versions) = versions_by_file.get(&file.id) else {
+            continue;
+        };
+        let same_name_eligible =
+            target.name.is_some() && target.name.as_deref() == file.file_name.as_deref();
+        for version in versions {
+            let (Some(completed_at), Some(version_num)) =
+                (version.completed_at, version.version_number)
+            else {
+                continue;
+            };
+            let same_file = target.file_id == Some(file.id)
+                && target
+                    .version_number
+                    .is_some_and(|deleted| version_num > deleted);
+            let same_name = same_name_eligible && completed_at > target.snapshot_at;
+            if !(same_file || same_name) {
+                continue;
+            }
+            let key = (completed_at, version_num, file.number);
+            if best.as_ref().is_none_or(|(current, ..)| key > *current) {
+                best = Some((key, file, version));
+            }
+        }
+    }
+    best.map(|(_, file, version)| (file, version))
+}
+
+async fn build_newer_files<C: ConnectionTrait>(
+    connection: &C,
+    (tenant_id, reader): (&str, Option<&Caller>),
+    (agents, people, settings): NewerFormatters<'_>,
+    winners: &[(
+        Uuid,
+        (&space_agent_file::Model, &space_agent_file_version::Model),
+    )],
+) -> Result<HashMap<Uuid, NewerFile>, TaskError> {
+    if winners.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let missing_spaces: Vec<_> = winners
+        .iter()
+        .filter_map(|(_, (file, version))| {
+            version
+                .agent_id
+                .filter(|id| !agents.contains_key(id))
+                .map(|_| file.space_id)
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut merged_agents = agents.clone();
+    if !missing_spaces.is_empty() {
+        merged_agents.extend(agent_names_for_reader(connection, &missing_spaces, reader).await?);
+    }
+    let missing_people: Vec<_> = winners
+        .iter()
+        .filter(|(_, (_, version))| version.agent_id.is_none())
+        .filter_map(|(_, (_, version))| version.person_id.map(|id| id.to_string()))
+        .filter(|id| !people.contains_key(id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut merged_people = people.clone();
+    if !missing_people.is_empty() {
+        merged_people.extend(people_with_former(connection, tenant_id, &missing_people).await?);
+    }
+    winners
+        .iter()
+        .map(|&(row_id, (file, version))| {
+            Ok((
+                row_id,
+                newer_file_entry(file, version, (&merged_agents, &merged_people, settings))?,
+            ))
+        })
+        .collect()
+}
+
+fn newer_file_entry(
+    file: &space_agent_file::Model,
+    version: &space_agent_file_version::Model,
+    (agents, people, settings): NewerFormatters<'_>,
+) -> Result<NewerFile, TaskError> {
+    let completed_at = version
+        .completed_at
+        .ok_or_else(|| DbErr::Type("Incomplete file time".into()))?;
+    let name = file
+        .file_name
+        .clone()
+        .ok_or_else(|| DbErr::Type("Missing file name".into()))?;
+    let agent_name_val = version
+        .agent_id
+        .map(|id| agent_name(agents, id))
+        .transpose()?;
+    let added_by = if version.agent_id.is_none() {
+        Some(file_adder(version.person_id, people)?)
+    } else {
+        None
+    };
+    Ok(NewerFile::builder()
+        .file_id(file.id.to_string())
+        .key(format_key(KeyKind::File, file.number))
+        .short_link(short_link(settings, LinkKind::File, &file.link_token))
+        .name(name)
+        .made_at(wire_time(completed_at))
+        .agent_id(version.agent_id.map(|id| id.to_string()))
+        .agent_name(agent_name_val)
+        .added_by(added_by)
+        .build())
 }
 
 async fn deliverable_people_for_files<'a, C: ConnectionTrait>(
@@ -1128,6 +1478,7 @@ fn covered_deliverable(
         Option<&space_agent_file_version::Model>,
         &HashMap<String, (String, bool)>,
     ),
+    newer: Option<NewerFile>,
 ) -> Result<ResultDeliverable, TaskError> {
     let (code, erased_at) = tombstone.unwrap_or((FILE_GONE_DELETED, None));
     let version = row
@@ -1152,12 +1503,14 @@ fn covered_deliverable(
         tombstone: gone_line(code, &line_values).english(),
         tombstone_code: code.to_owned(),
         tombstone_values: values,
+        newer: newer.map(Box::new),
     }))
 }
 
 fn tombstone_deliverable(
     row: space_task_result_deliverable::Model,
     by_people: &HashMap<String, (String, bool)>,
+    newer: Option<NewerFile>,
 ) -> Result<ResultDeliverable, TaskError> {
     let code = row
         .tombstone_code
@@ -1204,6 +1557,7 @@ fn tombstone_deliverable(
         tombstone_values: values,
         name: row.deleted_name.unwrap_or_else(|| "File".to_owned()),
         role: TombstoneDeliverableRole::from_db(&row.role)?,
+        newer: newer.map(Box::new),
     }))
 }
 
@@ -1255,11 +1609,11 @@ async fn row_tombstone<C: ConnectionTrait>(
             return Ok(None);
         }
         let people = file_person_names(connection, tenant_id, &files, versions.values()).await?;
-        covered_deliverable(&row, tombstone, (file, version, &people))?
+        covered_deliverable(&row, tombstone, (file, version, &people), None)?
     } else {
         let by_people =
             load_deliverable_people(connection, tenant_id, from_ref(&row), false).await?;
-        tombstone_deliverable(row, &by_people)?
+        tombstone_deliverable(row, &by_people, None)?
     };
     Ok(match deliverable {
         ResultDeliverable::Tombstone(tombstone) => Some(tombstone),
