@@ -103,7 +103,7 @@ impl ServerDigestSections {
         let name = message!(
             messages,
             "server-digest-row-title",
-            title = Value::Text(goal.title.clone())
+            title = Value::Text(large_words(&goal.title, self.quote.line))
         );
         let url = goal_pages
             .then(|| {

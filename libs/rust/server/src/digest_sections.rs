@@ -10,7 +10,7 @@ use lorebay_http::ApiTime;
 use lorebay_messages::{Message, Value, message};
 use lorebay_notifications::{
     Action, DigestAsk, DigestContributions, DigestRequest, DigestSections, Link, QuoteLimits,
-    RenderedText, email_quote, personal_org, qualified_agent,
+    RenderedText, email_quote, large_words, personal_org, qualified_agent,
 };
 use url::Url;
 use uuid::Uuid;
@@ -145,7 +145,7 @@ fn row(
     // A join's target is the agent asking, so its row names the space it asks to work in.
     let target = item.target.as_ref().filter(|_| item.agent_join.is_none());
     let title = match target {
-        Some(target) => text(&target.title),
+        Some(target) => text(&large_words(&target.title, quote.line)),
         None if item.source_task_deleted => {
             Value::Message(message!(messages, "server-digest-a-task"))
         }
@@ -155,8 +155,8 @@ fn row(
             .map_or_else(|| namespace.clone(), |space| text(&space.name)),
     };
     let (line, preheader) = row_words(&item, asker.clone(), quote.text);
-    let question = request_question(&item, &asker, &title, quote.text);
-    let subject_question = request_question(&item, &asker, &title, quote.line);
+    let question = request_question(&item, &asker, &title, quote.line);
+    let subject_question = question.clone();
     let asker_line = message!(messages, "server-digest-asker", asker = asker);
     let person = person.to_string();
     let waiting_since = waiting_since(&item, &person).0;
@@ -217,7 +217,10 @@ fn request_question(
         Some(RequestWords::Result(words)) => (true, Some(words.headline.clone())),
         None => (false, None),
     };
-    let clipped = raw.and_then(|words| email_quote(&words, quote_limit).map(Value::Text));
+    let clipped = raw
+        .map(|words| large_words(&words, quote_limit))
+        .filter(|words| !words.is_empty())
+        .map(Value::Text);
     match (quoted, clipped) {
         (true, Some(words)) => {
             message!(messages, "server-digest-question-quoted", words = words)

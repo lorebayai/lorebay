@@ -54,7 +54,10 @@ server-account-close-body = The operator gave this reason: { $reason }. Your acc
 server-account-close-action = Open Lorebay
 
 # Changed goals and work outside goals in a summary email.
-server-digest-goals-more = +{ $count } more in { $space }
+server-digest-goals-more = { $count ->
+        [one] 1 more goal in { $space }
+       *[other] { $count } more goals in { $space }
+    }
 server-digest-goals-outside = { $space }: { $done ->
     [one] 1 task done
    *[other] { $done } tasks done
