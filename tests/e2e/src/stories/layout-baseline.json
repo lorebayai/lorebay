@@ -853,48 +853,6 @@
   },
   {
     "book": "web",
-    "id": "spaces-live-views-widgets--l",
-    "state": "open",
-    "check": "zero-row"
-  },
-  {
-    "book": "web",
-    "id": "spaces-live-views-widgets--large",
-    "state": "open",
-    "check": "zero-row"
-  },
-  {
-    "book": "web",
-    "id": "spaces-live-views-widgets--m",
-    "state": "open",
-    "check": "zero-row"
-  },
-  {
-    "book": "web",
-    "id": "spaces-live-views-widgets--medium",
-    "state": "open",
-    "check": "zero-row"
-  },
-  {
-    "book": "web",
-    "id": "spaces-live-views-widgets--s",
-    "state": "open",
-    "check": "zero-row"
-  },
-  {
-    "book": "web",
-    "id": "spaces-live-views-widgets--small",
-    "state": "open",
-    "check": "zero-row"
-  },
-  {
-    "book": "web",
-    "id": "spaces-live-views-widgets--tasks-panel",
-    "state": "open",
-    "check": "zero-row"
-  },
-  {
-    "book": "web",
     "id": "spaces-requests-waiting-on-people-inbox--waiting-on-people-phone",
     "state": "open",
     "check": "scroll-slice"
