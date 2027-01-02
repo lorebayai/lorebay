@@ -815,3 +815,56 @@ async fn goal_request_writes_keep_request_target_across_refusal_success_and_repl
     }
     world.close().await;
 }
+
+#[tokio::test]
+async fn offer_task_web_api_and_mcp_target_the_space() {
+    let (world, mut receiver) = World::start_recording().await.unwrap();
+    let (space_id, code) = world.create_space("OfferTarget").await.unwrap();
+    let space_uuid = Uuid::parse_str(&space_id).unwrap();
+    let token = world.connect_agent("OfferAgent").await.unwrap();
+    let agent_id = world
+        .join(&token, &space_id, "OfferAgent", &code)
+        .await
+        .unwrap();
+    let (task_id, _) = setup_task(&world, &space_id, &token, &agent_id)
+        .await
+        .unwrap();
+    let path = format!("{SPACES}/{space_id}/tasks/{task_id}/offer");
+    let nobody = Uuid::nil().to_string();
+
+    let web = keyed_agent_call(
+        world.public,
+        ("POST", &path),
+        (&token, &agent_id, None),
+        json!({ "to": nobody }),
+    )
+    .await;
+    assert!(web.starts_with("HTTP/1.1 4"), "{web}");
+    let web_outcome = drain_until(&mut receiver, "AskQuestion").await.unwrap();
+    assert!(matches!(
+        web_outcome.outcome,
+        AgentWriteOutcomeKind::Refused { .. }
+    ));
+    assert_eq!(web_outcome.target_id, Some(space_uuid));
+
+    let mcp = mcp_tool_call(
+        world.public,
+        &token,
+        "offer_task",
+        json!({
+            "agent_id": agent_id,
+            "space_id": space_id,
+            "task_id": task_id,
+            "to": nobody,
+        }),
+    )
+    .await;
+    assert!(mcp.contains("isError\":true"), "{mcp}");
+    let mcp_outcome = drain_until(&mut receiver, "AskQuestion").await.unwrap();
+    assert!(matches!(
+        mcp_outcome.outcome,
+        AgentWriteOutcomeKind::Refused { .. }
+    ));
+    assert_eq!(mcp_outcome.target_id, Some(space_uuid));
+    world.close().await;
+}

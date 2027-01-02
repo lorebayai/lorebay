@@ -636,6 +636,9 @@ fn web_api_seed_target(
             .find(|(key, _)| key == name)
             .map(|(_, v)| v.as_str())
     };
+    if operation.is_some_and(WriteOperation::targets_space) {
+        return value("space").and_then(|raw| Uuid::parse_str(raw).ok());
+    }
     if let Some(task) = value("task") {
         return decode_task_id(task);
     }
@@ -649,9 +652,6 @@ fn web_api_seed_target(
         if let Some(id) = entry.and_then(|raw| Uuid::parse_str(raw).ok()) {
             return Some(id);
         }
-    }
-    if operation.is_some_and(WriteOperation::targets_space) {
-        return value("space").and_then(|raw| Uuid::parse_str(raw).ok());
     }
     None
 }
