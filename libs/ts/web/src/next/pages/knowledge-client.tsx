@@ -1571,6 +1571,7 @@ function KnowledgeWorkspace({
     const stored = readKeptDraft(keptOwner, newDraftKey, "draft") as
       KeptEntryDraft | undefined;
     setDialog(undefined);
+    setAttachmentUpload(undefined);
     setEditor({
       creating: true,
       namesFolder,
@@ -1604,6 +1605,7 @@ function KnowledgeWorkspace({
     const base =
       stored && serverBase ? toDraftFromServerBase(serverBase) : liveBase;
     setDialog(undefined);
+    setAttachmentUpload(undefined);
     // Keep stored.baseVersion and its original server base so submission sends only user edits.
     setEditor({
       creating: false,
@@ -1678,6 +1680,7 @@ function KnowledgeWorkspace({
     setDialog(undefined);
     setPublishOutcome(undefined);
     setReceipt(undefined);
+    setAttachmentUpload(undefined);
     const stepUp = byAddress ? session.proposal?.stepUpHref : undefined;
     setEditor({ ...session, cancelHref: signInHref(stepUp) });
     return true;
@@ -1977,7 +1980,7 @@ function KnowledgeWorkspace({
   }
 
   function closeEditor(dirty: boolean) {
-    if (!editor || sendingPublish) return;
+    if (!editor || publishingRef.current || sendingPublish) return;
     if (editor.cancelHref) {
       leaveWithConfirm(editor.cancelHref);
       return;
@@ -1988,6 +1991,7 @@ function KnowledgeWorkspace({
     }
     void leaveBackStep().then(() => {
       releaseLeaveGuard();
+      setAttachmentUpload(undefined);
       setEditor(undefined);
     });
   }
@@ -2148,7 +2152,6 @@ function KnowledgeWorkspace({
   function isFileRefusal(answer: { status?: number; code?: string }) {
     return (
       answer.status === 413 ||
-      answer.status === 403 ||
       Boolean(answer.code?.startsWith("file.")) ||
       answer.code === "validation.payload_too_large"
     );
@@ -3244,7 +3247,8 @@ function KnowledgeWorkspace({
       );
     }
 
-    const previousAttempt = attemptRef.current;
+    const readAttempt = () => attemptRef.current;
+    const previousAttempt = readAttempt();
     attemptRef.current = undefined;
     setUnansweredMarker(undefined);
 
@@ -3283,8 +3287,11 @@ function KnowledgeWorkspace({
         submitted.draft.attachmentFile &&
         (code || status !== undefined || error)
       ) {
-        const received = previousAttempt.uploaded?.received ?? 0;
-        if (retryable) {
+        const received =
+          previousAttempt?.uploaded?.received ??
+          attempt.uploaded?.received ??
+          0;
+        if (retryable && previousAttempt) {
           const nextMarker = publishMarker(nextSession, "", false);
           const nextKeys = new Map<string, string>();
           const editKey = previousAttempt.keys.get("edit");
@@ -4707,6 +4714,7 @@ function KnowledgeWorkspace({
     }
     void leaveBackStep().then(() => {
       releaseLeaveGuard();
+      setAttachmentUpload(undefined);
       setEditor(undefined);
     });
   }
@@ -4942,7 +4950,32 @@ function KnowledgeWorkspace({
                     const current = latestEditorRef.current;
                     if (!current || publishingRef.current) return;
                     publishingRef.current = true;
+                    const received =
+                      attemptRef.current?.uploaded?.received ?? 0;
+                    setAttachmentUpload({ phase: "sending", received });
                     void runPublish(current)
+                      .then((outcome) => {
+                        if (!outcome) return;
+                        if (outcome.kind === "unknown") {
+                          setAttachmentUpload({
+                            phase: "failed",
+                            received:
+                              attemptRef.current?.uploaded?.received ??
+                              received,
+                            code: "report.unknown",
+                          });
+                        } else if (outcome.kind === "refused") {
+                          setAttachmentUpload({
+                            phase: "chosen",
+                            received: 0,
+                          });
+                          setReceipt({
+                            tone: "warning",
+                            title: outcome.message,
+                            refusal: true,
+                          });
+                        }
+                      })
                       .catch(() => {
                         setAttachmentUpload((previous) =>
                           previous

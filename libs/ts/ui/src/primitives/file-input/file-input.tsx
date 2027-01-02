@@ -15,6 +15,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
 } from "react";
@@ -29,7 +30,6 @@ import {
   DrawerBackdrop,
   DrawerContent,
   DrawerDescription,
-  DrawerHandle,
   DrawerTitle,
   DrawerTrigger,
 } from "../drawer";
@@ -76,8 +76,6 @@ export interface FileInputPhotoLabels extends FileInputSharedLabels {
   replace: string;
   /** The hint while a file is dragged over the photo. */
   dropHint: string;
-  /** The hint while the named photo uploads. */
-  uploadingFile: (name: string) => string;
 }
 
 export interface FileInputLogoLabels extends FileInputSharedLabels {
@@ -294,6 +292,24 @@ function PhotoProgress({
   );
 }
 
+const narrowQuery = "(width < 640px)";
+
+function subscribeNarrow(listener: () => void) {
+  const media = window.matchMedia(narrowQuery);
+  media.addEventListener("change", listener);
+  return () => {
+    media.removeEventListener("change", listener);
+  };
+}
+
+function useIsNarrow() {
+  return useSyncExternalStore(
+    subscribeNarrow,
+    () => window.matchMedia(narrowQuery).matches,
+    () => false,
+  );
+}
+
 export function FileInput({
   className,
   fallbackAppearance,
@@ -334,7 +350,10 @@ export function FileInput({
   const logoRow = variant === "logo" && hasImage;
   const logoCallerError = logoRow && Boolean(error);
   const bottomMessage = logoCallerError ? clientMessage : message;
-  const phoneLogo = variant === "logo" && size === "phone";
+  const isNarrow = useIsNarrow();
+  const phoneLogo =
+    variant === "logo" &&
+    (size === "phone" || (size === undefined && isNarrow));
   const hintId = useId();
   const labelId = useId();
   const errorId = useId();
@@ -560,6 +579,17 @@ export function FileInput({
                           >
                             <DrawerTrigger
                               render={
+                                <button
+                                  type="button"
+                                  tabIndex={-1}
+                                  className={styles.rowOpen}
+                                  aria-labelledby={rowNameId}
+                                  disabled={disabled}
+                                />
+                              }
+                            />
+                            <DrawerTrigger
+                              render={
                                 <IconButton
                                   ref={primaryAction}
                                   className={styles.rowEnd}
@@ -575,7 +605,10 @@ export function FileInput({
                             />
                             <DrawerBackdrop />
                             <DrawerContent className={styles.logoSheet}>
-                              <DrawerHandle />
+                              <span
+                                className={styles.sheetGrip}
+                                aria-hidden="true"
+                              />
                               <div className={styles.sheetHead}>
                                 <span
                                   className={styles.thumb}

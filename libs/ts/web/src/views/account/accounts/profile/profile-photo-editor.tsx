@@ -77,10 +77,6 @@ export function ProfilePhotoEditor({
       hint: t("web.account.profile.photo.hint", { limit: isolate(limit) }),
       dropHint: t("web.account.profile.photo.dropHint"),
       uploading: t("web.account.profile.photo.opening"),
-      uploadingFile: (fileName) =>
-        t("web.account.profile.photo.openingFile", {
-          name: isolate(fileName),
-        }),
       progress: t("web.account.profile.photo.progress"),
       errors: {
         tooLarge: ({ name: fileName, limit }) =>
@@ -134,15 +130,11 @@ export function ProfilePhotoEditor({
       ? save.code === "network"
         ? t("web.account.profile.photo.noConnection")
         : save.code === "too_large"
-          ? t("web.account.profile.photo.errorCropTooLarge", {
-              limit: isolate(limit),
-            })
+          ? t("web.account.profile.photo.errorCropTooLarge")
           : save.message || t("web.account.profile.photo.sendFailed")
       : undefined;
   const cropMessage = cropTooLarge
-    ? t("web.account.profile.photo.errorCropTooLarge", {
-        limit: isolate(limit),
-      })
+    ? t("web.account.profile.photo.errorCropTooLarge")
     : message;
 
   useEffect(() => {

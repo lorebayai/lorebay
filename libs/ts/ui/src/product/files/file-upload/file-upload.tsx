@@ -83,14 +83,16 @@ export function FileDrop({
 
 export function FileUploadList({
   phone,
+  embedded,
   className,
   ...props
-}: ComponentProps<"ul"> & { phone?: boolean }) {
+}: ComponentProps<"ul"> & { phone?: boolean; embedded?: boolean }) {
   return (
     <ul
       {...props}
       className={cx(grid.list, className)}
       data-phone={phone || undefined}
+      data-embedded={embedded || undefined}
       role="list"
     />
   );

@@ -304,6 +304,7 @@
   column-gap: var(--file-upload-gap-size);
   min-inline-size: 0;
   min-block-size: var(--file-upload-row-height);
+  overflow: clip;
   border: var(--space-border) solid var(--color-outline-subtle);
   border-radius: var(--radius-xl);
   padding-block: var(--space-sm);
@@ -388,7 +389,23 @@
   overflow-wrap: anywhere;
 }
 
+.rowOpen {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.rowOpen:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
 .rowEnd {
+  z-index: 2;
   grid-column: -2;
   grid-row: 1;
   inline-size: var(--file-upload-end-size);
@@ -408,9 +425,13 @@
     max(var(--space-md), env(safe-area-inset-left));
 }
 
-.logoSheet [data-slot="drawer-handle"] {
+.sheetGrip {
   justify-self: center;
-  margin-block-end: var(--space-2xs);
+  inline-size: var(--phone-sheet-grip-width);
+  block-size: var(--phone-sheet-grip-height);
+  border-radius: var(--radius-full);
+  background: var(--sheet-handle-background-color);
+  margin-block-start: var(--space-2xs);
 }
 
 .logoSheet [data-slot="drawer-title"] {
@@ -534,6 +555,11 @@
 @media (pointer: coarse) {
   .actions > button {
     min-height: var(--space-target-touch);
+  }
+
+  .rowEnd {
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
   }
 }
 

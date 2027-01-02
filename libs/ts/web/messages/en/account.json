@@ -698,7 +698,6 @@
       "hint": "PNG, JPEG or WebP up to {limit}.",
       "dropHint": "Drop your photo here.",
       "opening": "Sending",
-      "openingFile": "Sending {name}",
       "progress": "Photo upload",
       "errorTooLarge": "{name} is larger than {limit}.",
       "errorCropTooLarge": "Too big",

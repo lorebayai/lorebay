@@ -76,7 +76,6 @@ export const photoLabels: FileInputPhotoLabels = {
   retryAriaLabel: (name) => `Send again, ${name}`,
   moreActions: (name) => `More actions for ${name}`,
   uploading: "Sending",
-  uploadingFile: (name) => `Sending ${name}`,
   progress: "Upload progress",
   hint: fileRule,
   dropHint: "Drop to upload",

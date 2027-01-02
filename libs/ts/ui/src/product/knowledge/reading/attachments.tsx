@@ -50,7 +50,7 @@ export function EntryAttachments({
         <h3 id={headingId} className={styles.attachmentsHeading}>
           {t("ui.knowledge.reading.attachments")}
         </h3>
-        <FileUploadList phone={phone}>
+        <FileUploadList phone={phone} embedded>
           {uploadRow}
           {attachments.map(
             ({ id, name, kind, by, date, onOpen, removeAction }, index) => (

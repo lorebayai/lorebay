@@ -758,16 +758,26 @@ export function EntryEditor({
   const attachButton = useRef<HTMLButtonElement>(null);
   const removeFileAt = (index: number, remove: Partial<Draft>) => {
     const list = attachmentsRef.current;
+    const rows = list?.querySelectorAll<HTMLElement>("[data-file-row]") ?? [];
+    const current = rows[index];
+    const next = current?.nextElementSibling as HTMLElement | null;
+    const previous = current?.previousElementSibling as HTMLElement | null;
     flushSync(() => {
       update({ ...draft, ...remove });
     });
-    // The pressed button is gone; keep the keyboard among the files.
-    // A list that emptied is detached, with its old buttons still inside.
-    const left = list?.isConnected
-      ? list.querySelectorAll<HTMLElement>('button:not([tabindex="-1"])')
-      : [];
-    const next = left[Math.min(index, left.length - 1)];
-    (next ?? optionsTrigger.current ?? attachButton.current)?.focus();
+    // The pressed row is gone; move focus to the next remaining row before falling back.
+    const target = next?.isConnected
+      ? next
+      : previous?.isConnected
+        ? previous
+        : null;
+    (
+      target?.querySelector<HTMLElement>(
+        'button:not([tabindex="-1"]), a[href]',
+      ) ??
+      optionsTrigger.current ??
+      attachButton.current
+    )?.focus();
   };
   const savedFiles = draft.attachments ?? [];
   const attachesFile = canAttach && !draft.attachmentFile && !uploading;

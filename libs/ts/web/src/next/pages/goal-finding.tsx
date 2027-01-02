@@ -41,7 +41,6 @@ const verdicts = { passed: "pass", failed: "fail" } as const;
 function isFileRefusal(answer: { status?: number; code: string }) {
   return (
     answer.status === 413 ||
-    answer.status === 403 ||
     answer.code.startsWith("file.") ||
     answer.code === "validation.payload_too_large"
   );
@@ -97,7 +96,6 @@ export function GoalFinding({
   const [fileUpload, setFileUpload] = useState<InlineUploadState>();
   const [wordingChanged, setWordingChanged] = useState(false);
   const attemptRef = useRef<Attempt | undefined>(undefined);
-  const lastFindingRef = useRef<CheckFinding | undefined>(undefined);
   const saveFailed: Exclude<Failure, { kind: "file" }> = {
     kind: "failed",
     message: t("web.goals.checkThis.saveFailed", { brand: t("brand") }),
@@ -238,7 +236,6 @@ export function GoalFinding({
   }
 
   async function save(finding: CheckFinding) {
-    lastFindingRef.current = finding;
     setBusy(true);
     setFailure(undefined);
     let failed: Failure | undefined;
@@ -306,9 +303,6 @@ export function GoalFinding({
       onFileChange={() => {
         attemptRef.current = undefined;
         setFileUpload(undefined);
-      }}
-      onRetryFile={() => {
-        if (lastFindingRef.current) void save(lastFindingRef.current);
       }}
       error={failure?.message}
       errorKind={failure?.kind}

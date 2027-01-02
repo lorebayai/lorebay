@@ -67,7 +67,6 @@ export interface CheckThisViewProps extends SceneNavigation {
   initialFile?: File;
   fileUpload?: InlineUploadState;
   onFileChange?: (file?: File) => void;
-  onRetryFile?: () => void;
   error?: string;
   errorKind?: "refused" | "failed";
   busy?: boolean;
@@ -126,7 +125,6 @@ function ScopedCheckThis({
   initialFile,
   fileUpload,
   onFileChange,
-  onRetryFile,
   error,
   errorKind = "refused",
   busy = false,
@@ -416,14 +414,12 @@ function ScopedCheckThis({
                 </Button>
               </div>
               {file && (
-                <FileUploadList phone={phone}>
+                <FileUploadList phone={phone} embedded>
                   <InlineUploadRow
                     file={file}
                     state={fileUpload}
                     phone={phone}
-                    onRetry={
-                      readOnly || busy ? undefined : (onRetryFile ?? submit)
-                    }
+                    onRetry={readOnly || busy ? undefined : submit}
                     onDismiss={
                       readOnly || busy
                         ? undefined

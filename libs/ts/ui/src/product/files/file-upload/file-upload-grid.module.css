@@ -47,6 +47,18 @@
   box-shadow: none;
 }
 
+.list[data-embedded] {
+  box-shadow: none;
+}
+
+.list[data-phone][data-embedded],
+.list[data-phone][data-embedded] > .row[data-phone] {
+  --file-row-start-padding: 0px;
+  --file-row-end-padding: 0px;
+  --file-row-start-track: var(--file-upload-glyph-size);
+  --file-row-end-track: var(--file-row-end);
+}
+
 .row {
   position: relative;
   grid-column: 1 / -1;
