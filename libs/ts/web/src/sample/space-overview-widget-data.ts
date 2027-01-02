@@ -249,12 +249,10 @@ export function overviewLive(
       readerRequestCount: waits.length,
       tally: {
         chapters:
-          scene?.chapters.map((chapter, index, chapters) => ({
+          scene?.chapters.map((chapter, index) => ({
             number: index + 1,
-            label:
-              index === chapters.length - 1 && chapter.live
-                ? "now"
-                : `${String(chapter.tasksDone)} ended`,
+            label: chapter.title,
+            tasksEnded: chapter.tasksDone,
           })) ?? [],
         checks: goal.checks.map((check) => ({
           key: check.id,

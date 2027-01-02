@@ -287,6 +287,13 @@
   min-inline-size: 0;
 }
 
+.phonePaneTitle {
+  margin: 0;
+  min-inline-size: 0;
+  font: var(--type-headline-md);
+  overflow-wrap: anywhere;
+}
+
 .phonePanePosition {
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);

@@ -8,4 +8,8 @@ export type {
   AgentSpendRecord,
 } from "./agent-spend";
 
-export { HomeAgentSpend, type HomeSpendReading } from "./home-content";
+export {
+  HomeAgentSpend,
+  spendHomeRows,
+  type HomeSpendReading,
+} from "./home-content";

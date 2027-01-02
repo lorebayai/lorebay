@@ -11,4 +11,4 @@ export {
   type LiveNowViewer,
 } from "./live-now";
 
-export { HomeLiveNow, type LiveReading } from "./home-content";
+export { HomeLiveNow, liveHomeRows, type LiveReading } from "./home-content";

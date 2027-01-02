@@ -6,6 +6,7 @@ import type { Request } from "../../spaces/requests/request";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import {
   HomeAgentSpend,
+  spendHomeRows,
   type AgentSpendProps,
   type HomeSpendReading,
 } from "@lorebay/ui/agent-spend";
@@ -31,7 +32,11 @@ import { HomeGetStarted } from "@lorebay/ui/get-started";
 import { Icon } from "@lorebay/ui/icon";
 import type { KnowledgeToReviewProps } from "@lorebay/ui/knowledge-to-review";
 import { HomeLatestResults, type ResultCard } from "@lorebay/ui/latest-results";
-import { HomeLiveNow, type LiveReading } from "@lorebay/ui/live-now";
+import {
+  HomeLiveNow,
+  liveHomeRows,
+  type LiveReading,
+} from "@lorebay/ui/live-now";
 import type { PinnedProps, PinnedRecord } from "@lorebay/ui/pinned";
 import { StatFigure } from "@lorebay/ui/stat-figure";
 import {
@@ -192,6 +197,18 @@ export type HomeSecondaryData = {
   };
 };
 
+function askedRows({
+  data,
+  scope,
+  filters,
+}: Pick<Props, "data" | "scope" | "filters">) {
+  return data.askedByYou.filter(
+    ({ request }) =>
+      inScope(scope, request.target.spaceId) &&
+      (!filters?.agent || request.asker === filters.agent),
+  );
+}
+
 function Asked({
   size,
   phone,
@@ -205,20 +222,14 @@ function Asked({
   filters,
 }: BodyProps) {
   const format = useFormats();
-  const records = data.askedByYou
-    .filter(
-      ({ request }) =>
-        inScope(scope, request.target.spaceId) &&
-        (!filters?.agent || request.asker === filters.agent),
-    )
-    .sort(
-      (a, b) =>
-        (order === "person" ? format.compare(a.person, b.person) : 0) ||
-        (order === "space"
-          ? format.compare(a.request.target.spaceId, b.request.target.spaceId)
-          : 0) ||
-        b.request.minutes - a.request.minutes,
-    );
+  const records = askedRows({ data, scope, filters }).sort(
+    (a, b) =>
+      (order === "person" ? format.compare(a.person, b.person) : 0) ||
+      (order === "space"
+        ? format.compare(a.request.target.spaceId, b.request.target.spaceId)
+        : 0) ||
+      b.request.minutes - a.request.minutes,
+  );
   return (
     <HomeAskedByYou
       size={size}
@@ -260,6 +271,7 @@ export function secondaryHidden(
   scope?: readonly string[],
   followAlong?: boolean,
   verdict?: Props["resultReview"],
+  kind?: string,
 ) {
   const counts = doneLatelyTotals({
     today: data.today,
@@ -267,10 +279,11 @@ export function secondaryHidden(
     scopeIds: scope,
   });
   return (
-    !counts.goalsAchieved &&
-    !counts.resultsAccepted &&
-    !acceptedThisWeek(data, scope, followAlong).length &&
-    !(verdict === "accepted" && inScope(scope, data.decidedResult?.space))
+    (kind === "result" || !counts.goalsAchieved) &&
+    (kind === "goal" ||
+      (!counts.resultsAccepted &&
+        !acceptedThisWeek(data, scope, followAlong).length &&
+        !(verdict === "accepted" && inScope(scope, data.decidedResult?.space))))
   );
 }
 
@@ -316,7 +329,10 @@ function Done({
     ],
     scopeIds: scope,
   };
-  if (!preview && secondaryHidden(data, scope, followAlong, resultReview))
+  if (
+    !preview &&
+    secondaryHidden(data, scope, followAlong, resultReview, filters?.kind)
+  )
     return null;
   const kind =
     filters?.kind === "result" || filters?.kind === "goal"
@@ -369,6 +385,21 @@ function Done({
   );
 }
 
+function feedRows({
+  data,
+  scope,
+  filters,
+}: Pick<Props, "data" | "scope" | "filters">) {
+  return data.feed.filter(
+    (record) =>
+      record.space &&
+      inScope(scope, record.space) &&
+      (!filters?.kind || record.group === filters.kind) &&
+      (!filters?.agent || (record.byId ?? record.by) === filters.agent) &&
+      (!filters?.goal || record.request?.target.title === filters.goal),
+  );
+}
+
 function Feed({
   size,
   phone,
@@ -382,15 +413,7 @@ function Feed({
   filters,
 }: BodyProps) {
   const t = useTranslations();
-  const records = data.feed
-    .filter(
-      (record) =>
-        record.space &&
-        inScope(scope, record.space) &&
-        (!filters?.kind || record.group === filters.kind) &&
-        (!filters?.agent || (record.byId ?? record.by) === filters.agent) &&
-        (!filters?.goal || record.request?.target.title === filters.goal),
-    )
+  const records = feedRows({ data, scope, filters })
     .sort(
       (a, b) =>
         (order === "unseen" ? Number(b.unread) - Number(a.unread) : 0) ||
@@ -438,24 +461,17 @@ function Feed({
   );
 }
 
-function Knowledge({
-  size,
-  phone,
-  preview,
-  scope,
-  waiting,
-  readOnly,
-  offline,
-  fullList,
-  onOpen,
+function knowledgeRows({
   data,
-  routeToSpace,
-  contributors,
-  order,
+  scope,
   filters,
-}: BodyProps) {
-  const t = useTranslations();
-  const format = useFormats();
+  waiting,
+  preview,
+  readOnly,
+}: Pick<
+  Props,
+  "data" | "scope" | "filters" | "waiting" | "preview" | "readOnly"
+>) {
   const waitingRequests = preview ? undefined : waiting;
   const currentRequests = new Map(
     (waitingRequests ?? data.galleryRequests).map((request) => [
@@ -463,7 +479,7 @@ function Knowledge({
       request,
     ]),
   );
-  const records = data.knowledge.batches
+  return data.knowledge.batches
     .filter(
       (batch) =>
         !readOnly &&
@@ -491,15 +507,42 @@ function Knowledge({
           href: requestHref(request),
         },
       ];
-    })
-    .sort(
-      (a, b) =>
-        Number(b.waitingOn.id === data.knowledge.reader.id) -
-          Number(a.waitingOn.id === data.knowledge.reader.id) ||
-        (order === "space" ? format.compare(a.space.name, b.space.name) : 0) ||
-        (order === "most" ? b.changeCount - a.changeCount : 0) ||
-        b.ageMinutes - a.ageMinutes,
-    );
+    });
+}
+
+function Knowledge({
+  size,
+  phone,
+  preview,
+  scope,
+  waiting,
+  readOnly,
+  offline,
+  fullList,
+  onOpen,
+  data,
+  routeToSpace,
+  contributors,
+  order,
+  filters,
+}: BodyProps) {
+  const t = useTranslations();
+  const format = useFormats();
+  const records = knowledgeRows({
+    data,
+    scope,
+    filters,
+    waiting,
+    preview,
+    readOnly,
+  }).sort(
+    (a, b) =>
+      Number(b.waitingOn.id === data.knowledge.reader.id) -
+        Number(a.waitingOn.id === data.knowledge.reader.id) ||
+      (order === "space" ? format.compare(a.space.name, b.space.name) : 0) ||
+      (order === "most" ? b.changeCount - a.changeCount : 0) ||
+      b.ageMinutes - a.ageMinutes,
+  );
   if (!records.length)
     return (
       <Empty
@@ -754,6 +797,25 @@ function usedWords(
   return "";
 }
 
+function toolRows({
+  data,
+  scope,
+  filters,
+  readOnly,
+}: Pick<Props, "data" | "scope" | "filters" | "readOnly">) {
+  return data.tools.filter(
+    (record) =>
+      !readOnly &&
+      (!filters?.state || record.status.state === filters.state) &&
+      (!filters?.agent ||
+        signInAgents(record).some(({ name }) => name === filters.agent)) &&
+      // An agent still waiting for its first space has none to match.
+      (record.spaceIds.length
+        ? record.spaceIds.some((id) => inScope(scope, id))
+        : !scope),
+  );
+}
+
 function Connected({
   size,
   phone,
@@ -770,26 +832,14 @@ function Connected({
 }: BodyProps) {
   const t = useTranslations();
   const format = useFormats();
-  const records = data.tools
-    .filter(
-      (record) =>
-        !readOnly &&
-        (!filters?.state || record.status.state === filters.state) &&
-        (!filters?.agent ||
-          signInAgents(record).some(({ name }) => name === filters.agent)) &&
-        // An agent still waiting for its first space has none to match.
-        (record.spaceIds.length
-          ? record.spaceIds.some((id) => inScope(scope, id))
-          : !scope),
-    )
-    .sort((a, b) =>
-      order === "tool"
-        ? format.compare(a.name, b.name)
-        : order === "agent"
-          ? format.compare(a.agent.name, b.agent.name)
-          : toolStates.indexOf(a.status.state) -
-            toolStates.indexOf(b.status.state),
-    );
+  const records = toolRows({ data, scope, filters, readOnly }).sort((a, b) =>
+    order === "tool"
+      ? format.compare(a.name, b.name)
+      : order === "agent"
+        ? format.compare(a.agent.name, b.agent.name)
+        : toolStates.indexOf(a.status.state) -
+          toolStates.indexOf(b.status.state),
+  );
   const needsAttention = records.filter(
     ({ status }) => status.state !== "live",
   );
@@ -1037,15 +1087,69 @@ const bodies = {
   storage: Storage,
 } satisfies Record<SecondaryKind, (props: BodyProps) => ReactNode>;
 
+function secondaryScope({
+  kind,
+  scope,
+  visibleSpaces,
+}: Pick<Props, "kind" | "scope" | "visibleSpaces">) {
+  const savedScope = scope?.length ? scope : undefined;
+  return visibleSpaces && kind !== "pinned"
+    ? visibleSpaces.filter((space) => !savedScope || savedScope.includes(space))
+    : savedScope;
+}
+
+export function emptySecondary(
+  input: Pick<
+    Props,
+    | "kind"
+    | "data"
+    | "scope"
+    | "visibleSpaces"
+    | "filters"
+    | "waiting"
+    | "readOnly"
+    | "followAlong"
+    | "resultReview"
+  >,
+) {
+  const { kind, data, filters, followAlong, resultReview } = input;
+  const scope = secondaryScope(input);
+  const query = { ...input, scope };
+  switch (kind) {
+    case "asked":
+      return !askedRows(query).length;
+    case "done":
+      return secondaryHidden(
+        data,
+        scope,
+        followAlong,
+        resultReview,
+        filters?.kind,
+      );
+    case "feed":
+      return !feedRows(query).length;
+    case "knowledge":
+      return !knowledgeRows(query).length;
+    case "live":
+      return !liveHomeRows(data.live, query).length;
+    case "spend":
+      return !spendHomeRows(data.spend, query).length;
+    case "results":
+      return !data.latestResults.some(({ spaceId }) => inScope(scope, spaceId));
+    case "tools":
+      return !toolRows(query).length;
+    case "cant-open":
+      return !data.inaccessible.some(({ spaceId }) => inScope(scope, spaceId));
+    case "storage":
+      return !data.storage?.usage;
+    default:
+      return false;
+  }
+}
+
 export function SecondaryContent({ kind, ...props }: Props) {
   const Body = bodies[kind];
-  const savedScope = props.scope?.length ? props.scope : undefined;
-  const scope =
-    props.visibleSpaces && kind !== "pinned"
-      ? props.visibleSpaces.filter(
-          (space) => !savedScope || savedScope.includes(space),
-        )
-      : savedScope;
+  const scope = secondaryScope({ kind, ...props });
   const body = (
     <WidgetBody kind={kind} phone={props.phone} preview={props.preview}>
       <Body {...props} scope={scope} />

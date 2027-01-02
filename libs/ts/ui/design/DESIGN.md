@@ -2372,6 +2372,7 @@ components:
   knowledge-pane-side: {width: 304px}
   home-page: {width: 1080px}
   overview-page: {width: 1080px}
+  people-panel: {width: 400px}
   card-grid: {height: 272px}
   card-grid-gap: {size: 20px}
   card-summary-row: {height: 56px}

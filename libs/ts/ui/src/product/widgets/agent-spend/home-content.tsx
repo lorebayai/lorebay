@@ -30,6 +30,24 @@ export type HomeSpendReading = {
   vendor?: string;
   goalNames?: readonly string[];
 };
+export function spendHomeRows(
+  rows: readonly HomeSpendReading[],
+  {
+    scope,
+    filters,
+    readOnly,
+  }: Pick<WidgetContentProps, "scope" | "filters" | "readOnly">,
+) {
+  return rows.filter(
+    (row) =>
+      inScope(scope, row.space) &&
+      !readOnly &&
+      row.visible &&
+      (!filters?.vendor || row.vendor === filters.vendor) &&
+      (!filters?.goal || row.goalNames?.includes(filters.goal)),
+  );
+}
+
 export function HomeAgentSpend({
   size,
   phone,
@@ -52,23 +70,14 @@ export function HomeAgentSpend({
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const records = data.spend
-    .filter(
-      (row) =>
-        inScope(scope, row.space) &&
-        !readOnly &&
-        row.visible &&
-        (!filters?.vendor || row.vendor === filters.vendor) &&
-        (!filters?.goal || row.goalNames?.includes(filters.goal)),
-    )
-    .sort(
-      (a, b) =>
-        (order === "largest"
-          ? compareReports(a.record, b.record, "largest-figure")
-          : 0) ||
-        compareReports(a.record, b.record, "latest-report") ||
-        format.compare(a.name, b.name),
-    );
+  const records = spendHomeRows(data.spend, { scope, filters, readOnly }).sort(
+    (a, b) =>
+      (order === "largest"
+        ? compareReports(a.record, b.record, "largest-figure")
+        : 0) ||
+      compareReports(a.record, b.record, "latest-report") ||
+      format.compare(a.name, b.name),
+  );
   if (!records.length)
     return (
       <Empty

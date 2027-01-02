@@ -5,7 +5,19 @@
   min-block-size: 0;
 }
 .peoplePanel {
-  --side-panel-width: 35rem;
+  --side-panel-width: var(--people-panel-width);
+}
+
+.peoplePanel[data-variant="overlay"][data-record]:not([data-phone]) {
+  block-size: calc(100dvh - var(--space-md) * 2);
+  margin-block: var(--space-md);
+  margin-inline-end: var(--space-md);
+  border-radius: var(--radius-xl);
+}
+
+.peoplePanel h2 {
+  font: var(--type-body-lg);
+  font-weight: 600;
 }
 
 .people[data-phone] {
@@ -14,58 +26,37 @@
 }
 
 .peopleSummary,
-.peopleFilters,
-.groupControl,
-.peopleGroupHead {
+.personLine {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2xs) var(--space-sm);
+  gap: var(--space-sm);
 }
 
-.groupControl {
-  flex-wrap: wrap;
-  min-inline-size: 0;
-  gap: var(--space-xs);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+.personTrigger {
+  font: var(--type-body-md);
+  font-weight: 600;
 }
 
-.groupControl > span {
-  flex: none;
+.personTrigger > span {
+  flex: 1;
+}
+
+.personLine > bdi {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.groupControl .groupSelect {
-  inline-size: fit-content;
+.personPanel {
+  max-inline-size: none;
+  padding: 0;
+  background: var(--color-surface-sunken);
 }
 
-.people[data-phone] .peopleFilterChips {
-  min-block-size: var(--space-target-touch);
-}
-
-.people[data-phone] .peopleSummary {
-  display: grid;
-}
-
-.peopleGroupHead h3 {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-xs);
-  margin: 0;
-  color: var(--color-on-surface);
+.groupHeading {
+  margin-block: var(--space-sm) 0;
   font: var(--type-headline-sm);
-}
-
-.peopleGroupHead h3 span {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.peopleAges {
-  display: grid;
-  gap: var(--space-2xs);
-  min-inline-size: 0;
 }
 
 .peopleRows {
