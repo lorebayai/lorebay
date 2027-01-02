@@ -3766,11 +3766,18 @@ components:
   task-review-padding-block-wide: {size: 48px}
   task-review-padding-inline-wide: {size: 56px}
   task-review-quote: {size: 2.5rem, typography: "600 var(--task-review-quote-size)/1.12 var(--font-fraunces)"}
+  task-review-quote-wide: {size: 2.875rem, typography: "600 var(--task-review-quote-wide-size)/1.12 var(--font-fraunces)"}
   task-review-quote-long: {size: 1.875rem, typography: "600 var(--task-review-quote-long-size)/1.18 var(--font-fraunces)"}
-  task-review-quote-phone: {size: 1.8125rem, typography: "600 var(--task-review-quote-phone-size)/1.15 var(--font-fraunces)"}
-  task-review-quote-phone-long: {size: 1.5625rem, typography: "600 var(--task-review-quote-phone-long-size)/1.2 var(--font-fraunces)"}
-  task-review-check-title: {size: 1.75rem, typography: "600 var(--task-review-check-title-size)/1.18 var(--font-fraunces)"}
-  task-review-check-title-phone: {size: 1.5rem, typography: "600 var(--task-review-check-title-phone-size)/1.2 var(--font-fraunces)"}
+  task-review-quote-wide-long: {size: 2.125rem, typography: "600 var(--task-review-quote-wide-long-size)/1.16 var(--font-fraunces)"}
+  task-review-quote-phone: {size: 1.6875rem, typography: "600 var(--task-review-quote-phone-size)/1.15 var(--font-fraunces)"}
+  task-review-quote-phone-long: {size: 1.4375rem, typography: "600 var(--task-review-quote-phone-long-size)/1.2 var(--font-fraunces)"}
+  task-review-check-title: {size: 2.125rem, typography: "600 var(--task-review-check-title-size)/1.16 var(--font-fraunces)"}
+  task-review-check-title-wide: {size: 2.5rem, typography: "600 var(--task-review-check-title-wide-size)/1.14 var(--font-fraunces)"}
+  task-review-check-title-phone: {size: 1.75rem, typography: "600 var(--task-review-check-title-phone-size)/1.18 var(--font-fraunces)"}
+  task-review-evidence-mono: {size: 0.9375rem, typography: "400 var(--task-review-evidence-mono-size)/1.55 var(--font-ibm-plex-mono)"}
+  task-review-field-text: {size: 1rem, typography: "400 var(--task-review-field-text-size)/1.5 var(--font-instrument-sans)"}
+  task-review-count: {size: 1.625rem, typography: "600 var(--task-review-count-size)/1.1 var(--font-fraunces)"}
+  task-review-count-phone: {size: 1.5rem, typography: "600 var(--task-review-count-phone-size)/1.1 var(--font-fraunces)"}
   task-review-row: {height: 56px}
   task-review-mark: {size: 14px}
   task-review-mark-ring: {size: 1.5px}
