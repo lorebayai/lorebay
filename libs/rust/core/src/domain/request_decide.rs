@@ -2431,7 +2431,7 @@ async fn check_form_after_settle(
     Ok(())
 }
 
-fn is_erased_question(row: &space_person_request::Model) -> bool {
+pub(super) fn is_erased_question(row: &space_person_request::Model) -> bool {
     row.kind == "question" && row.words_removed
 }
 

@@ -47,7 +47,7 @@ use super::previews::{file_kind, readable_versions};
 use super::request_arrivals_format::passed_reason_message;
 use super::request_ask::stored_approval_file;
 use super::request_decide::{
-    decision_outcome, live_database_now, option_label, own_words, relay_outcome,
+    decision_outcome, is_erased_question, live_database_now, option_label, own_words, relay_outcome,
 };
 use super::request_not_me::{
     apply_due_void, apply_offer_void_meta, close_void, closing_voids, not_me_command,
@@ -754,6 +754,10 @@ pub struct PersonRequestListItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deciders: Option<Vec<PersonRequestPerson>>,
     pub words: Option<RequestWords>,
+    /// Whether the operator erased this Question's prompt or an option label, independent of state.
+    #[builder(default = false)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub words_removed: bool,
     /// Says why nothing is left to change, to the parties of a request still open.
     #[builder(default = None)]
     pub already_holds: Option<String>,
@@ -2449,6 +2453,7 @@ impl RequestProjection<'_> {
             decisions: self.parent_decisions(row, may_decide, &proposals, deciders.as_deref()),
             deciders,
             words: self.request_words(row, readable_goals)?,
+            words_removed: is_erased_question(row),
             already_holds: None,
             resolution: self.resolution(row, &proposals)?,
             receipts: Some(request_receipts(row)),
@@ -2661,7 +2666,8 @@ impl RequestProjection<'_> {
         if !matches!(
             self.mode,
             RequestProjectionMode::Full | RequestProjectionMode::FullWithHeldEdits
-        ) || self.held_spaces(row).next().is_some()
+        ) || is_erased_question(row)
+            || self.held_spaces(row).next().is_some()
         {
             return Ok(None);
         }
@@ -2735,7 +2741,10 @@ impl RequestProjection<'_> {
         proposals: &[KnowledgeProposal],
         deciders: Option<&[PersonRequestPerson]>,
     ) -> Vec<RequestDecision> {
-        if row.status != "pending" || self.held_spaces(row).next().is_some() {
+        if row.status != "pending"
+            || is_erased_question(row)
+            || self.held_spaces(row).next().is_some()
+        {
             return Vec::new();
         }
         let mut decisions = if row.kind == "goal_proposal" || row.kind == "goal_change" {
@@ -3552,12 +3561,7 @@ impl RequestProjection<'_> {
             .get(&hold.id)
             .and_then(|pick| pick.expired_at())
             .is_some();
-        if hold.kind == "pick"
-            && row.kind == "question"
-            && row.words_removed
-            && hold.state == "held"
-            && due
-        {
+        if hold.kind == "pick" && is_erased_question(row) && hold.state == "held" && due {
             "taken_back".into()
         } else if row.host_kind.is_none() && hold.state == "held" && due {
             "settled".into()
@@ -4913,7 +4917,7 @@ pub(super) async fn computed_requests(
                 }
             } else if row.host_kind.is_none()
                 && row.status == "pending"
-                && !(row.kind == "question" && row.words_removed)
+                && !is_erased_question(&row)
             {
                 row.status = "resolved".into();
                 row.decided_by = Some(hold.holder_person_id);

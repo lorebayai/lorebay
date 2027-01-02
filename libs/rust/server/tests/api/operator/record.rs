@@ -27,7 +27,10 @@ use super::{
 };
 use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::reference_host::ensure_example_built;
-use crate::helpers::{Fixture, browser_session, json_call};
+use crate::helpers::{
+    Fixture, browser_session, consent_oauth_code, exchange_oauth_code, join_space_agent, json_call,
+    register_oauth_client,
+};
 use crate::listeners::{configure, serve};
 use crate::notifications::{agent_in_space, capture_auth, tool};
 
@@ -1132,6 +1135,11 @@ async fn assert_goal_request_reads(t: &Test, seeded: &SeededGoal) -> Result<()> 
             text.contains("Erased by the server's operator") && !text.contains(old),
             "{kind}: {text}"
         );
+        if kind == "question" {
+            assert_eq!(req["words_removed"], json!(true), "{kind}: {req}");
+        } else {
+            assert!(req.get("words_removed").is_none(), "{kind}: {req}");
+        }
     }
     let search = t
         .api(
@@ -1622,5 +1630,184 @@ async fn assert_approval_gate_kept_pending(
         )
         .await;
     assert_eq!(approval_after["status"], "pending", "{approval_after}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn operator_erase_question_prompt_removes_read_decisions() -> Result<()> {
+    let t = Test::new(&["alice", "bob"], None).await?;
+    let (agent, space) = agent_in_space((t.public, t.internal), &t.alice, "Team").await?;
+    t.api(
+        ("POST", "/v1/namespaces/team/spaces/team/members"),
+        json!({"person": "bob", "role": "admin"}),
+        201,
+    )
+    .await;
+    let shared = shared_channel_token(&t, &space).await;
+    let asked = tool(
+        t.public,
+        &agent,
+        "ask_question",
+        json!({
+            "space_id": space,
+            "question": "Private prompt wording?",
+            "options": [{"label": "Coast"}, {"label": "Inland"}],
+        }),
+    )
+    .await?;
+    let req_id = asked["id"].as_str().context("request id")?;
+    let detail_path = format!("/v1/namespaces/team/spaces/team/requests/{req_id}");
+    assert_open_question_before_erasure(&t, &detail_path).await?;
+    let before_concealed_web = json_call(
+        t.public,
+        ("GET", &format!("/api{detail_path}")),
+        &shared,
+        Value::Null,
+        200,
+    )
+    .await;
+    let mut before_concealed_mcp = tool(
+        t.public,
+        &shared,
+        "get_request",
+        json!({"request_id": req_id}),
+    )
+    .await?;
+    if let Some(obj) = before_concealed_mcp.as_object_mut() {
+        obj.remove("arrived");
+    }
+
+    t.cli(req_id, "prompt", Some(req_id)).await?;
+
+    assert_erased_open_question_reads(
+        &t,
+        req_id,
+        &detail_path,
+        &shared,
+        (&before_concealed_web, &before_concealed_mcp),
+    )
+    .await?;
+    t.close().await;
+    Ok(())
+}
+
+async fn shared_channel_token(t: &Test, space: &str) -> String {
+    let prompt = t
+        .api(
+            (
+                "GET",
+                "/v1/namespaces/team/spaces/team/join-prompt?tool=other",
+            ),
+            Value::Null,
+            200,
+        )
+        .await;
+    let client = register_oauth_client(t.public, "Shared bot").await;
+    let code = consent_oauth_code(
+        t.internal,
+        &t.alice,
+        &client,
+        prompt["mcp_address"].as_str().unwrap(),
+        true,
+    )
+    .await;
+    let token = exchange_oauth_code(t.public, &client, &code).await;
+    join_space_agent(
+        t.public,
+        &token,
+        space,
+        ("Shared bot", prompt["join_code"].as_str().unwrap(), 200),
+    )
+    .await;
+    token
+}
+
+async fn assert_open_question_before_erasure(t: &Test, detail_path: &str) -> Result<()> {
+    let before = t.api(("GET", detail_path), Value::Null, 200).await;
+    let ops: Vec<&str> = before["decisions"]
+        .as_array()
+        .context("before decisions")?
+        .iter()
+        .filter_map(|d| d["operation"].as_str())
+        .collect();
+    assert!(
+        ops.contains(&"answer_request")
+            && ops.contains(&"hand_off_request")
+            && ops.contains(&"reassign_request"),
+        "{before}"
+    );
+    assert!(
+        before["deciders"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|p| p["name"] == "bob")),
+        "{before}"
+    );
+    assert!(before.get("words_removed").is_none(), "{before}");
+    Ok(())
+}
+
+async fn assert_erased_open_question_reads(
+    t: &Test,
+    req_id: &str,
+    detail_path: &str,
+    shared: &str,
+    (before_concealed_web, before_concealed_mcp): (&Value, &Value),
+) -> Result<()> {
+    let after = t.api(("GET", detail_path), Value::Null, 200).await;
+    assert_eq!(after["words_removed"], json!(true), "{after}");
+    assert_eq!(after["state"], "open", "{after}");
+    assert!(
+        after["words"]["question"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("Erased by the server's operator")),
+        "{after}"
+    );
+    assert_eq!(after["decisions"], json!([]), "{after}");
+    assert!(after.get("deciders").is_none(), "{after}");
+
+    let list = t
+        .api(
+            ("GET", "/v1/namespaces/team/spaces/team/requests"),
+            Value::Null,
+            200,
+        )
+        .await;
+    let listed = list["items"]
+        .as_array()
+        .context("list items")?
+        .iter()
+        .find(|item| item["id"] == req_id)
+        .context("listed erased question")?;
+    assert_eq!(listed["words_removed"], json!(true), "{listed}");
+    assert_eq!(listed["state"], "open", "{listed}");
+    assert_eq!(listed["decisions"], json!([]), "{listed}");
+    assert!(listed.get("deciders").is_none(), "{listed}");
+
+    let after_concealed_web = json_call(
+        t.public,
+        ("GET", &format!("/api{detail_path}")),
+        shared,
+        Value::Null,
+        200,
+    )
+    .await;
+    let mut after_concealed_mcp = tool(
+        t.public,
+        shared,
+        "get_request",
+        json!({"request_id": req_id}),
+    )
+    .await?;
+    if let Some(obj) = after_concealed_mcp.as_object_mut() {
+        obj.remove("arrived");
+    }
+    assert_eq!(&after_concealed_web, before_concealed_web);
+    assert_eq!(&after_concealed_mcp, before_concealed_mcp);
+    assert_eq!(
+        after_concealed_web.as_object().map(serde_json::Map::len),
+        Some(2)
+    );
+    assert!(after_concealed_web.get("words_removed").is_none());
+    assert!(after_concealed_web.get("asker").is_none());
     Ok(())
 }

@@ -279,7 +279,7 @@ async fn declared_tool(
     let reg = json_call(public, ("POST", "/api/oauth/register"), "", body, 201).await;
     let client = reg["client_id"].as_str().unwrap();
     let resource = prompt["mcp_address"].as_str().unwrap();
-    let code = consent_oauth_code(internal, person, client, resource).await;
+    let code = consent_oauth_code(internal, person, client, resource, false).await;
     exchange_oauth_code(public, client, &code).await
 }
 

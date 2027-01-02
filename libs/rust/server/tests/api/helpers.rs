@@ -1036,6 +1036,7 @@ pub async fn oauth_agent_connection(
         person,
         &client,
         prompt["mcp_address"].as_str().unwrap(),
+        false,
     )
     .await;
     exchange_oauth_code(public, &client, &code).await
@@ -1062,6 +1063,7 @@ pub async fn consent_oauth_code(
     person: &str,
     client: &str,
     resource: &str,
+    posts: bool,
 ) -> String {
     let consent = json_call(
         internal,
@@ -1077,7 +1079,7 @@ pub async fn consent_oauth_code(
                 "resource": resource
             },
             "decision": "connect",
-            "posts": false
+            "posts": posts
         }),
         201,
     )
