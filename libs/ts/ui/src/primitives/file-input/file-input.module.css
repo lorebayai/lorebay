@@ -402,10 +402,24 @@
 
 .logoSheet {
   display: grid;
-  gap: var(--space-sm);
-  padding: var(--space-lg) max(var(--space-md), env(safe-area-inset-right))
+  gap: var(--space-md);
+  padding: var(--space-xs) max(var(--space-md), env(safe-area-inset-right))
     max(var(--space-md), env(safe-area-inset-bottom))
     max(var(--space-md), env(safe-area-inset-left));
+}
+
+.sheetHead {
+  display: grid;
+  grid-template-columns: var(--file-upload-glyph-size) minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--space-sm);
+}
+
+.sheetCopy {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .sheetReason {

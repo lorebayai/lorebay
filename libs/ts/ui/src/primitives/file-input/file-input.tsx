@@ -29,6 +29,7 @@ import {
   DrawerBackdrop,
   DrawerContent,
   DrawerDescription,
+  DrawerHandle,
   DrawerTitle,
   DrawerTrigger,
 } from "../drawer";
@@ -574,19 +575,30 @@ export function FileInput({
                             />
                             <DrawerBackdrop />
                             <DrawerContent className={styles.logoSheet}>
-                              <DrawerTitle>
-                                <bdi>{image.name}</bdi>
-                              </DrawerTitle>
-                              {rowStatus && (
-                                <DrawerDescription
-                                  className={cx(
-                                    styles.sheetReason,
-                                    Boolean(error) && styles.rowError,
-                                  )}
+                              <DrawerHandle />
+                              <div className={styles.sheetHead}>
+                                <span
+                                  className={styles.thumb}
+                                  aria-hidden="true"
                                 >
-                                  {rowStatus}
-                                </DrawerDescription>
-                              )}
+                                  {preview || <Icon icon={ImageIcon} />}
+                                </span>
+                                <div className={styles.sheetCopy}>
+                                  <DrawerTitle>
+                                    <bdi>{image.name}</bdi>
+                                  </DrawerTitle>
+                                  {rowStatus && (
+                                    <DrawerDescription
+                                      className={cx(
+                                        styles.sheetReason,
+                                        Boolean(error) && styles.rowError,
+                                      )}
+                                    >
+                                      {rowStatus}
+                                    </DrawerDescription>
+                                  )}
+                                </div>
+                              </div>
                               <div className={styles.sheetActions}>
                                 {canRetry && (
                                   <Button
