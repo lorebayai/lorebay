@@ -21,6 +21,7 @@ import knowledge from "./knowledge.json";
 import knowledgeReview from "./knowledge-review.json";
 import knowledgeServer from "./knowledge-server.json";
 import library from "./library.json";
+import knowledgeErase from "./knowledge-erase.json";
 import outlines from "./outlines.json";
 import pageServer from "./page-server.json";
 import people from "./people.json";
@@ -65,6 +66,7 @@ export default {
   knowledgeReview,
   knowledgeServer,
   library,
+  knowledgeErase,
   outlines,
   pageServer,
   people,

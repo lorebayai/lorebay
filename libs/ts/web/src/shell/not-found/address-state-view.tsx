@@ -146,7 +146,10 @@ export function AddressStateView(props: AddressStateViewProps) {
       />
     );
     return (
-      <div className={styles.moment}>
+      <div
+        className={styles.moment}
+        data-removed-phone={props.phone || undefined}
+      >
         <ErrorState
           variant="generic"
           appearance="shell"

@@ -45,6 +45,14 @@
   border-inline-end: 1px solid var(--color-outline-subtle);
 }
 
+.sheet[data-single] {
+  min-block-size: 0;
+}
+
+.sheet[data-single] .note {
+  padding: var(--space-xs) var(--space-md);
+}
+
 @media (width >= 1600px) {
   .queue {
     flex-basis: 320px;

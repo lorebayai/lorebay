@@ -132,6 +132,8 @@ export function RequestDetail({
   navigation,
   changesDecisions,
   knowledgeReview,
+  eraseProposal,
+  otherEraseActions,
   proposalNotMe,
   approveLabel,
   approveAccessibleName,
@@ -189,6 +191,12 @@ export function RequestDetail({
   navigation: RouteNavigation;
   changesDecisions?: RequestReviewDecisions;
   knowledgeReview?: KnowledgeReviewActions;
+  eraseProposal?: (id: string) => ReactNode;
+  otherEraseActions?: readonly {
+    id: string;
+    label?: string;
+    action: ReactNode;
+  }[];
   proposalNotMe?: ProposalNotMeControl;
   approveLabel?: string;
   approveAccessibleName?: string;
@@ -1679,6 +1687,7 @@ export function RequestDetail({
                             {line}
                           </p>
                         ))}
+                        {eraseProposal?.(id)}
                       </li>
                     );
                   },
@@ -1706,6 +1715,7 @@ export function RequestDetail({
                 waiting && !actionOverride ? knowledgeReview : undefined
               }
               knowledgeSuspended={actionsSuspended}
+              eraseProposal={eraseProposal}
               proposalNotMe={notMeControl}
               revised={revised}
               declineDrafts={declineDrafts}
@@ -1756,6 +1766,16 @@ export function RequestDetail({
               settled={decisionRecorded}
               sheet={{ why: isCard ? undefined : why }}
             />
+          )}
+          {!!otherEraseActions?.length && (
+            <ul className={css.knowledgeDecisions} role="list">
+              {otherEraseActions.map(({ id, label, action }) => (
+                <li key={id}>
+                  {label && <span dir="auto">{label}</span>}
+                  {action}
+                </li>
+              ))}
+            </ul>
           )}
           {goneReasons.map(({ proposalId, title, value }) => (
             <UnsentWords

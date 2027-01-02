@@ -909,7 +909,7 @@ function KnowledgeRecordStory({
       ? "read"
       : editorStates.has(state)
         ? "edit"
-        : historyStates.has(state)
+        : historyStates.has(state) && !(phone && state === "erase-version")
           ? "history"
           : [
                 "review-rule",
@@ -2155,10 +2155,6 @@ function KnowledgeRecordStory({
     }
     if (action === "/erase" && canErase) {
       setDialog("erase");
-      return;
-    }
-    if (action === "/erase-rights" && admin) {
-      setReceipt("Only a space Owner can erase Knowledge for good.");
       return;
     }
     const opened = currentEntry.attachments?.find(

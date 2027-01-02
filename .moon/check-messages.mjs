@@ -114,7 +114,7 @@ const owners = [
   [/^views\/spaces\/knowledge\/review\//, ["knowledge", "knowledgeReview"]],
   [
     /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,
-    "library",
+    ["library", "knowledgeErase"],
   ],
   [
     /^views\/spaces\/spaces\/space-settings\/space-settings-loading\./,
@@ -179,6 +179,7 @@ const owners = [
   [/^next\/pages\/(file|task)-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],
   [byName("task-offer"), "taskOffer"],
+  [byName("task-proposal-erase"), ["knowledge", "knowledgeErase"]],
   [/^next\/pages\/task\./, ["tasks", "pageServer"]],
   [byName("task|use-task"), "tasks"],
   [byName("goal-live"), ["goalOutlines", "goalPages", "goals"]],
@@ -197,7 +198,7 @@ const owners = [
     ["requests", "requestPages"],
   ],
   [/^server\/knowledge(-review)?\./, ["knowledge", "knowledgeServer"]],
-  [/^next\/pages\/knowledge/, ["library", "knowledge"]],
+  [/^next\/pages\/knowledge/, ["library", "knowledge", "knowledgeErase"]],
   [/^next\/(actions|handlers)\/personal-context/, "knowledge"],
   [byName("knowledge"), "knowledge"],
   [/^next\/pages\/home\./, ["shell", "pageServer"]],

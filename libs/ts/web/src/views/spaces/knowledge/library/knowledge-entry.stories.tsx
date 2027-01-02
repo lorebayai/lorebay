@@ -578,7 +578,7 @@ function EraseVersionGuardStory({
   return (
     <FrameWebBase.Provider value="/preview/team">
       <KnowledgeEntryStory
-        state="history"
+        state="history-earlier"
         entryId={removeEntry.id}
         phone={false}
       />

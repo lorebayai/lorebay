@@ -1,4 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useTranslations } from "#translator";
+import { Button } from "@lorebay/ui/button";
 import { createRef, useImperativeHandle, useState, type Ref } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -55,14 +57,20 @@ function KnowledgeBatchStory({
   phone = false,
   openAll = false,
   incomplete = false,
+  decided = false,
+  owner = false,
   withdraw,
 }: {
   phone?: boolean;
   openAll?: boolean;
   incomplete?: boolean;
+  decided?: boolean;
+  owner?: boolean;
   withdraw?: Ref<() => void>;
 }) {
+  const t = useTranslations();
   const [withdrawn, setWithdrawn] = useState(false);
+  const [picked, setPicked] = useState<string>();
   useImperativeHandle(
     withdraw,
     () => () => {
@@ -125,18 +133,58 @@ function KnowledgeBatchStory({
         : undefined,
   };
   const navigation = sampleNavigation(sharedFrame);
+  const outcome = decided
+    ? {
+        verb: "Approved",
+        answer: "",
+        knowledgeDecisions: proposals.map(({ id, title, proposed_by }) => ({
+          id,
+          words: title,
+          actor: proposed_by.name,
+          reason: null,
+        })),
+      }
+    : undefined;
   return (
     <FrameWebBase.Provider value={sampleBases.web}>
       <TaskStory state="working" phone={phone} />
       <FocusedRequestView
         variant="drawer"
         phone={phone}
-        request={withdrawn ? { ...request, review: undefined } : request}
+        request={
+          withdrawn || decided ? { ...request, review: undefined } : request
+        }
         actor={focusedQuill.actor}
         space={focusedResearchSpace}
         provenance={focusedQuill.provenance}
         navigation={navigation}
         knowledgeReview={withdrawn ? undefined : knowledgeReview}
+        outcome={outcome}
+        eraseProposal={
+          owner
+            ? (id) => {
+                const proposal = proposals.find(
+                  (proposal) => proposal.id === id,
+                );
+                return proposal && (decided || proposal.state !== "open") ? (
+                  <Button
+                    variant="secondary"
+                    size={phone ? "touch" : "sm"}
+                    onClick={() => setPicked(id)}
+                  >
+                    {t("web.knowledgeErase.eraseForGoodAction")}
+                  </Button>
+                ) : undefined;
+              }
+            : undefined
+        }
+        recovery={
+          picked ? (
+            <p role="status">
+              {proposals.find(({ id }) => id === picked)?.title}
+            </p>
+          ) : undefined
+        }
         notice={
           withdrawn
             ? {
@@ -175,12 +223,21 @@ export const BatchInViewPhone: Story = {
 
 export const BatchPartlyDecided: Story = {
   name: "Task page, a Knowledge batch partly decided",
-  args: {},
+  args: { owner: true },
 };
 
 export const BatchPartlyDecidedPhone: Story = {
   name: "Phone, a Knowledge batch partly decided",
-  args: { phone: true },
+  args: { phone: true, owner: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const BatchDecided: Story = {
+  args: { decided: true, owner: true },
+};
+
+export const BatchDecidedPhone: Story = {
+  args: { decided: true, owner: true, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

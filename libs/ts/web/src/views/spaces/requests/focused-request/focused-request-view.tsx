@@ -67,6 +67,12 @@ export interface FocusedRequestViewProps {
   shortcutsEnabled?: boolean;
   proposalNotMe?: ProposalNotMeControl;
   knowledgeReview?: KnowledgeReviewActions;
+  eraseProposal?: (id: string) => ReactNode;
+  otherEraseActions?: readonly {
+    id: string;
+    label?: string;
+    action: ReactNode;
+  }[];
   settled?: Settled;
   /** A selector for where the drawer returns focus, if not to what had it. */
   finalFocus?: string;
@@ -277,6 +283,8 @@ export function FocusedRequestView({
   readOnlyHint,
   shortcutsEnabled,
   knowledgeReview,
+  eraseProposal,
+  otherEraseActions,
   proposalNotMe,
   settled = emptySettled,
   finalFocus,
@@ -329,6 +337,8 @@ export function FocusedRequestView({
       recovery={recovery}
       readOnlyHint={readOnlyHint}
       knowledgeReview={knowledgeReview}
+      eraseProposal={eraseProposal}
+      otherEraseActions={otherEraseActions}
       proposalNotMe={proposalNotMe}
       restLabel={variant === "page" ? readRestLabel : undefined}
       closed={closedQuestion}

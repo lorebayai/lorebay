@@ -83,6 +83,7 @@ import {
 import { EntryEditor, type EntryConflict } from "./entry-editor";
 import type { InlineUploadState } from "../../tasks/task-page/add-file";
 import css from "./entry-workflow.module.css";
+import { ProposalEraseEffects } from "./proposal-erase-effects";
 
 export interface EntryVersion {
   n: number;
@@ -655,7 +656,7 @@ export function EntryHistory({
                         onDialog("erase");
                       }}
                     >
-                      {t("web.library.confirm.eraseVerb")}
+                      {t("web.knowledgeErase.eraseVerb")}
                     </MenuItem>
                   )}
                 </MenuContent>
@@ -1535,7 +1536,7 @@ export function EntryConfirmation({
     const versionOnly = dialog === "erase-version";
     const proposal = dialog === "erase-proposal";
     const brand = t("brand");
-    const eraseVerb = t("web.library.confirm.eraseVerb");
+    const eraseVerb = t("web.knowledgeErase.eraseVerb");
     return (
       <ConfirmDialog
         key={dialogKey}
@@ -1545,13 +1546,17 @@ export function EntryConfirmation({
         presentation={presentation}
         onOpenChange={close}
         variant="type-to-confirm"
-        title={t("web.library.confirm.eraseTitle")}
+        title={t("web.knowledgeErase.eraseTitle")}
         description={
-          disabled
-            ? t("web.library.confirm.eraseReadOnly")
-            : proposal && !erasePreview?.loading && !erasePreview?.items
-              ? t("web.library.confirm.eraseProposalDescription", { brand })
-              : undefined
+          disabled ? t("web.library.confirm.eraseReadOnly") : undefined
+        }
+        effectsNote={
+          proposal && !erasePreview?.loading
+            ? t("web.knowledgeErase.recallProposal", {
+                email: emailOffered ? "yes" : "no",
+                brand,
+              })
+            : undefined
         }
         consequences={
           erasePreview?.loading ? (
@@ -1562,6 +1567,8 @@ export function EntryConfirmation({
             >
               <Skeleton />
             </div>
+          ) : proposal ? (
+            <ProposalEraseEffects items={erasePreview?.items} />
           ) : erasePreview?.items ? (
             <>
               {erasePreview.items.map((line, index) => (
@@ -1584,9 +1591,7 @@ export function EntryConfirmation({
                       ? entryRemoved
                         ? "removedVersion"
                         : "version"
-                      : proposal
-                        ? "proposal"
-                        : "entry",
+                      : "entry",
                 email: emailOffered ? "yes" : "no",
                 brand,
               })}
@@ -1599,11 +1604,11 @@ export function EntryConfirmation({
         onValueChange={(value) => {
           typedName.current = value;
         }}
-        confirmationLabel={t.rich("web.library.confirm.typeToConfirm", {
+        confirmationLabel={t.rich("web.knowledgeErase.typeToConfirm", {
           name,
           value: (chunks) => <bdi>{chunks}</bdi>,
         })}
-        mismatchMessage={t("web.library.confirm.mismatchMessage")}
+        mismatchMessage={t("web.knowledgeErase.mismatchMessage")}
         blockedLabel={eraseVerb}
         confirmLabel={eraseVerb}
         confirmDisabled={cannotSubmit}
@@ -1611,7 +1616,7 @@ export function EntryConfirmation({
         dismissible={outcome?.kind !== "pending"}
         cancelLabel={
           proposal
-            ? t("web.library.confirm.keepProposal")
+            ? t("web.knowledgeErase.keepProposal")
             : versionOnly
               ? t("web.library.confirm.keepVersion")
               : t("web.library.confirm.keepEntry")
