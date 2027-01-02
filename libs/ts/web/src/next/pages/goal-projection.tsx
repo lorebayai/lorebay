@@ -317,7 +317,7 @@ function findingFile(
       })
     : (file.short_link ??
       basedRouteHref(webBase, "file", { ...address, path: file.id }));
-  return href ? { href, label: file.name } : undefined;
+  return href ? { href, label: file.name, kind: "file" as const } : undefined;
 }
 
 function historyNode(
