@@ -407,7 +407,7 @@ fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
     match path {
         "/v1/me/notification-settings" => &["web_api", "notifications"],
         "/v1/me/profile" => &["web_api", "profile"],
-        "/v1/me/email-changes/confirm" => &["profile"],
+        "/v1/me/email-changes/confirm" | "/v1/me/email-changes/state" => &["profile"],
         "/v1/me/account" => {
             if method == "delete" {
                 &["web_api", "account_deletion"]

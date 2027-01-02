@@ -94,8 +94,12 @@ file-too-large = { $name } is { $size }; this server takes files up to { $limit 
 file-version-deleted = The file version was deleted.
     .title = File refused
 file-version-not-kept = v{ $asked } isn't kept. You're reading v{ $current }, the current version.
-step-create-export = Confirm starting an export of { $target } from the Lorebay CLI on { $device }? Code { $code }
-step-save-export = Confirm saving the export of { $target } from the Lorebay CLI on { $device }? Code { $code }
+step-create-export = { $device } wants to export { $target }
+step-create-export-action = Start export
+step-create-export-confirmed = { $device } can export { $target } now
+step-save-export = { $device } wants to save the export of { $target }
+step-save-export-action = Save export
+step-save-export-confirmed = { $device } can save the export of { $target } now
 storage-keys-unavailable = Couldn't open this file. Try again in a moment.
     .title = Keys unavailable
 

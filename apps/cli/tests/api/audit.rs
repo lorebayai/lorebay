@@ -35,6 +35,8 @@ async fn mount_audit_pages(fake: &FakeServer) {
                 "occurred_at": format!("2026-12-01T12:{:02}:00Z", 59 - index),
                 "actor": if index == 25 {
                     json!({"kind": "agent", "agent": {"name": "Audit agent"}, "sponsor": {"name": fake.username}})
+                } else if index == 24 {
+                    json!({"kind": "token", "person": {"name": fake.username}, "token": {"name": "release-bot"}})
                 } else {
                     json!({"kind": "person", "person": {"name": fake.username}})
                 },
@@ -98,6 +100,7 @@ async fn assert_audit_pages(fake: &FakeServer, first: &Output) {
         !time_cell.ends_with('Z') && (time_cell.ends_with(" AM") || time_cell.ends_with(" PM"))
     );
     assert!(text.ends_with("3 events in 2 private spaces\n"));
+    assert!(text.contains(&format!("{} by token release-bot", fake.username)));
     let last = run_list_hint(&fake.home, &String::from_utf8_lossy(&human.stderr)).await;
     assert_success(&last);
     let text = String::from_utf8_lossy(&last.stdout);
