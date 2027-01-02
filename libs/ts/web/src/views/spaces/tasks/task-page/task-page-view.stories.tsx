@@ -29,6 +29,7 @@ import {
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { TaskStory } from "../../../../sample/task-story";
 import { readToEnd } from "../../../../sample/story-read-first";
+import { useCommentsStory } from "../../../../sample/comments";
 
 const meta = {
   title: "Spaces/Tasks/Task page/Task record",
@@ -2257,10 +2258,12 @@ type DecisionFailureScenario =
 function StoryAppFrame({
   spaceId,
   title,
+  hideDesktopHeader = false,
   children,
 }: {
   spaceId: string;
   title: string;
+  hideDesktopHeader?: boolean;
   children: React.ReactNode;
 }) {
   const space = sharedFrame.spaces.find(({ id }) => id === spaceId);
@@ -2272,6 +2275,7 @@ function StoryAppFrame({
       area="spaces"
       section="tasks"
       spaceId={spaceId}
+      hideDesktopHeader={hideDesktopHeader}
       scrollPhoneWorkspace
       phonePage="full"
       breadcrumb={{
@@ -3552,34 +3556,14 @@ export const CheckSavedAfterRetryPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-async function clickReviewAction(
-  canvasElement: HTMLElement,
-  userEvent: { click: (el: Element) => Promise<void> },
-) {
-  const view = within(canvasElement);
-  const page = within(canvasElement.ownerDocument.body);
-  const direct = view.queryByRole("button", { name: /^Review$/u });
-  if (direct) {
-    await userEvent.click(direct);
-    return;
-  }
-  await userEvent.click(
-    await view.findByRole("button", { name: /^More for /u }),
-  );
-  await userEvent.click(await page.findByRole("menuitem", { name: "Review" }));
-}
-
 export const DeclineDuplicate: Story = {
   name: "Decline a duplicate",
   args: { state: "served-decline-duplicate" },
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
-    await clickReviewAction(canvasElement, userEvent);
+    await userEvent.click(await view.findByRole("button", { name: "Decline" }));
     const reviewDialog = within(await page.findByRole("dialog"));
-    await userEvent.click(
-      await reviewDialog.findByRole("radio", { name: "Decline" }),
-    );
     await userEvent.click(
       await reviewDialog.findByRole("button", { name: "Duplicate of…" }),
     );
@@ -3594,7 +3578,7 @@ export const DeclineDuplicate: Story = {
       await reviewDialog.findByText("T-999 isn’t a task in this space."),
     ).toBeVisible();
     await expect(
-      canvasElement.querySelector("[data-result-decision-bar]"),
+      canvasElement.querySelector("[data-result-review-sheet]"),
     ).not.toHaveTextContent("T-999 isn’t a task in this space.");
     await expect(keyInput).toHaveValue("T-999");
     await userEvent.clear(keyInput);
@@ -3618,18 +3602,20 @@ export const DeclineDuplicatePhone: Story = {
   args: { state: "served-decline-duplicate", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
-    await clickReviewAction(canvasElement, userEvent);
-    await userEvent.click(await page.findByRole("radio", { name: "Decline" }));
+    await userEvent.click(await view.findByRole("button", { name: "Decline" }));
+    const reviewDialog = within(await page.findByRole("dialog"));
     await userEvent.click(
-      await page.findByRole("button", { name: "Duplicate of…" }),
+      await reviewDialog.findByRole("button", { name: "Duplicate of…" }),
     );
-    const keyInput = await page.findByRole("textbox", {
+    const keyInput = await reviewDialog.findByRole("textbox", {
       name: "Duplicate task key",
     });
     await userEvent.type(keyInput, "T-999");
-    await userEvent.click(page.getByRole("button", { name: "Decline" }));
-    const reviewDialog = within(await page.findByRole("dialog"));
+    await userEvent.click(
+      reviewDialog.getByRole("button", { name: "Decline" }),
+    );
     await expect(
       await reviewDialog.findByText("T-999 isn’t a task in this space."),
     ).toBeVisible();
@@ -3642,19 +3628,12 @@ export const SomeoneElseDecided: Story = {
   args: { state: "served-already-decided" },
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
-    const page = within(canvasElement.ownerDocument.body);
-    await clickReviewAction(canvasElement, userEvent);
-    const reviewDialog = within(await page.findByRole("dialog"));
-    await userEvent.click(
-      await reviewDialog.findByRole("radio", { name: "Looks good" }),
-    );
-    await userEvent.click(
-      await reviewDialog.findByRole("button", { name: "Looks good" }),
-    );
+    const accept = await view.findByRole("button", { name: "Looks good" });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 650);
+    });
+    await userEvent.click(accept);
     await waitFor(async () => {
-      await expect(
-        page.queryByRole("dialog", { name: /^Review version/u }),
-      ).not.toBeInTheDocument();
       await expect(view.getByText("Nothing new was recorded.")).toBeVisible();
       await expect(view.getByText("Returned")).toBeVisible();
     });
@@ -3666,25 +3645,21 @@ export const SomeoneElseDecidedPhone: Story = {
   args: { state: "served-already-decided", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
-    await clickReviewAction(canvasElement, userEvent);
-    const reviewDialog = within(await page.findByRole("dialog"));
-    await userEvent.click(
-      await reviewDialog.findByRole("radio", { name: "Looks good" }),
-    );
-    await userEvent.click(
-      await reviewDialog.findByRole("button", { name: "Looks good" }),
-    );
+    const accept = await view.findByRole("button", { name: "Looks good" });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 650);
+    });
+    await userEvent.click(accept);
     await waitFor(async () => {
-      await expect(
-        page.queryByRole("dialog", { name: /^Review version/u }),
-      ).not.toBeInTheDocument();
-      await expect(
-        within(canvasElement).getByText("Nothing new was recorded."),
-      ).toBeVisible();
+      await expect(view.getByText("Nothing new was recorded.")).toBeVisible();
     });
     await userEvent.click(
-      await page.findByRole("button", { name: "See details" }),
+      await page.findByRole("button", { name: /^More for /u }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Details" }),
     );
     const details = within(await page.findByRole("dialog"));
     await expect(details.getByText("Returned")).toBeVisible();
@@ -3695,29 +3670,23 @@ export const NewerResultArrivedSwitch: Story = {
   name: "A newer result arrived · switches to version 2",
   args: { state: "served-version-changed" },
   async play({ canvasElement, userEvent }) {
-    const page = within(canvasElement.ownerDocument.body);
-    await clickReviewAction(canvasElement, userEvent);
-    const reviewDialog = within(await page.findByRole("dialog"));
-    await userEvent.click(
-      await reviewDialog.findByRole("radio", { name: "Looks good" }),
-    );
-    await userEvent.click(
-      await reviewDialog.findByRole("button", { name: "Looks good" }),
-    );
+    const view = within(canvasElement);
+    const accept = await view.findByRole("button", { name: "Looks good" });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 650);
+    });
+    await userEvent.click(accept);
     await expect(
-      await reviewDialog.findByText(
+      await view.findByText(
         "Nothing was recorded. T-78’s result is at v2; the answer was for v1.",
       ),
     ).toBeVisible();
     await userEvent.click(
-      await reviewDialog.findByRole("button", { name: "Review version 2" }),
+      await view.findByRole("button", { name: "View latest version" }),
     );
     await waitFor(async () => {
       await expect(
-        reviewDialog.getByRole("heading", { name: "Review version 2" }),
-      ).toBeVisible();
-      await expect(
-        reviewDialog.getByRole("radio", { name: "Looks good" }),
+        view.getByRole("button", { name: "Looks good" }),
       ).toBeVisible();
     });
   },
@@ -3728,17 +3697,14 @@ export const NewerResultArrivedPhone: Story = {
   args: { state: "served-version-changed", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement, userEvent }) {
-    const page = within(canvasElement.ownerDocument.body);
-    await clickReviewAction(canvasElement, userEvent);
-    const reviewDialog = within(await page.findByRole("dialog"));
-    await userEvent.click(
-      await reviewDialog.findByRole("radio", { name: "Looks good" }),
-    );
-    await userEvent.click(
-      await reviewDialog.findByRole("button", { name: "Looks good" }),
-    );
+    const view = within(canvasElement);
+    const accept = await view.findByRole("button", { name: "Looks good" });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 650);
+    });
+    await userEvent.click(accept);
     await expect(
-      await reviewDialog.findByText(
+      await view.findByText(
         "Nothing was recorded. T-78’s result is at v2; the answer was for v1.",
       ),
     ).toBeVisible();
@@ -3748,26 +3714,20 @@ export const NewerResultArrivedPhone: Story = {
 export const OwnAgentContributor: Story = {
   name: "Own agent result · Contributor",
   args: { state: "served-own-party-contributor" },
-  async play({ canvasElement, userEvent }) {
-    const page = within(canvasElement.ownerDocument.body);
-    await clickReviewAction(canvasElement, userEvent);
-    const reviewDialog = within(await page.findByRole("dialog"));
+  async play({ canvasElement }) {
+    const view = within(canvasElement);
     await waitFor(async () => {
       await expect(
-        reviewDialog.getByText(
-          /An owner or admin of Crew launch may accept it\./u,
-        ),
+        view.getByText(/An owner or admin of Crew launch may accept it\./u),
       ).toBeVisible();
     });
     await expect(
-      reviewDialog.queryByRole("radio", { name: "Looks good" }),
+      view.queryByRole("button", { name: "Looks good" }),
     ).not.toBeInTheDocument();
     await expect(
-      reviewDialog.getByRole("radio", { name: "Ask for changes" }),
+      view.getByRole("button", { name: "Ask for changes" }),
     ).toBeEnabled();
-    await expect(
-      reviewDialog.getByRole("radio", { name: "Decline" }),
-    ).toBeEnabled();
+    await expect(view.getByRole("button", { name: "Decline" })).toBeEnabled();
   },
 };
 
@@ -4026,4 +3986,939 @@ export const ReviewFormsKeepWordsOnAccessLossPhone: Story = {
   name: "Phone · review sheet keeps typed words when access is lost",
   globals: { viewport: { value: "phone", isRotated: false } },
   play: playReviewFormsLoseAccess(true),
+};
+
+const storyPerson = (index: number) =>
+  world.people[index] ?? { id: world.me.personal, name: world.me.name };
+const sampleViewer = storyPerson(0);
+const sampleReviewerC = storyPerson(1);
+const sampleReviewerA = storyPerson(2);
+const sampleReviewerB = storyPerson(3);
+
+const twelveValues = Array.from(
+  { length: 12 },
+  (_, index) => `tx_000984${String(219 + index)}`,
+).join(", ");
+const fortyEightValues = Array.from(
+  { length: 48 },
+  (_, index) => `tx_000984${String(219 + index)}`,
+).join(", ");
+
+const firstTwoCheck = {
+  id: "V-1",
+  title: "All expected refund rows are present",
+  state: "claimed" as const,
+  claimedOutcome: "pass" as const,
+  claimedBy: "Builder",
+  who: "Builder",
+  whoKind: "agent" as const,
+  harness: "claude-code",
+  when: "December 31",
+  evidence: twelveValues,
+  outcomes: [
+    {
+      id: "o-1",
+      pass: true,
+      by: {
+        kind: "agent" as const,
+        id: "agent-builder",
+        name: "Builder",
+        harness: "claude-code",
+      },
+      at: "December 31",
+      evidence: twelveValues,
+      independent: false,
+    },
+  ],
+};
+
+const secondTwoCheck = {
+  id: "V-2",
+  title: "The export opens in the reporting dashboard",
+  state: "unchecked" as const,
+  claimedOutcome: "not_run" as const,
+  outcomes: [],
+};
+
+const twoChecksSample = [firstTwoCheck, secondTwoCheck];
+
+const manyChecksSample = [
+  {
+    id: "V-1",
+    title: "All expected refund rows are present",
+    state: "passed" as const,
+    who: sampleReviewerA.name,
+    whoId: sampleReviewerA.id,
+    whoKind: "person" as const,
+    when: "December 31",
+    outcomes: [
+      {
+        id: "o-p1",
+        pass: true,
+        by: {
+          kind: "person" as const,
+          id: sampleReviewerA.id,
+          name: sampleReviewerA.name,
+        },
+        at: "December 31",
+        independent: true,
+      },
+    ],
+  },
+  {
+    id: "V-2",
+    title: "The export opens in the reporting dashboard",
+    state: "passed" as const,
+    who: sampleReviewerB.name,
+    whoId: sampleReviewerB.id,
+    whoKind: "person" as const,
+    when: "December 31",
+    outcomes: [
+      {
+        id: "o-p2",
+        pass: true,
+        by: {
+          kind: "person" as const,
+          id: sampleReviewerB.id,
+          name: sampleReviewerB.name,
+        },
+        at: "December 31",
+        independent: true,
+      },
+    ],
+  },
+  {
+    id: "V-3",
+    title: "Refund dates are in the time zone of the shop, not of the server",
+    state: "passed" as const,
+    who: sampleReviewerC.name,
+    whoId: sampleReviewerC.id,
+    whoKind: "person" as const,
+    when: "December 31",
+    outcomes: [
+      {
+        id: "o-p3",
+        pass: true,
+        by: {
+          kind: "person" as const,
+          id: sampleReviewerC.id,
+          name: sampleReviewerC.name,
+        },
+        at: "December 31",
+        independent: true,
+      },
+    ],
+  },
+  {
+    id: "V-4",
+    title: "Customer names and card numbers are left out of the exported file",
+    state: "passed" as const,
+    who: sampleReviewerB.name,
+    whoId: sampleReviewerB.id,
+    whoKind: "person" as const,
+    when: "December 31",
+    outcomes: [],
+  },
+  {
+    id: "V-5",
+    title:
+      "Every currency subtotal reconciles to the penny with the ledger export",
+    state: "passed" as const,
+    who: sampleReviewerA.name,
+    whoId: sampleReviewerA.id,
+    whoKind: "person" as const,
+    when: "December 31",
+    outcomes: [],
+  },
+  {
+    id: "V-6",
+    title: "Every refund over $500 has the name of the person who approved it",
+    state: "failed" as const,
+    who: sampleReviewerA.name,
+    whoId: sampleReviewerA.id,
+    whoKind: "person" as const,
+    when: "Today",
+    evidence:
+      "Read all 96 refunds over $500. The column Approved by is filled in refunds-december.csv",
+    claimedOutcome: "pass" as const,
+    claimedBy: "Builder",
+    outcomes: [
+      {
+        id: "o-claim",
+        pass: true,
+        by: {
+          kind: "agent" as const,
+          id: "agent-builder",
+          name: "Builder",
+          harness: "claude-code",
+        },
+        at: "December 31",
+        evidence:
+          "Read all 96 refunds over $500. The column Approved by is filled in refunds-december.csv",
+        independent: false,
+      },
+      {
+        id: "o-fail-old",
+        pass: false,
+        by: {
+          kind: "person" as const,
+          id: sampleReviewerB.id,
+          name: sampleReviewerB.name,
+        },
+        at: "December 31",
+        note: "Missing approval note on tx_000984221.",
+        independent: true,
+      },
+      {
+        id: "o-fail-new",
+        pass: false,
+        by: {
+          kind: "person" as const,
+          id: sampleReviewerA.id,
+          name: sampleReviewerA.name,
+        },
+        at: "Today",
+        note: "Two refunds have no name: tx_000984227 and tx_000984303.",
+        independent: true,
+      },
+    ],
+  },
+  {
+    id: "V-7",
+    title:
+      "Refunds in euros and pounds use the exchange rate of the day they were paid out",
+    state: "claimed" as const,
+    claimedOutcome: "pass" as const,
+    claimedBy: "Builder",
+    who: "Builder",
+    whoKind: "agent" as const,
+    when: "December 31",
+    outcomes: [],
+  },
+  {
+    id: "V-8",
+    title:
+      "The totals for each payment provider match the December bank statement",
+    state: "unchecked" as const,
+    claimedOutcome: "not_run" as const,
+    outcomes: [],
+  },
+  {
+    id: "V-9",
+    title: "No refund appears twice, also when it was paid out in two parts",
+    state: "unchecked" as const,
+    claimedOutcome: "not_run" as const,
+    outcomes: [],
+  },
+];
+
+function WordsResultStory({
+  phone = false,
+  headline = "Reconciled the December refund export.",
+  title = "Verify the December refund export",
+  checks = twoChecksSample,
+  noReviewerReason = "No one else can review here yet.",
+  initialCheck,
+  decisionError,
+  pendingVerdict = false,
+  verdictConflict,
+  canRequestReview = false,
+  reviewers = [],
+  activityCount = 4,
+  commentScenario = "populated",
+  onRecord,
+}: {
+  phone?: boolean;
+  headline?: string;
+  title?: string;
+  checks?: TaskPageViewProps["tested"];
+  noReviewerReason?: string;
+  initialCheck?: string;
+  decisionError?: string;
+  pendingVerdict?: boolean;
+  verdictConflict?: TaskPageViewProps["verdictConflict"];
+  canRequestReview?: boolean;
+  reviewers?: readonly string[];
+  activityCount?: number;
+  commentScenario?: "empty" | "populated";
+  onRecord?: (
+    id: string,
+    result: "passed" | "failed",
+    words: string,
+  ) => { ok: boolean; error?: string; latest?: boolean } | undefined;
+}) {
+  const sample = taskSample(
+    "served-decline-duplicate",
+    phone,
+    false,
+    false,
+    [],
+  );
+  const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
+  const [items, setItems] = useState(checks);
+  const base = baseTaskProps(sample, tab, setTab);
+  const resultComments = useCommentsStory("result", commentScenario, 1, 1, {
+    id: base.scene.id,
+    label: title,
+    named: title,
+  });
+  const historyChapters =
+    base.content.history && base.content.history.length > 0
+      ? base.content.history
+      : taskSample("review", phone, false, false, []).content.history;
+  const released = new Set(base.navigation.released);
+  released.add("comments");
+  const verdictAsk = {
+    id: "R-1",
+    taskId: base.scene.id,
+    spaceId: base.scene.spaceId,
+    kind: "verdict" as const,
+    who: "Builder",
+    harness: "claude-code",
+    verb: "asks",
+    title: headline,
+    short: headline,
+    act: "Review",
+    forReader: true,
+    canDecide: true,
+  };
+  return (
+    <StoryAppFrame
+      spaceId={sample.scene.spaceId}
+      title={title}
+      hideDesktopHeader
+    >
+      <TaskPageView
+        {...base}
+        navigation={{ ...base.navigation, released }}
+        resultComments={{
+          ...resultComments.record,
+          recordId: base.scene.id,
+        }}
+        layout="page"
+        device={phone ? "phone" : "desktop"}
+        viewerId={sampleViewer.id}
+        documents={[]}
+        files={[]}
+        failedDocuments={[]}
+        content={{
+          delivered: {},
+          history: historyChapters,
+        }}
+        historyPage={{
+          total: activityCount,
+          hasMore: false,
+          loading: false,
+          onMore: noop,
+        }}
+        initialCheck={initialCheck}
+        decisionError={decisionError}
+        pendingVerdict={pendingVerdict}
+        verdictConflict={verdictConflict}
+        canAccept
+        canAnswer
+        canAct
+        canDecideResult
+        canRequestReview={canRequestReview}
+        reviewers={reviewers}
+        scene={{
+          ...base.scene,
+          kind: "delivered",
+          status: "to review",
+          title,
+          headline,
+          agent: "Builder",
+          harness: "claude-code",
+          noReviewerReason: noReviewerReason || undefined,
+          word: "Done",
+          tone: "ok",
+          ask: verdictAsk,
+        }}
+        tested={items}
+        onTest={(id, result, words) => {
+          const outcome = onRecord?.(id, result, words);
+          if (outcome && !outcome.ok) return outcome;
+          setItems((current) =>
+            current.map((entry) =>
+              entry.id !== id
+                ? entry
+                : {
+                    ...entry,
+                    state: result,
+                    who: sampleViewer.name,
+                    whoId: sampleViewer.id,
+                    whoKind: "person" as const,
+                    when: "Today",
+                    outcomes: [
+                      ...(entry.outcomes ?? []),
+                      {
+                        id: `saved-${id}-${String(Date.now())}`,
+                        pass: result === "passed",
+                        by: {
+                          kind: "person" as const,
+                          id: sampleViewer.id,
+                          name: sampleViewer.name,
+                        },
+                        at: "Today",
+                        note: words || undefined,
+                        independent: true,
+                      },
+                    ],
+                  },
+            ),
+          );
+          return { ok: true as const };
+        }}
+      />
+    </StoryAppFrame>
+  );
+}
+
+export const ResultReviewWords: Story = {
+  name: "Words result · two checks",
+  tags: ["rtl"],
+  render: () => <WordsResultStory />,
+};
+
+export const ResultReviewWordsPhone: Story = {
+  name: "Phone · words result, two checks",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <WordsResultStory phone />,
+};
+
+export const ResultReviewWordsNoChecks: Story = {
+  name: "Words result · no checks agreed",
+  render: () => <WordsResultStory checks={[]} />,
+};
+
+export const ResultReviewWordsOneSentence: Story = {
+  name: "Words result · one sentence",
+  render: () => (
+    <WordsResultStory
+      headline="Updated the Q4 invoice totals to match the signed contract."
+      checks={[]}
+    />
+  ),
+};
+
+export const ResultReviewWordsNoChecksPhone: Story = {
+  name: "Phone · words result, no checks agreed",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <WordsResultStory phone checks={[]} />,
+};
+
+export const ResultReviewWordsMany: Story = {
+  name: "Words result · nine checks, one failed",
+  tags: ["rtl"],
+  render: () => (
+    <WordsResultStory
+      title="Reconcile the December refunds with the bank"
+      headline="1,284 refunds match the bank. Three were paid twice and are marked in the export."
+      checks={manyChecksSample}
+      noReviewerReason=""
+      activityCount={31}
+      canRequestReview
+      reviewers={[
+        sampleReviewerA.name,
+        sampleReviewerB.name,
+        sampleReviewerC.name,
+      ]}
+    />
+  ),
+  async play({ canvasElement }) {
+    const view = within(canvasElement);
+    const rows = canvasElement.querySelectorAll("[data-check-row]");
+    await expect(rows.length).toBe(4);
+    await expect(rows[0]).toHaveTextContent(/Failed, says.*Priya Nair/u);
+    await expect(
+      await view.findByRole("button", {
+        name: /Show 5 that passed/u,
+      }),
+    ).toBeVisible();
+  },
+};
+
+export const ResultReviewWordsManyOpen: Story = {
+  name: "Words result · nine checks, passed rows shown",
+  render: () => (
+    <WordsResultStory
+      title="Reconcile the December refunds with the bank"
+      headline="1,284 refunds match the bank. Three were paid twice and are marked in the export."
+      checks={manyChecksSample}
+      noReviewerReason=""
+      activityCount={31}
+      canRequestReview
+      reviewers={[
+        sampleReviewerA.name,
+        sampleReviewerB.name,
+        sampleReviewerC.name,
+      ]}
+    />
+  ),
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const toggle = await view.findByRole("button", {
+      name: /Show 5 that passed/u,
+    });
+    await userEvent.click(toggle);
+    await expect(
+      canvasElement.querySelectorAll("[data-check-row]").length,
+    ).toBe(9);
+    await expect(
+      view.queryByRole("button", { name: /Show 5 that passed/u }),
+    ).toBeNull();
+  },
+};
+
+export const ResultReviewWordsManyPhone: Story = {
+  name: "Phone · words result, nine checks",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <WordsResultStory
+      phone
+      title="Reconcile the December refunds with the bank"
+      headline="1,284 refunds match the bank. Three were paid twice and are marked in the export."
+      checks={manyChecksSample}
+      noReviewerReason=""
+    />
+  ),
+};
+
+export const ResultReviewWordsManyOpenPhone: Story = {
+  name: "Phone · words result, nine checks, passed rows shown",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <WordsResultStory
+      phone
+      title="Reconcile the December refunds with the bank"
+      headline="1,284 refunds match the bank. Three were paid twice and are marked in the export."
+      checks={manyChecksSample}
+      noReviewerReason=""
+    />
+  ),
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const toggle = await view.findByRole("button", {
+      name: /Show 5 that passed/u,
+    });
+    await userEvent.click(toggle);
+    await expect(
+      canvasElement.querySelectorAll("[data-check-row]").length,
+    ).toBe(9);
+    await expect(
+      view.queryByRole("button", { name: /Show 5 that passed/u }),
+    ).toBeNull();
+  },
+};
+
+export const ResultReviewWordsDecided: Story = {
+  name: "Words result · every check passed by you",
+  render: () => (
+    <WordsResultStory
+      checks={twoChecksSample.map((item) => ({
+        ...item,
+        state: "passed" as const,
+        who: sampleViewer.name,
+        whoId: sampleViewer.id,
+        whoKind: "person" as const,
+        when: "Today",
+      }))}
+    />
+  ),
+};
+
+export const ResultReviewWordsDecidedPhone: Story = {
+  name: "Phone · every check passed by you",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <WordsResultStory
+      phone
+      checks={twoChecksSample.map((item) => ({
+        ...item,
+        state: "passed" as const,
+        who: sampleViewer.name,
+        whoId: sampleViewer.id,
+        whoKind: "person" as const,
+        when: "Today",
+      }))}
+    />
+  ),
+};
+
+export const ResultReviewCheckGrid: Story = {
+  name: "Words result · opened check, 12 values",
+  tags: ["rtl"],
+  render: () => <WordsResultStory initialCheck="V-1" />,
+};
+
+export const ResultReviewCheckGridPhone: Story = {
+  name: "Phone · opened check, 12 values",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <WordsResultStory phone initialCheck="V-1" />,
+};
+
+export const ResultReviewCheckAll48: Story = {
+  name: "Words result · opened check, 48 values",
+  render: () => (
+    <WordsResultStory
+      initialCheck="V-1"
+      checks={[
+        {
+          ...firstTwoCheck,
+          evidence: fortyEightValues,
+          outcomes: [
+            {
+              id: "o-48",
+              pass: true,
+              by: {
+                kind: "agent" as const,
+                id: "agent-builder",
+                name: "Builder",
+                harness: "claude-code",
+              },
+              at: "December 31",
+              evidence: fortyEightValues,
+              independent: false,
+            },
+          ],
+        },
+        secondTwoCheck,
+      ]}
+    />
+  ),
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const showAll = await view.findByRole("button", { name: /Show all 48/u });
+    await userEvent.click(showAll);
+    await expect(
+      await view.findByRole("button", { name: /Show fewer/u }),
+    ).toBeVisible();
+  },
+};
+
+export const ResultReviewCheckAll48Phone: Story = {
+  name: "Phone · opened check, 48 values",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <WordsResultStory
+      phone
+      initialCheck="V-1"
+      checks={[
+        {
+          ...firstTwoCheck,
+          evidence: fortyEightValues,
+          outcomes: [
+            {
+              id: "o-48",
+              pass: true,
+              by: {
+                kind: "agent" as const,
+                id: "agent-builder",
+                name: "Builder",
+                harness: "claude-code",
+              },
+              at: "December 31",
+              evidence: fortyEightValues,
+              independent: false,
+            },
+          ],
+        },
+        secondTwoCheck,
+      ]}
+    />
+  ),
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const showAll = await view.findByRole("button", { name: /Show all 48/u });
+    await userEvent.click(showAll);
+    await expect(
+      await view.findByRole("button", { name: /Show fewer/u }),
+    ).toBeVisible();
+  },
+};
+
+export const ResultReviewCheckUnchecked: Story = {
+  name: "Words result · opened check, nobody checked yet",
+  render: () => <WordsResultStory initialCheck="V-2" />,
+};
+
+export const ResultReviewCheckUncheckedPhone: Story = {
+  name: "Phone · opened check, nobody checked yet",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <WordsResultStory phone initialCheck="V-2" />,
+};
+
+export const ResultReviewCheckPassForm: Story = {
+  name: "Words result · pass check form and draft persistence",
+  render: () => <WordsResultStory initialCheck="V-1" />,
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole("button", { name: "Pass" }));
+    const field = await view.findByRole("textbox", {
+      name: "What did you see?",
+    });
+    await userEvent.type(field, "The checked refund rows match the ledger.");
+    await userEvent.click(await view.findByRole("button", { name: "Back" }));
+    await userEvent.click(
+      await view.findByRole("button", { name: "Next check" }),
+    );
+    await userEvent.click(
+      await view.findByRole("button", { name: "Previous check" }),
+    );
+    await expect(
+      await view.findByRole("textbox", { name: "What did you see?" }),
+    ).toHaveValue("The checked refund rows match the ledger.");
+    await userEvent.click(
+      await view.findByRole("button", { name: "Pass check" }),
+    );
+    await expect(
+      await view.findByRole("heading", {
+        name: "The export opens in the reporting dashboard",
+      }),
+    ).toBeVisible();
+  },
+};
+
+export const ResultReviewCheckPassOpen: Story = {
+  name: "Words result · pass check form open",
+  render: () => <WordsResultStory initialCheck="V-1" />,
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole("button", { name: "Pass" }));
+    const field = await view.findByRole("textbox", {
+      name: "What did you see?",
+    });
+    await userEvent.type(
+      field,
+      "The checked refund rows match the December ledger.",
+    );
+  },
+};
+
+export const ResultReviewCheckPassOpenPhone: Story = {
+  name: "Phone · pass check form open",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <WordsResultStory phone initialCheck="V-1" />,
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole("button", { name: "Pass" }));
+    const field = await view.findByRole("textbox", {
+      name: "What did you see?",
+    });
+    await userEvent.type(
+      field,
+      "The checked refund rows match the December ledger.",
+    );
+  },
+};
+
+export const ResultReviewCheckFailForm: Story = {
+  name: "Words result · fail check form",
+  render: () => <WordsResultStory initialCheck="V-1" />,
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole("button", { name: "Fail" }));
+    const field = await view.findByRole("textbox", { name: "What is wrong?" });
+    await userEvent.type(field, "tx_000984227 is not in the December ledger.");
+    await expect(
+      view.getByRole("button", { name: "Fail check" }),
+    ).toBeEnabled();
+  },
+};
+
+export const ResultReviewCheckFailFormPhone: Story = {
+  name: "Phone · fail check form",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <WordsResultStory phone initialCheck="V-1" />,
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole("button", { name: "Fail" }));
+    const field = await view.findByRole("textbox", { name: "What is wrong?" });
+    await userEvent.type(field, "tx_000984227 is not in the December ledger.");
+    await expect(
+      view.getByRole("button", { name: "Fail check" }),
+    ).toBeEnabled();
+  },
+};
+
+export const ResultReviewCheckFailedHistory: Story = {
+  name: "Words result · failed check history",
+  render: () => (
+    <WordsResultStory
+      title="Reconcile the December refunds with the bank"
+      checks={manyChecksSample}
+      initialCheck="V-6"
+      noReviewerReason=""
+    />
+  ),
+};
+
+export const ResultReviewCheckFailedHistoryPhone: Story = {
+  name: "Phone · failed check history",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <WordsResultStory
+      phone
+      title="Reconcile the December refunds with the bank"
+      checks={manyChecksSample}
+      initialCheck="V-6"
+      noReviewerReason=""
+    />
+  ),
+};
+
+export const ResultReviewWordsError: Story = {
+  name: "Words result · server refusal",
+  render: () => (
+    <WordsResultStory decisionError="The server refused this verdict. Try again." />
+  ),
+};
+
+export const ResultReviewWordsErrorPhone: Story = {
+  name: "Phone · server refusal",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <WordsResultStory
+      phone
+      decisionError="The server refused this verdict. Try again."
+    />
+  ),
+};
+
+export const ResultReviewWordsPending: Story = {
+  name: "Words result · saving verdict",
+  render: () => <WordsResultStory pendingVerdict />,
+};
+
+export const ResultReviewWordsPendingPhone: Story = {
+  name: "Phone · saving verdict",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <WordsResultStory phone pendingVerdict />,
+};
+
+export const ResultReviewWordsChanged: Story = {
+  name: "Words result · result changed while open",
+  render: () => (
+    <WordsResultStory
+      verdictConflict={{
+        kind: "version_changed",
+        message: "A newer result arrived while this review was open.",
+        fromVersion: 1,
+      }}
+    />
+  ),
+};
+
+export const ResultReviewWordsChangedPhone: Story = {
+  name: "Phone · result changed while open",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <WordsResultStory
+      phone
+      verdictConflict={{
+        kind: "version_changed",
+        message: "A newer result arrived while this review was open.",
+        fromVersion: 1,
+      }}
+    />
+  ),
+};
+
+export const ResultReviewWordsLongNames: Story = {
+  name: "Words result · long headline and 80-character check names",
+  render: () => (
+    <WordsResultStory
+      title="Verify every regional settlement export before closing the quarterly audit ledger"
+      headline="Reconciled every regional settlement export across North America, Europe, and Asia Pacific with three rounding discrepancies flagged for review."
+      checks={[
+        {
+          ...firstTwoCheck,
+          title:
+            "Every cross-border refund above five hundred dollars carries the approver name",
+        },
+        {
+          ...secondTwoCheck,
+          title:
+            "All duplicate payout splits across December bank statements reconcile cleanly",
+        },
+      ]}
+    />
+  ),
+};
+
+export const ResultReviewWordsComments: Story = {
+  name: "Words result · comments panel open",
+  render: () => <WordsResultStory commentScenario="populated" />,
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await view.findByRole("button", { name: /^Comments/u }),
+    );
+    await expect(
+      await page.findByRole("heading", { name: "Comments" }),
+    ).toBeVisible();
+  },
+};
+
+export const ResultReviewWordsCommentsPhone: Story = {
+  name: "Phone · words result, comments sheet open",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <WordsResultStory phone commentScenario="populated" />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^More for /u }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: /^Comments/u }),
+    );
+    await expect(
+      await page.findByRole("heading", { name: "Comments" }),
+    ).toBeVisible();
+  },
+};
+
+export const ResultReviewWordsCommentsEmptyPhone: Story = {
+  name: "Phone · words result, comments empty",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <WordsResultStory phone commentScenario="empty" />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^More for /u }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: /^Comments/u }),
+    );
+    await expect(
+      await page.findByText(
+        "Space members can start a conversation about this result.",
+      ),
+    ).toBeVisible();
+  },
+};
+
+export const ResultReviewWordsLongNamesPhone: Story = {
+  name: "Phone · long headline and 80-character check names",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <WordsResultStory
+      phone
+      title="Verify every regional settlement export before closing the quarterly audit ledger"
+      headline="Reconciled every regional settlement export across North America, Europe, and Asia Pacific with three rounding discrepancies flagged for review."
+      checks={[
+        {
+          ...firstTwoCheck,
+          title:
+            "Every cross-border refund above five hundred dollars carries the approver name",
+        },
+        {
+          ...secondTwoCheck,
+          title:
+            "All duplicate payout splits across December bank statements reconcile cleanly",
+        },
+      ]}
+    />
+  ),
 };

@@ -4,7 +4,11 @@ import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { copyText } from "../../../../shell/copy-text";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
-import { commentLauncher } from "../../comments/comments-panel";
+import {
+  commentCount,
+  commentLauncher,
+  commentsName,
+} from "../../comments/comments-panel";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -16,6 +20,8 @@ import {
   TaskPromptDialog,
 } from "./decision-dialogs";
 import { OfferAnnouncement, OfferDialog, OfferMenuItem } from "./offer-dialog";
+import { AddFileMenuItem } from "./add-file";
+import { isWordsResultReview } from "./result-page";
 import { isResultPage } from "./review-bar";
 import type { TaskView } from "./use-task";
 import { resultChoices } from "./version-switcher";
@@ -50,11 +56,18 @@ export function TitleTools({
     choices.length > 1 &&
     compareDocs.length > 0 &&
     !view.compareOpen;
+  const wordsReview = isWordsResultReview(view);
+  const acceptedWordsReview =
+    wordsReview &&
+    (view.verdict === "accepted" ||
+      (view.decidedNow && scene.status === "accepted"));
+  const canAddFile = wordsReview && Boolean(view.adding?.onChoose);
   const showReviewMenu =
-    view.supplementVerdicts ||
-    (view.canDecideResult &&
-      !view.historyRequest &&
-      scene.status !== "accepted");
+    (!wordsReview || (acceptedWordsReview && view.supplementVerdicts)) &&
+    (view.supplementVerdicts ||
+      (view.canDecideResult &&
+        !view.historyRequest &&
+        scene.status !== "accepted"));
   const promptAsk =
     !verdictOnly &&
     view.decisionAsk?.kind === "prompt" &&
@@ -69,6 +82,7 @@ export function TitleTools({
       (phoneHeader && view.resultComments) ||
       link ||
       promptAsk ||
+      canAddFile ||
       canCancelTask ||
       canOffer ||
       showReviewMenu ||
@@ -106,26 +120,51 @@ export function TitleTools({
         (!phoneHeader && Boolean(view.resultComments)) || undefined
       }
     >
-      {!phoneHeader && view.resultComments && !verdictOnly && (
-        <Button
-          variant="ghost"
-          size={view.phone ? "touch" : "md"}
-          className={css.commentLauncher}
-          leadingIcon={MessageSquare}
-          aria-controls={
-            view.tab === "result" ? view.resultCommentsHeading : undefined
-          }
-          onClick={view.openResultComments}
-        >
-          {commentLauncher(t, view.resultComments, " ")}
-        </Button>
-      )}
+      {!phoneHeader &&
+        view.resultComments &&
+        !verdictOnly &&
+        (wordsReview ? (
+          (() => {
+            const count = commentCount(view.resultComments);
+            return (
+              <Button
+                variant="ghost"
+                size="sm"
+                leadingIcon={MessageSquare}
+                data-words-comments-button=""
+                aria-haspopup="dialog"
+                aria-label={
+                  count && count > 0
+                    ? `${commentsName(t)} ${String(count)}`
+                    : commentsName(t)
+                }
+                onClick={view.openResultComments}
+              >
+                {count && count > 0 ? count : undefined}
+              </Button>
+            );
+          })()
+        ) : (
+          <Button
+            variant="ghost"
+            size={view.phone ? "touch" : "md"}
+            className={css.commentLauncher}
+            leadingIcon={MessageSquare}
+            aria-controls={
+              view.tab === "result" ? view.resultCommentsHeading : undefined
+            }
+            onClick={view.openResultComments}
+          >
+            {commentLauncher(t, view.resultComments, " ")}
+          </Button>
+        ))}
       {(view.phone ||
         link ||
         promptAsk ||
+        canAddFile ||
         canOffer ||
         canCancelTask ||
-        view.supplementVerdicts ||
+        showReviewMenu ||
         choices.length > 1 ||
         canCompareInMenu ||
         (phoneHeader && view.resultComments)) && (
@@ -153,6 +192,9 @@ export function TitleTools({
               >
                 {commentLauncher(t, view.resultComments, " ")}
               </MenuItem>
+            )}
+            {wordsReview && view.adding?.onChoose && (
+              <AddFileMenuItem onChoose={view.adding.onChoose} />
             )}
             {showReviewMenu && (
               <>

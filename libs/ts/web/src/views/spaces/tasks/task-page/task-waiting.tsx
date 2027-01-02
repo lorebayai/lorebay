@@ -34,7 +34,7 @@ import { Mark, Name, useTaskActor } from "./frame";
 import { isAskForReader, isUnrequestedDelivery, offerWords } from "./model";
 import { QuestionDetails } from "./request-details";
 import { Facts } from "./task-facts";
-import { AsksCount } from "./result-page";
+import { AsksCount, isWordsResultReview } from "./result-page";
 import { showsReviewBar, showsReviewDock } from "./review-bar";
 import { ChecksSummary } from "./tested-popover";
 import {
@@ -134,6 +134,7 @@ export function AskSponsor({
 export function DeliveredActs({ view }: { view: TaskView }) {
   const canRequestReview = view.canRequestReview && view.reviewers.length > 0;
   if (
+    isWordsResultReview(view) ||
     view.stale ||
     view.version !== view.latestVersion ||
     !isUnrequestedDelivery(view.scene) ||
@@ -158,6 +159,7 @@ export function DeliveredActs({ view }: { view: TaskView }) {
 
 export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
   const t = useTranslations();
+  if (isWordsResultReview(view)) return null;
   const { ask, viewer } = view.scene;
   const alsoDecides =
     !view.historyRequest &&
@@ -213,7 +215,7 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
 }
 
 export function NoReviewerNotice({ view }: { view: TaskView }) {
-  if (!view.scene.noReviewerReason) return null;
+  if (isWordsResultReview(view) || !view.scene.noReviewerReason) return null;
   return <p className={css.noReview}>{view.scene.noReviewerReason}</p>;
 }
 
@@ -605,7 +607,7 @@ export function ReviewStrip({
   retry?: ReactNode;
 }) {
   const t = useTranslations();
-  if (view.historyRequest) return null;
+  if (view.historyRequest || isWordsResultReview(view)) return null;
   const inlineDecision =
     view.decisionAsk?.kind === "verdict" &&
     view.canDecideResult &&

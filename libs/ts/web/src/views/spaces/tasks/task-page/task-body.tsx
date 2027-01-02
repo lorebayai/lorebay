@@ -6,6 +6,7 @@ import { CommentsPanel } from "../../comments/comments-panel";
 import { History } from "./history/history";
 import {
   isWaitingResultReview,
+  isWordsResultReview,
   ResultPage,
   ReturnedAgentGuidance,
   ReturnedPhoneView,
@@ -52,6 +53,8 @@ export function TaskBody({
   claimOffer,
   offerConnect,
   retry,
+  checkOpen = false,
+  onCheckOpenChange,
 }: {
   view: TaskView;
   compact?: boolean;
@@ -62,6 +65,8 @@ export function TaskBody({
   claimOffer?: WaitingAction;
   offerConnect?: ReactNode;
   retry?: ReactNode;
+  checkOpen?: boolean;
+  onCheckOpenChange?: (open: boolean) => void;
 }): ReactNode {
   const t = useTranslations();
   const fileToken = view.readingFileRequest?.token ?? 0;
@@ -94,11 +99,15 @@ export function TaskBody({
     if (resultPreviewFile) setReturnedResultOpen(true);
   }
   const { kind } = view.scene;
+  const wordsReview = isWordsResultReview(view);
+  const actualFiles =
+    view.files.length > 0 || (view.adding?.rows.length ?? 0) > 0;
   const filesInColumn =
     view.layout === "page" &&
     !view.phone &&
     !view.historyRequest &&
     !view.compareOpen &&
+    !wordsReview &&
     hasTaskFiles(view);
   const showFiles = filesInColumn && !isWaitingResultReview(view);
   const files = showFiles ? <TaskFilesSection view={view} /> : null;
@@ -123,6 +132,7 @@ export function TaskBody({
     }
     const useWideLayout =
       wide &&
+      !wordsReview &&
       !filesInColumn &&
       !view.phone &&
       !view.historyRequest &&
@@ -156,14 +166,20 @@ export function TaskBody({
           wide={useWideLayout}
           strip={useWideLayout ? strip : undefined}
           folds={useWideLayout ? <TaskFolds view={view} /> : undefined}
+          onCheckOpenChange={onCheckOpenChange}
         />
-        {!view.historyRequest && !view.compareOpen && (
+        {!view.historyRequest && !view.compareOpen && !checkOpen && (
           <>
             {files}
             {!view.phone && !useWideLayout && (
-              <TaskFolds view={view} includeFiles={!showFiles} />
+              <TaskFolds
+                view={view}
+                includeFiles={wordsReview ? actualFiles : !showFiles}
+              />
             )}
-            {!isWaitingResultReview(view) && <SeeDetailsLine view={view} />}
+            {!isWaitingResultReview(view) && !wordsReview && (
+              <SeeDetailsLine view={view} />
+            )}
           </>
         )}
         {view.historyRequest && <TaskHistory view={view} />}

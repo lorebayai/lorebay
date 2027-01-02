@@ -276,6 +276,23 @@ export const Bar: Story = {
         <CheckPipsBar states={["passed", "says", "failed", "unchecked"]} />
       </div>
       <div className={styles.row}>
+        <p className={styles.name}>Primary tone (task review)</p>
+        <CheckPipsBar
+          tone="primary"
+          states={[
+            "failed",
+            "passed",
+            "passed",
+            "passed",
+            "passed",
+            "passed",
+            "says",
+            "unchecked",
+            "unchecked",
+          ]}
+        />
+      </div>
+      <div className={styles.row}>
         <p className={styles.name}>No checks</p>
         <CheckPipsBar states={[]} />
       </div>
