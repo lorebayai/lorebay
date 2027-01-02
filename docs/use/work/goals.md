@@ -23,8 +23,9 @@ line.
 4. Under **How will we know?**, write a check that proves the goal is met
    (choose **Add another check** to add more).
 5. Choose **Until when?** to pick a due date. For a goal that repeats, open
-   **Until when?**, choose **Repeats**, and pick **Day**, **Week**, **Two weeks**,
-   or **Month**. The form says when the first period ends.
+   **Until when?**, choose **Repeats**, and pick **Every day**, **Every week**,
+   **Every two weeks**, or **Every month**. The form says when the first period
+   ends.
 6. If you want, open **More settings** for **Proof to look for**, constraints,
    updates, or a budget.
 7. Choose **Create goal**.

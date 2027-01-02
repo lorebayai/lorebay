@@ -86,10 +86,10 @@
     "youDecideLine": "You decide, not decided yet"
   },
   "setup": {
-    "periodDay": "Day",
-    "periodWeek": "Week",
-    "periodTwoWeeks": "Two weeks",
-    "periodMonth": "Month",
+    "periodDay": "Every day",
+    "periodWeek": "Every week",
+    "periodTwoWeeks": "Every two weeks",
+    "periodMonth": "Every month",
     "cadenceDaily": "Daily",
     "cadenceWeekly": "Weekly",
     "cadenceTwoWeeks": "Every two weeks",
@@ -129,7 +129,6 @@
     "next": "Next",
     "due": "Until when?",
     "dueTrigger": "Until when? {date}",
-    "every": "Every",
     "firstPeriodEnds": "The first period ends {date}.",
     "chooseDueDate": "Choose a due date",
     "repeats": "Repeats",

@@ -1221,34 +1221,34 @@ export function GoalSetupView({
                 <div className={css.field}>
                   <span className={layout.dateHeading}>{dateLabel}</span>
                   {repeating ? (
-                    <div className={layout.formDates}>
-                      <div className={css.field}>
-                        <span className={css.label}>
-                          {t("web.goals.setup.every")}
-                        </span>
-                        <div className={layout.periodPicker}>
-                          <Picker
-                            phone={phone}
-                            label={t("web.goals.setup.every")}
-                            value={period}
-                            invalid={Boolean(shownError("period"))}
-                            describedBy={
-                              errorProps("period")["aria-describedby"] ??
-                              `${id}-period-end`
-                            }
-                            set={(value) => {
-                              setPeriod(value);
-                              clearField("period");
-                            }}
-                            options={(Object.keys(periods) as Period[]).map(
-                              (value) => ({
-                                value,
-                                label: t(periodKeys[value]),
-                              }),
-                            )}
-                          />
-                        </div>
+                    <>
+                      <div id={`${id}-period`} className={layout.periodPicker}>
+                        <Picker
+                          phone={phone}
+                          label={dateLabel}
+                          value={period}
+                          invalid={Boolean(shownError("period"))}
+                          describedBy={
+                            errorProps("period")["aria-describedby"] ??
+                            `${id}-period-end`
+                          }
+                          set={(value) => {
+                            setPeriod(value);
+                            clearField("period");
+                          }}
+                          options={(Object.keys(periods) as Period[]).map(
+                            (value) => ({
+                              value,
+                              label: t(periodKeys[value]),
+                            }),
+                          )}
+                        />
                       </div>
+                      <p id={`${id}-period-end`} className={layout.periodEnd}>
+                        {t("web.goals.setup.firstPeriodEnds", {
+                          date: dateText(firstPeriodEnd(today, period)),
+                        })}
+                      </p>
                       <label className={layout.repeats}>
                         <Checkbox
                           checked={repeating}
@@ -1264,12 +1264,7 @@ export function GoalSetupView({
                         </Checkbox>
                         {t("web.goals.setup.repeats")}
                       </label>
-                      <p id={`${id}-period-end`} className={layout.periodEnd}>
-                        {t("web.goals.setup.firstPeriodEnds", {
-                          date: dateText(firstPeriodEnd(today, period)),
-                        })}
-                      </p>
-                    </div>
+                    </>
                   ) : (
                     <DatePicker
                       today={today}
@@ -1315,7 +1310,8 @@ export function GoalSetupView({
                                   setRepeating(true);
                                   clearField("due");
                                   requestAnimationFrame(() =>
-                                    errorsRef.current
+                                    document
+                                      .getElementById(`${id}-period`)
                                       ?.querySelector<HTMLElement>(
                                         '[data-slot="select-trigger"]',
                                       )
