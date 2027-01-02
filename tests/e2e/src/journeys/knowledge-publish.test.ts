@@ -137,3 +137,102 @@ test("core/spaces/knowledge: Review a changed erase preview before erasing", asy
     session.page.getByText("Entry erased.", { exact: true }),
   ).toBeVisible();
 });
+
+test("core/spaces/knowledge: Edit formatted prose without visible Markdown marks", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+    )) ||
+    !test.needs("surface.space_pages")
+  )
+    return;
+  const person = personAt(org, 0);
+  const session = await signIn(org, person);
+  const space = await spaceWith(session, `Formatted ${person.username}`);
+  const original =
+    "## Refund rules\n\n- **Small flaw**: 20% back.\n\nSee [Handoff](entry:handoff).";
+  await createEntry(session, space, "handoff", "Handoff", "Who takes over.");
+  const entry = await createEntry(
+    session,
+    space,
+    "refund-rules",
+    "Refund rules",
+    original,
+  );
+  const knowledge = new KnowledgePage(
+    session.page,
+    org.web ?? discovery.bases.web,
+  );
+  await session.page.goto(
+    knowledge.address(org.slug, space.slug, "refund-rules").href,
+  );
+  await knowledge.editEntry("Refund rules");
+  const body = knowledge.write();
+  await expect(body.locator("h2")).toHaveText("Refund rules");
+  await expect(body.locator("strong")).toHaveText("Small flaw");
+  await expect(body.locator("li")).toContainText("20% back.");
+  await expect(body.locator('a[data-entry-link="valid"]')).toHaveText(
+    "Handoff",
+  );
+  await expect(body).not.toContainText("##");
+  await expect(body).not.toContainText("**");
+  await expect(body).not.toContainText("entry:");
+  await knowledge.switchToMarkdown();
+  await expect(knowledge.write()).toHaveValue(original);
+  expect((await showEntry(session, space, entry.id)).content).toBe(original);
+});
+
+test("core/spaces/knowledge: Open unsupported Markdown in raw Markdown mode with a notice", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+    )) ||
+    !test.needs("surface.space_pages")
+  )
+    return;
+  const person = personAt(org, 0);
+  const session = await signIn(org, person);
+  const space = await spaceWith(session, `Tables ${person.username}`);
+  const tableBody =
+    "## Bands\n\n| Reason | Back |\n| --- | --- |\n| Flaw | 20% |";
+  await createEntry(session, space, "bands", "Bands", tableBody);
+  const knowledge = new KnowledgePage(
+    session.page,
+    org.web ?? discovery.bases.web,
+  );
+  await session.page.goto(
+    knowledge.address(org.slug, space.slug, "bands").href,
+  );
+  await knowledge.editEntry("Bands");
+  await expect(
+    session.page.getByText(
+      "Showing Markdown because this entry uses formatting the editor can’t display.",
+    ),
+  ).toBeVisible();
+  await expect(knowledge.write()).toHaveValue(tableBody);
+  await session.page
+    .getByRole("button", { name: "Editor options", exact: true })
+    .click();
+  const markdownOption = session.page.getByRole("button", {
+    name: "Markdown",
+    exact: true,
+  });
+  await expect(markdownOption).toHaveAttribute("aria-pressed", "true");
+  await expect(markdownOption).toHaveAttribute("aria-disabled", "true");
+});

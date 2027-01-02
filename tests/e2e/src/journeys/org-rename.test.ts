@@ -92,7 +92,7 @@ test("core/shell/addresses: Rename an org, keeping old addresses and what I'm wr
         { timeout: 40_000 },
       );
       await (await (await writing.reread).response())?.finished();
-      await expect(writing.body).toHaveValue(written);
+      await writing.knowledge.expectBodyText(writing.body, written);
       expect(writing.tab.url()).toBe(
         writing.knowledge.address(org.slug, space.slug).href,
       );

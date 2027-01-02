@@ -197,7 +197,6 @@
 .rulesSlot {
   display: grid;
   align-content: start;
-  min-block-size: 5.5rem;
 }
 
 .rulesMeter,

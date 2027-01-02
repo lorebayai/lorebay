@@ -61,7 +61,7 @@ test("core/spaces/knowledge: Keep an unsaved draft open when the entry moves und
   await refreshed;
 
   await expect(writer).toHaveURL(/\/knowledge\/HR%20Policies\/Guide$/u);
-  await expect(body).toHaveValue("Unsaved paragraph.");
+  await knowledge.expectBodyText(body, "Unsaved paragraph.");
 
   await writer.getByRole("button", { name: "Close", exact: true }).click();
   await expect(writer).toHaveURL(/\/knowledge\/Team%20Guides\/Guide$/u);
@@ -71,5 +71,5 @@ test("core/spaces/knowledge: Keep an unsaved draft open when the entry moves und
   ).toBeVisible();
   await knowledge.expectEntryText("Original text.");
   await writer.getByRole("button", { name: "Go on", exact: true }).click();
-  await expect(body).toHaveValue("Unsaved paragraph.");
+  await knowledge.expectBodyText(body, "Unsaved paragraph.");
 });

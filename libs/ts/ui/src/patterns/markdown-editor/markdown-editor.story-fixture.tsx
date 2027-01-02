@@ -92,7 +92,7 @@ const worstEntries: MarkdownEditorEntry[] = [
 export function EntryEditorStory({
   initial = draft,
   title = "Edit Partial refunds",
-  mode = "write",
+  mode = "formatted",
   lead = false,
   phone = false,
   worst = false,
@@ -103,7 +103,7 @@ export function EntryEditorStory({
 }: {
   initial?: string;
   title?: string;
-  mode?: "write" | "preview";
+  mode?: "formatted" | "markdown";
   lead?: boolean;
   phone?: boolean;
   worst?: boolean;
@@ -159,7 +159,7 @@ export function EntryEditorStory({
               ? "What should people and agents know about partial refunds?"
               : "What should people and agents know about it?"
           }
-          defaultMode={version ? "write" : mode}
+          defaultMode={version ? "formatted" : mode}
           value={value}
           onValueChange={setValue}
           readOnly={readOnly}

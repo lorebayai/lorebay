@@ -78,7 +78,7 @@ for (const samePerson of [true, false]) {
     await signBackIn(draftTab, web, samePerson ? person : personAt(org, 1));
     if (samePerson) {
       await expect(body).toBeVisible({ timeout: 60_000 });
-      await expect(body).toHaveValue(draft);
+      await knowledge.expectBodyText(body, draft);
       await knowledge.submit("Publish");
       await knowledge.expectEntryText(draft);
     } else {

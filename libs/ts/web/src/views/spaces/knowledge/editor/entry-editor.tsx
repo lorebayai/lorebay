@@ -18,14 +18,18 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@lorebay/ui/popover";
-import { ChevronDown, Ellipsis, Folder, X } from "lucide-react";
+import { Check, ChevronDown, Ellipsis, Folder, X } from "lucide-react";
 import { coverColors, type CoverHue } from "@lorebay/ui/cover";
 import { Icon } from "@lorebay/ui/icon";
 import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Input, useScalarLimit } from "@lorebay/ui/input";
-import { MarkdownEditor } from "@lorebay/ui/markdown-editor";
+import {
+  canEditFormatted,
+  MarkdownEditor,
+  type MarkdownEditorMode,
+} from "@lorebay/ui/markdown-editor";
 import { DatePicker } from "@lorebay/ui/date-picker";
 import { DiffView, diffMarkdown } from "@lorebay/ui/diff-view";
 import {
@@ -459,7 +463,7 @@ export function EntryEditor({
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const [mode, setMode] = useState<"write" | "preview">("write");
+  const [mode, setMode] = useState<MarkdownEditorMode>("formatted");
   const [formatting, setFormatting] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const newFolderInput = useRef<HTMLInputElement>(null);
@@ -596,6 +600,8 @@ export function EntryEditor({
       ]),
     );
 
+  const unsupported = !canEditFormatted(draft.body);
+  const effectiveMode: MarkdownEditorMode = unsupported ? "markdown" : mode;
   const unfollowable = deadLinks(draft.body, markdownLinks);
 
   const titleField = (
@@ -870,17 +876,20 @@ export function EntryEditor({
             <Button
               variant="ghost"
               size={size}
+              leadingIcon={effectiveMode === "markdown" ? Check : undefined}
+              aria-pressed={effectiveMode === "markdown"}
+              disabled={unsupported}
+              focusableWhenDisabled
               onClick={() => {
-                setMode(mode === "write" ? "preview" : "write");
+                if (unsupported) return;
+                setMode(
+                  effectiveMode === "formatted" ? "markdown" : "formatted",
+                );
               }}
             />
           }
         >
-          {t(
-            mode === "write"
-              ? "web.library.editor.preview"
-              : "web.library.editor.write",
-          )}
+          {t("web.library.editor.markdown")}
         </PopoverClose>
         {phone && (
           <PopoverClose
@@ -889,7 +898,6 @@ export function EntryEditor({
                 variant="ghost"
                 size={size}
                 onClick={() => {
-                  setMode("write");
                   setFormatting(!formatting);
                 }}
               />
@@ -1282,7 +1290,13 @@ export function EntryEditor({
       <MarkdownEditor
         value={draft.body}
         variant="inline"
-        mode={header ? mode : undefined}
+        mode={header ? effectiveMode : undefined}
+        onModeChange={setMode}
+        onPasteText={(text) => {
+          const cleaned = cleanPaste(text);
+          if (cleaned.removed) setSecrets((count) => count + cleaned.removed);
+          return cleaned;
+        }}
         showTools={!header || !phone || formatting}
         placeholder={t("web.library.editor.bodyPlaceholder")}
         onValueChange={(body) => {

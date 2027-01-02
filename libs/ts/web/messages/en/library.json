@@ -112,6 +112,7 @@
   },
   "editor": {
     "ruleImpactText": "Rules limit {before}%\u00a0→\u00a0{after}%",
+    "ruleImpactUnchanged": "Rules limit {percent}%",
     "ruleImpactRestriction": "This change needs {needed}% of the Rules limit. {left}% is left.",
     "ruleNote": "Agents read this in full at the start of every session in <value>{space}</value>.",
     "kindRule": "Rule",
@@ -148,8 +149,7 @@
     "newFolderOption": "New folder…",
     "kindLabel": "Kind",
     "more": "Editor options",
-    "preview": "Preview",
-    "write": "Write",
+    "markdown": "Markdown",
     "showFormatting": "Show formatting",
     "hideFormatting": "Hide formatting",
     "newFolderName": "New folder name",

@@ -1,10 +1,10 @@
 {
   "markdownEditor": {
     "body": "Body",
-    "hint": "Markdown works here",
+    "hint": "Formatting applies as you type",
     "mode": "Mode",
-    "write": "Write",
-    "preview": "Preview",
+    "formatted": "Formatted",
+    "markdown": "Markdown",
     "formatting": "Formatting",
     "heading": "Heading",
     "boldTitle": "Bold (⌘B)",
@@ -12,7 +12,8 @@
     "list": "List",
     "linkEntry": "Link to an entry",
     "linked": "Linked {name}",
-    "emptyPreview": "Nothing to preview yet.",
+    "linkBroken": "link broken",
+    "unsupportedNotice": "Showing Markdown because this entry uses formatting the editor can’t display.",
     "boldPlaceholder": "bold text",
     "findEntry": "Find an entry",
     "noEntryNamed": "No entry named “<v>{query}</v>”",

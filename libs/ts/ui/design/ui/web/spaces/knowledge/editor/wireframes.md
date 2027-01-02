@@ -10,7 +10,9 @@ current draft (existing or new entry) is kept in this browser, `⋯`, `✕` and
 the action button. Search and New entry stay visible while editing. A new entry
 shows a compact `Folder` selector first (`In <folder>` or `Choose a folder`),
 then `In one sentence` (`What it answers`), then a row of working formatting
-tools above a Markdown field (`Write here`) that grows with the text. Similar
+tools above a formatted writing surface (`Write here`) that grows with the
+text. No raw Markdown marks show by default; `Markdown` sits in `⋯` and opens
+automatically with a one-line notice when the entry uses unsupported syntax. Similar
 entries appear right under the title as a closed count (`N entries are close to
 this`). An existing entry keeps `Folder` and `Delete draft` inside `⋯`.
 Closing a saved draft with `✕` keeps it in this browser for the current person
@@ -66,7 +68,7 @@ The editor fills the screen with Close and the editable title in the
 colored cover. For a new entry, a compact `Folder` selector (`In <folder>` or
 "Choose a folder") comes first, followed by `In one sentence` (`What it
 answers`) and `Write here`. For an existing entry, `Folder` sits in the cover's
-options along with formatting tools and Preview. A waiting change keeps its
+options along with formatting tools and `Markdown`. A waiting change keeps its
 actor line and white `Review` button above the summary. Publish or Send for
 approval sits at the foot. Contributor, rule, and restriction notes sit in the
 scrolling body above it. Confirmations and unresolved conflicts open as bottom
