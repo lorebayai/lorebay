@@ -3,7 +3,8 @@
 **Applies to:** Lorebay Cloud and self-hosted.
 
 Connect your AI tool and start your first space so an agent can track work and
-ask for decisions.
+ask for decisions. An agent acts on your behalf in the spaces it joins, and
+proposes changes without approving its own work.
 
 ## What you need
 
