@@ -1190,7 +1190,26 @@ export function RequestStepUpClient({
     return <AddressStateView state="unknown" outside="decision" />;
   }
 
-  if (!ready) return null;
+  if (!ready) {
+    if (model.kind === "approval") {
+      return (
+        <ApprovalStepUpView
+          model={model}
+          phone={phone}
+          online={!offline}
+          loading
+          navigation={navigation}
+          card={initialCardState}
+          onApprove={() => {}}
+          onDecline={() => {}}
+          onMode={() => {}}
+          onPassword={() => {}}
+          onClearError={() => {}}
+        />
+      );
+    }
+    return null;
+  }
 
   return (
     <>

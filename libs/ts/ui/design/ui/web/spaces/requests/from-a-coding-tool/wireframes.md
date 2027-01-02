@@ -34,17 +34,21 @@ Stories in Storybook
 - Wrong password
 - Wrong password on a phone
 - Declining
+- Declining on a phone
 - Approved receipt
 - Approved receipt on a phone
 - Approved receipt without next request
 - Declined receipt
+- Declined receipt on a phone
 - Already answered elsewhere
+- Already answered elsewhere on a phone
 - Withdrawn
 - Read only
 - Loading
 - Refresh failed
 - Approval without an amount
 - Long names and many facts
+- Long names and many facts on a phone
 - Control approval
 - Control approval on a phone
 - Spaceless control approval

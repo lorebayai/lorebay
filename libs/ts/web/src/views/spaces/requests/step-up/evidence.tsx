@@ -143,6 +143,7 @@ export function Provenance({
   showTargetKey = true,
   compactRule = false,
   compactWording = "asksForApproval",
+  compactInline = false,
   showInlineMenu = true,
   hideAskerPrefix = false,
   inboxHref,
@@ -157,6 +158,8 @@ export function Provenance({
   /** Draws the compact asker header, moving key, link and age into Details. */
   compactRule?: boolean;
   compactWording?: "asksForApproval" | "asks" | "hasBeenTold";
+  /** Uses a 28 px square and single inline line matching the approved Inbox question header. */
+  compactInline?: boolean;
   /** Renders the overflow menu inside the card header when true. */
   showInlineMenu?: boolean;
   /** Omits "{asker} asks" for reversing changes where the server note replaces the proposer. */
@@ -187,7 +190,7 @@ export function Provenance({
 
   if (compactRule) {
     return (
-      <div className={css.whoCompact}>
+      <div className={css.whoCompact} data-inline={compactInline || undefined}>
         {asker.kind === "agent" ? (
           <AgentMark
             name={asker.name}
@@ -195,13 +198,17 @@ export function Provenance({
             harness={asker.harness}
             tone={asker.tone}
             badge="corner"
-            size="lg"
+            size={compactInline ? "sm" : "lg"}
+            className={compactInline ? css.whoCompactTile : undefined}
             hideName
           />
         ) : (
           <PersonMark person={asker} />
         )}
-        <div className={css.whoCompactText}>
+        <div
+          className={css.whoCompactText}
+          data-inline={compactInline || undefined}
+        >
           <p className={css.contextCompact}>
             {t.rich(
               compactWording === "hasBeenTold"

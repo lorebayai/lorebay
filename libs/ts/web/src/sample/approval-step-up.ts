@@ -44,7 +44,6 @@ export const sampleApprovalStepUp: ApprovalStepUpModel = {
   values: sourceRequest.approval.values,
   meanwhile: sourceRequest.meanwhile,
   recoveryHref: "/forgot-password",
-  googleHref: "/sign-in/google",
   frequencyNote: "Asked at most once an hour",
   canApprove: true,
   canDecline: true,

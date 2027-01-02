@@ -29,7 +29,28 @@
   margin-inline-start: calc(-1 * (var(--space-sm) + var(--space-border)));
 }
 
+.backChevron {
+  inline-size: 16px;
+  block-size: 16px;
+  flex: none;
+}
+
+.backArrow {
+  display: none;
+  inline-size: 16px;
+  block-size: 16px;
+  flex: none;
+}
+
 @container (width <= 640px) {
+  .backChevron {
+    display: none;
+  }
+
+  .backArrow {
+    display: inline-block;
+  }
+
   .backLabel {
     position: absolute;
     inline-size: 1px;
@@ -87,11 +108,40 @@
   min-inline-size: 0;
 }
 
+.whoCompact[data-inline] {
+  gap: var(--space-sm);
+}
+
+.whoCompactTile [data-slot="tile"] {
+  inline-size: var(--queue-row-tile-size);
+  block-size: var(--queue-row-tile-size);
+}
+
 .whoCompactText {
   display: grid;
   flex: 1;
   min-inline-size: 0;
   gap: 2px;
+}
+
+.whoCompactText[data-inline] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-xs);
+}
+
+.whoCompact[data-inline] .contextCompact,
+.whoCompact[data-inline] .spaceLine {
+  font: var(--type-body-md);
+}
+
+.whoCompact[data-inline] .contextCompact {
+  font-weight: 400;
+}
+
+.whoCompact[data-inline] .contextCompact strong {
+  font-weight: 600;
 }
 
 .contextCompact {

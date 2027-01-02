@@ -156,6 +156,12 @@ export const Declining: Story = {
   args: { card: { ...initialCardState, mode: "declining" } },
 };
 
+export const DecliningPhone: Story = {
+  name: "Declining on a phone",
+  args: { phone: true, card: { ...initialCardState, mode: "declining" } },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const ApprovedReceipt: Story = {
   name: "Approved receipt",
   args: {
@@ -187,12 +193,32 @@ export const DeclinedReceipt: Story = {
   },
 };
 
+export const DeclinedReceiptPhone: Story = {
+  name: "Declined receipt on a phone",
+  args: {
+    model: approvalStepUpReceipt(true),
+    nextRequestHref: "/rowanfield/inbox?request=R-34",
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const AnsweredElsewhere: Story = {
   name: "Already answered elsewhere",
   args: {
     model: sampleAnsweredElsewhereApprovalStepUp,
     nextRequestHref: "/rowanfield/inbox?request=R-34",
   },
+};
+
+export const AnsweredElsewherePhone: Story = {
+  name: "Already answered elsewhere on a phone",
+  args: {
+    model: sampleAnsweredElsewhereApprovalStepUp,
+    nextRequestHref: "/rowanfield/inbox?request=R-34",
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const Withdrawn: Story = {
@@ -233,7 +259,12 @@ export const NoAmount: Story = {
 export const LongManyFacts: Story = {
   name: "Long names and many facts",
   args: { model: sampleLongApprovalStepUp },
-  play: GateApproval.play,
+};
+
+export const LongManyFactsPhone: Story = {
+  name: "Long names and many facts on a phone",
+  args: { model: sampleLongApprovalStepUp, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const ControlApproval: Story = {

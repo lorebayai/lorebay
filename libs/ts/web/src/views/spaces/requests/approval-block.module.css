@@ -61,7 +61,7 @@
   text-align: start;
 }
 
-@container (width <= 26rem) {
+@container (width <= 18rem) {
   .row {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3xs);

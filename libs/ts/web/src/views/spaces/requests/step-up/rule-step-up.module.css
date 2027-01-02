@@ -2,6 +2,13 @@
   --sheet-pad: var(--space-lg);
 }
 
+.approvalPage.approvalPage[data-appearance="sheet"] {
+  --focused-page-width: var(--question-sheet-slim-max-width);
+  --sheet-pad: var(--question-sheet-padding);
+  --focused-page-sheet-padding: var(--question-sheet-padding)
+    var(--question-sheet-inline-padding);
+}
+
 .rulePage.rulePage[data-appearance="sheet"]
   [data-slot="focused-page-description"],
 .rulePage.rulePage[data-appearance="sheet"]
@@ -15,6 +22,13 @@
   font: var(--type-task-phone-question);
   font-variation-settings: var(--type-task-phone-question-variation);
   letter-spacing: var(--type-task-phone-question-tracking);
+}
+
+.approvalPage h1 {
+  font: var(--question-sheet-title-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-display-lg-tracking);
+  text-wrap: pretty;
 }
 
 .rulePage.rulePage [data-slot="collapsible-trigger"][data-variant="detail"] {
@@ -123,6 +137,29 @@
   white-space: nowrap;
 }
 
+.programmaticFocus:focus {
+  outline: none;
+}
+
+.passwordWrap {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.stickyActions {
+  position: sticky;
+  inset-block-end: 0;
+  padding-block: var(--space-md) var(--sheet-pad);
+  margin-block: calc(var(--space-xs) - var(--space-md))
+    calc(-1 * var(--sheet-pad));
+  background: var(--color-surface-raised);
+  mask-image: linear-gradient(
+    transparent,
+    var(--color-on-surface) var(--space-md)
+  );
+}
+
 .answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
   [data-slot="focused-page-card"] {
   background: transparent;
@@ -134,6 +171,7 @@
   [data-slot="focused-page-card"]
   h1 {
   margin-inline: auto;
+  font: var(--gone-page-title-typography);
   text-align: center;
   text-wrap: balance;
 }
@@ -166,6 +204,31 @@
 }
 
 @container (width <= 640px) {
+  .approvalPage h1 {
+    font: var(--question-sheet-phone-title-typography);
+    letter-spacing: var(--type-headline-md-tracking);
+  }
+
+  .answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
+    [data-slot="focused-page-card"] {
+    justify-content: center;
+    background: transparent;
+  }
+
+  .answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
+    [data-slot="focused-page-card"]
+    h1 {
+    font: var(--gone-page-phone-title-typography);
+  }
+
+  .passwordWrap {
+    flex: 1 0 auto;
+  }
+
+  .stickyActions {
+    background: var(--color-surface);
+  }
+
   .answeredActions > :is(button, a) {
     inline-size: 100%;
   }

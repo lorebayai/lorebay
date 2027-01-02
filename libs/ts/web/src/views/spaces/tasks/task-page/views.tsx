@@ -841,7 +841,7 @@ export function NowView({
         <div className={css.sentence}>
           {speaker && (
             <span className={css.pair} aria-hidden="true">
-              <Mark name={speaker} size="lg" />
+              <Mark name={speaker} harness={speakerHarness} size="lg" />
               {content.waitingFor && !view.phone && (
                 <>
                   <Icon icon={ArrowRight} />
@@ -855,17 +855,13 @@ export function NowView({
               <small>
                 {content.waitingFor
                   ? t.rich("web.tasks.taskPage.agentAskedPerson", {
-                      agent: () => (
-                        <Name name={speaker} harness={speakerHarness} />
-                      ),
+                      agent: () => <Name name={speaker} />,
                       who: () => (
                         <Who name={content.waitingFor ?? ""} size="xs" />
                       ),
                     })
                   : t.rich("web.tasks.taskPage.agentSays", {
-                      agent: () => (
-                        <Name name={speaker} harness={speakerHarness} />
-                      ),
+                      agent: () => <Name name={speaker} />,
                     })}
               </small>
             ) : (

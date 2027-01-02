@@ -20,7 +20,7 @@ import { Notice } from "@lorebay/ui/notice";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ChevronLeft } from "lucide-react";
 import {
   useContext,
   useLayoutEffect,
@@ -274,6 +274,7 @@ export function BackLink({
   return (
     <Button
       {...look}
+      leadingIcon={compactPhoneLabel ? undefined : ArrowLeft}
       aria-label={compactPhoneLabel ? shownLabel : undefined}
       render={<a href={href} />}
       onClick={(event) => {
@@ -281,7 +282,11 @@ export function BackLink({
       }}
     >
       {compactPhoneLabel ? (
-        <span className={css.backLabel}>{shownLabel}</span>
+        <>
+          <ChevronLeft className={css.backChevron} aria-hidden="true" />
+          <ArrowLeft className={css.backArrow} aria-hidden="true" />
+          <span className={css.backLabel}>{shownLabel}</span>
+        </>
       ) : (
         shownLabel
       )}

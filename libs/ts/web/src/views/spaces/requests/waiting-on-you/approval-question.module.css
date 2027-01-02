@@ -5,11 +5,11 @@
 }
 
 .leadAmount {
-  --amount-figure-size: 4rem;
-  --amount-figure-typography: 600 min(15.5cqi, var(--amount-figure-size)) / 1
+  --amount-figure-size: 6rem;
+  --amount-figure-typography: 600 min(15cqi, var(--amount-figure-size)) / 1
     var(--font-fraunces);
 
-  margin-block: var(--space-xs);
+  margin-block: var(--space-lg);
 }
 
 .gateQuote {

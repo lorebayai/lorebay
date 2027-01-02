@@ -358,7 +358,8 @@ async function readRuleStepUpImpl(
     const canDecline =
       !closed && Boolean(declineDecision) && declineVersion !== undefined;
     const readOnly = !closed && !canApprove && !canDecline;
-    const asker = askerOf(await getTranslations(), request, viewerPersonId);
+    const t = await getTranslations();
+    const asker = askerOf(t, request, viewerPersonId);
     const fmt = formats(locale, timeZone);
     const targetKind = request.target?.kind;
     const targetKey = request.target?.key ?? undefined;
@@ -412,6 +413,7 @@ async function readRuleStepUpImpl(
               .href,
           }
         : {}),
+      frequencyNote: t("web.stepUp.askedOnceAnHour"),
       resolvedByViewer: Boolean(
         viewerPersonId && request.resolution?.by?.id === viewerPersonId,
       ),
@@ -457,6 +459,9 @@ async function readRuleStepUpImpl(
       },
       inboxHref: isReleased("inbox", released)
         ? inboxAddress(resolved.namespaceId).href
+        : undefined,
+      openInInboxHref: isReleased("inbox", released)
+        ? inboxAddress(resolved.namespaceId, request.id).href
         : undefined,
       resolution: request.resolution,
       decidedAt: request.decided_at,

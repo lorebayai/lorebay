@@ -468,7 +468,6 @@ export function Foot({ view }: { view: TaskView }) {
                         name={shownAsk.who}
                         bareName={shownAsk.bareName}
                         label={shownAsk.name}
-                        harness={shownAsk.harness}
                       />
                     ),
                   })}

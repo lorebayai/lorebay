@@ -223,7 +223,7 @@ export function ApprovalStepUpView({
                 )
               : t("web.requestStepUp.dialog.decidedRejected")
           : model.status === "withdrawn"
-            ? t("web.stepUp.withdrawnTitle")
+            ? t("web.stepUp.tookBackTitle", { name: model.asker.name })
             : t("web.stepUp.decidedStale")
       : model.action.trim() || t("web.stepUp.approvalGateTitle");
 
@@ -254,7 +254,8 @@ export function ApprovalStepUpView({
       <StepUpShell
         model={model}
         kind="approval"
-        title={title}
+        title=""
+        hideTopActions
         online={online}
         allDecided={false}
         navigation={navigation}
@@ -284,12 +285,14 @@ export function ApprovalStepUpView({
       kind="approval"
       title={title}
       provenanceWording={isOwnReceipt ? "hasBeenTold" : "asks"}
+      hideTopActions={isOtherOrGone}
       online={online}
       allDecided={!pending}
       refreshFailed={refreshFailed}
       signInNotice={signInNotice}
       navigation={navigation}
       onRetryOnline={onRetryOnline}
+      onReload={onReload}
       frame={{
         heading,
         ...(isOtherOrGone
@@ -313,16 +316,14 @@ export function ApprovalStepUpView({
         {pending && (
           <>
             {model.serverActed ? (
-              !isPasswordStep && (
-                <ApprovalBlock values={model.values} preview={model.preview} />
-              )
+              <ApprovalBlock values={model.values} preview={model.preview} />
             ) : (
               <ApprovalQuestionBody
                 values={model.values}
                 preview={model.preview}
                 gateWording={model.gateWording}
                 askerName={model.asker.name}
-                showConsequence={!model.readOnly}
+                showConsequence={!model.readOnly && !refreshFailed}
                 compact={isPasswordStep}
               />
             )}
@@ -343,6 +344,11 @@ export function ApprovalStepUpView({
         )}
         {isOtherOrGone && (
           <>
+            {model.status === "withdrawn" && model.action.trim() && (
+              <p className={cardCss.answeredMeta} dir="auto">
+                <q>{isolateValues(model.action)}</q>
+              </p>
+            )}
             {model.time && (
               <p className={cardCss.answeredMeta} role="status">
                 <bdi>{model.time}</bdi>
@@ -414,7 +420,7 @@ export function ApprovalStepUpView({
             }}
           />
         ) : isPasswordStep ? (
-          <div ref={passwordField}>
+          <div ref={passwordField} className={cardCss.passwordWrap}>
             <PasswordStep
               value={card.password}
               onValueChange={onPassword}
@@ -438,41 +444,43 @@ export function ApprovalStepUpView({
           </div>
         ) : (
           (model.canApprove || model.canDecline) && (
-            <SheetActions>
-              {model.canDecline && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="answer"
-                  disabled={disabled}
-                  data-decline-action=""
-                  onClick={() => {
-                    onMode("declining");
-                  }}
-                >
-                  {t("web.requestStepUp.dialog.decline")}
-                </Button>
-              )}
-              {model.canApprove && (
-                <ReadFirstButton
-                  textKey={readKey}
-                  type="button"
-                  variant="primary"
-                  size="answer"
-                  disabled={disabled}
-                  loading={card.pending}
-                  focusableWhenDisabled
-                  data-continue-action=""
-                  onClick={() => {
-                    if (disabled || !isTextRead(readKey)) return;
-                    move("settled");
-                    onApprove();
-                  }}
-                >
-                  {t("web.requestStepUp.dialog.approve")}
-                </ReadFirstButton>
-              )}
-            </SheetActions>
+            <div className={cardCss.stickyActions}>
+              <SheetActions>
+                {model.canDecline && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="answer"
+                    disabled={disabled}
+                    data-decline-action=""
+                    onClick={() => {
+                      onMode("declining");
+                    }}
+                  >
+                    {t("web.requestStepUp.dialog.decline")}
+                  </Button>
+                )}
+                {model.canApprove && (
+                  <ReadFirstButton
+                    textKey={readKey}
+                    type="button"
+                    variant="primary"
+                    size="answer"
+                    disabled={disabled}
+                    loading={card.pending}
+                    focusableWhenDisabled
+                    data-continue-action=""
+                    onClick={() => {
+                      if (disabled || !isTextRead(readKey)) return;
+                      move("settled");
+                      onApprove();
+                    }}
+                  >
+                    {t("web.requestStepUp.dialog.approve")}
+                  </ReadFirstButton>
+                )}
+              </SheetActions>
+            </div>
           )
         )}
       </div>

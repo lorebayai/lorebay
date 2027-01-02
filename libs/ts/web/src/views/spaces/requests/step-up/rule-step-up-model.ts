@@ -94,6 +94,8 @@ export type StepUpShared = {
   waitsOnReader: boolean;
   target: { title: string; href?: string; objectKey?: string; space?: string };
   inboxHref?: string;
+  /** Opens this specific request inside Inbox when returning from the overflow menu. */
+  openInInboxHref?: string;
   released: string[];
   navigation: {
     permissions: string[];
