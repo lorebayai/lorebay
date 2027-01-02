@@ -347,6 +347,9 @@ fn record_task_write_target(access: OperationAccess<'_>, task_id: Uuid, space_id
             lorebay_http::record_write_target_if_unset(Some(space_id));
         }
         Some(WriteOperation::CompleteAgentFile) => {}
+        Some(WriteOperation::RefuseAgentFile) => {
+            lorebay_http::record_write_target_if_unset(Some(task_id));
+        }
         _ => lorebay_http::record_write_target(Some(task_id)),
     }
 }

@@ -513,6 +513,7 @@ pub async fn correct_suggestion(
         .await??;
     let (initial, _) =
         load_suggestion_for_caller(OperationAccess::Write(write), caller, target).await?;
+    lorebay_http::record_write_target(Some(initial.id));
     let Some(goal_id) = initial.goal_id else {
         require_suggestion_author(caller, &initial)?;
         return Err(SuggestionError::StateInvalid(message!(
