@@ -180,7 +180,14 @@ async fn exclude_waiting_results(
         return Ok(());
     }
     for space in changes.values_mut() {
-        space.done_tasks.retain(|id, _| !waiting.contains(id));
+        for id in &waiting {
+            if let Some(count) = space.done_tasks.get_mut(id) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    space.done_tasks.remove(id);
+                }
+            }
+        }
         space.done = space.done_tasks.values().sum();
     }
     Ok(())
