@@ -561,6 +561,7 @@ text is measured; lowering a limit leaves already stored text whole.
 | `bases.previews` | unset | HTTPS or loopback HTTP URL on its own origin | Optional separate-domain base for `/previews/...` paths. |
 | `web_process_url` | unset | HTTP(S) origin | Upstream origin of the `@lorebay/app` web process for Public page fallback (unset serves no pages, so agents' asks for approval are refused). |
 | `help_email` | unset | Email address | Support address returned in discovery and shown as "Email us". |
+| `docs_url` | `https://docs.lorebay.ai` | Absolute HTTP(S) URL with a host, or empty | User manual address returned in discovery and used by the agent introduction. Empty returns discovery `null` and omits the agent manual line; invalid nonempty values refuse startup. |
 | `default_language` | `en` | Offered language tag | Language offered to browsers whose `Accept-Language` matches none. |
 
 ### Org and people
