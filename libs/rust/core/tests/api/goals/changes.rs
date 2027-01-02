@@ -1,12 +1,13 @@
 use uuid::Uuid;
 
 use lorebay_core::{
-    CallTarget, GoalChanges, GoalCheckChange, GoalDrop, GoalGateChanges, GoalGateEdit, TargetKind,
-    WriteOperation, authorize_repeat, change_goal, change_goal_gates, drop_goal, reopen_goal,
+    CallTarget, GoalChanges, GoalCheckChange, GoalDrop, GoalGateChanges, GoalGateEdit,
+    RemovalConfirmation, TargetKind, WriteOperation, authorize_repeat, change_goal,
+    change_goal_gates, drop_goal, reopen_goal,
 };
 
 use super::*;
-use crate::helpers::{Gates, change_space_member_role};
+use crate::helpers::{Gates, change_space_member_role, confirm_drop_goal};
 use lorebay_problem::ExitCodes;
 
 pub(super) fn title_change(version: i64) -> GoalChanges {
@@ -128,44 +129,51 @@ async fn goal_owner_writes_refuse_everyone_but_the_owner() {
             assert_eq!(problem.code.code, code);
             assert_eq!(problem.detail, detail);
         }
-        for operation in [
-            WriteOperation::ChangeGoalGates,
-            WriteOperation::DropGoal,
-            WriteOperation::ReopenGoal,
-        ] {
-            let error = f
-                .state
-                .run_write(async |write| match operation {
-                    WriteOperation::ChangeGoalGates => {
-                        change_goal_gates(write, &other, SPACE, "G-1", GoalGateChanges::default())
-                            .await
-                    }
-                    WriteOperation::DropGoal => {
-                        drop_goal(
-                            write,
-                            &other,
-                            SPACE,
-                            "G-1",
-                            GoalDrop {
-                                reason: "Done".into(),
-                                confirm: true,
-                                revision: None,
-                            },
-                        )
-                        .await
-                    }
-                    _ => reopen_goal(write, &other, SPACE, "G-1").await,
-                })
-                .await
-                .unwrap_err()
-                .problem()
-                .unwrap();
-            assert_eq!(error.detail, detail);
-        }
+        assert_other_owner_writes_refused(f, &other, &detail).await;
         assert_former_owner_repeat(f).await;
         assert_goal_outsiders(f).await;
     })
     .await;
+}
+
+async fn assert_other_owner_writes_refused(f: &Fixture, other: &Caller, detail: &str) {
+    for operation in [
+        WriteOperation::ChangeGoalGates,
+        WriteOperation::DropGoal,
+        WriteOperation::ReopenGoal,
+    ] {
+        let error = match operation {
+            WriteOperation::ChangeGoalGates => f
+                .state
+                .run_write(async |write| {
+                    change_goal_gates(write, other, SPACE, "G-1", GoalGateChanges::default()).await
+                })
+                .await
+                .map(|_| ()),
+            WriteOperation::DropGoal => confirm_drop_goal(
+                &f.state,
+                other,
+                SPACE,
+                "G-1",
+                GoalDrop {
+                    reason: "Done".into(),
+                    confirm: RemovalConfirmation::Preview,
+                    revision: None,
+                },
+            )
+            .await
+            .map(|_| ()),
+            _ => f
+                .state
+                .run_write(async |write| reopen_goal(write, other, SPACE, "G-1").await)
+                .await
+                .map(|_| ()),
+        }
+        .unwrap_err()
+        .problem()
+        .unwrap();
+        assert_eq!(error.detail, detail);
+    }
 }
 
 async fn assert_former_owner_repeat(f: &Fixture) {
@@ -361,7 +369,7 @@ async fn drop_goal_previews_then_drops_and_reopen_makes_it_active() {
                     "G-1",
                     GoalDrop {
                         reason: "Partner pulled out".into(),
-                        confirm: false,
+                        confirm: RemovalConfirmation::Preview,
                         revision: None,
                     },
                 )
@@ -378,26 +386,21 @@ async fn drop_goal_previews_then_drops_and_reopen_makes_it_active() {
         assert_eq!(preview.errors[0].field, "confirm");
         assert_eq!(preview.errors[0].code, "required");
         assert_eq!(read(f).await.state, GoalState::Active);
-        let empty = f
-            .state
-            .run_write(async |write| {
-                drop_goal(
-                    write,
-                    &f.person,
-                    SPACE,
-                    "G-1",
-                    GoalDrop {
-                        reason: String::new(),
-                        confirm: true,
-                        revision: None,
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap_err()
-            .problem()
-            .unwrap();
+        let empty = confirm_drop_goal(
+            &f.state,
+            &f.person,
+            SPACE,
+            "G-1",
+            GoalDrop {
+                reason: String::new(),
+                confirm: RemovalConfirmation::Preview,
+                revision: None,
+            },
+        )
+        .await
+        .unwrap_err()
+        .problem()
+        .unwrap();
         assert_eq!(empty.errors[0].field, "reason");
         let stale = read(f).await.revision;
         assert_drop_and_reopen(f).await;
@@ -407,48 +410,39 @@ async fn drop_goal_previews_then_drops_and_reopen_makes_it_active() {
 }
 
 async fn assert_stale_drop_refused(f: &Fixture, stale: i64) {
-    let refused = f
-        .state
-        .run_write(async |write| {
-            drop_goal(
-                write,
-                &f.person,
-                SPACE,
-                "G-1",
-                GoalDrop {
-                    reason: "Partner pulled out".into(),
-                    confirm: true,
-                    revision: Some(stale),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap_err()
-        .problem()
-        .unwrap();
+    let refused = confirm_drop_goal(
+        &f.state,
+        &f.person,
+        SPACE,
+        "G-1",
+        GoalDrop {
+            reason: "Partner pulled out".into(),
+            confirm: RemovalConfirmation::Preview,
+            revision: Some(stale),
+        },
+    )
+    .await
+    .unwrap_err()
+    .problem()
+    .unwrap();
     assert_eq!(refused.code.code, "goal.version_changed");
     assert_eq!(read(f).await.state, GoalState::Active);
 }
 
 pub(super) async fn drop_on(state: &lorebay_core::LibraryState, caller: &Caller) -> Goal {
-    state
-        .run_write(async |write| {
-            drop_goal(
-                write,
-                caller,
-                SPACE,
-                "G-1",
-                GoalDrop {
-                    reason: "Partner pulled out".into(),
-                    confirm: true,
-                    revision: None,
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap()
+    confirm_drop_goal(
+        state,
+        caller,
+        SPACE,
+        "G-1",
+        GoalDrop {
+            reason: "Partner pulled out".into(),
+            confirm: RemovalConfirmation::Preview,
+            revision: None,
+        },
+    )
+    .await
+    .unwrap()
 }
 
 async fn assert_changed_terms(f: &Fixture, first: Goal, changed: Goal) {
@@ -507,23 +501,19 @@ async fn assert_drop_and_reopen(f: &Fixture) {
     assert!(readback.no_agent.is_none());
     for error in [
         change(f, &f.person, title_change(1)).await.unwrap_err(),
-        f.state
-            .run_write(async |write| {
-                drop_goal(
-                    write,
-                    &f.person,
-                    SPACE,
-                    "G-1",
-                    GoalDrop {
-                        reason: "Again".into(),
-                        confirm: true,
-                        revision: None,
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap_err(),
+        confirm_drop_goal(
+            &f.state,
+            &f.person,
+            SPACE,
+            "G-1",
+            GoalDrop {
+                reason: "Again".into(),
+                confirm: RemovalConfirmation::Preview,
+                revision: None,
+            },
+        )
+        .await
+        .unwrap_err(),
     ] {
         assert_eq!(
             error.problem().unwrap().detail,

@@ -380,7 +380,9 @@ async fn attach_and_rename(server: &Server, entry: &Value, name: &str) -> Value 
 
 async fn erase_version(server: &Server, owner: &Value, path: &str, version: i64) {
     let path = format!("{path}/versions/{version}");
-    let confirmed = json!({"confirm":true,"name":"Guide"});
+    let confirmation =
+        api_helpers::preview_confirmation(server, owner, Method::DELETE, &path, json!({})).await;
+    let confirmed = json!({"confirm":true,"name":"Guide","confirmation":confirmation});
     let response = request(server, owner, Method::DELETE, &path, confirmed).await;
     assert_eq!(response.status(), StatusCode::OK);
 }

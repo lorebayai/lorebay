@@ -836,8 +836,9 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::EraseConfirm(ref preview) => confirm_member_change(
                 error.message(),
                 preview.words().into_iter().map(PreviewItem::Line).collect(),
-                None,
+                Some(preview.confirmation.clone()),
             ),
+            KnowledgeError::PreviewChanged(ref preview) => preview_changed_problem(detail, preview),
             KnowledgeError::KeywordTooLong(_) => Self::invalid("keyword", "invalid", detail),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
             KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", detail),
@@ -880,6 +881,19 @@ impl From<KnowledgeError> for ApiProblem {
             error => Self::internal(&error),
         }
     }
+}
+
+fn preview_changed_problem(
+    detail: Message,
+    preview: &lorebay_core::EraseKnowledgePreview,
+) -> ApiProblem {
+    let mut problem = Problem::builder()
+        .code(REQUEST_PREVIEW_CHANGED)
+        .detail(detail)
+        .build();
+    problem.preview = Some(preview.words().into_iter().map(PreviewItem::Line).collect());
+    problem.confirmation = Some(preview.confirmation.clone());
+    problem.into()
 }
 
 impl From<lorebay_core::CompleteUploadError> for ApiProblem {

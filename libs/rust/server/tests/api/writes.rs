@@ -343,13 +343,13 @@ async fn person_removal_previews_handoffs_and_replays_across_restart() {
         carol: &carol,
     };
     let key_k5 = Uuid::now_v7().to_string();
-    assert_removals(&router, &callers, &ids, &space_slug, &key_k5).await;
+    let bob_confirmation = assert_removals(&router, &callers, &ids, &space_slug, &key_k5).await;
     close_server(router, database).await;
     assert_restored_cleanup_replay(
         &mut fixture,
         &users_file,
         &policy,
-        (&callers, &ids, &space_slug, &key_k5),
+        (&callers, &ids, &space_slug, &key_k5, &bob_confirmation),
     )
     .await;
     fixture.close().await;
@@ -1166,7 +1166,7 @@ async fn assert_removals(
     ids: &BTreeMap<String, String>,
     space_slug: &str,
     key_k5: &str,
-) {
+) -> String {
     let bob_path = format!("/api/v1/namespaces/team/people/{}", ids["bob"]);
     let members_path = format!("/api/v1/namespaces/team/spaces/{space_slug}/members");
     expect_json(
@@ -1178,33 +1178,9 @@ async fn assert_removals(
     )
     .await;
 
-    let handoffs = assert_departure_preview(router, callers, ids, &bob_path, key_k5).await;
-
-    let key_k6 = Uuid::now_v7().to_string();
-    for key in [key_k5, key_k5, key_k6.as_str()] {
-        let body = expect_json(
-            router,
-            (Method::DELETE, &bob_path),
-            Some(json!({"confirm":true})),
-            (Some(callers.alice), Some(key)),
-            StatusCode::OK,
-        )
-        .await;
-        assert_eq!(body, json!({"outcome": "done"}));
-    }
-    assert!(
-        !list_people_ids(router, callers.alice)
-            .await
-            .contains_key("bob")
-    );
-    expect_problem(
-        router,
-        (Method::DELETE, &bob_path),
-        None,
-        (Some(callers.alice), Some(key_k5)),
-        (StatusCode::UNPROCESSABLE_ENTITY, "idempotency.key_reused"),
-    )
-    .await;
+    let (handoffs, confirmation) =
+        assert_departure_preview(router, callers, ids, &bob_path, key_k5).await;
+    remove_bob_idempotently(router, callers.alice, &bob_path, &confirmation, key_k5).await;
     for ((_, path), (bearer, person)) in handoffs.into_iter().zip([
         (callers.alice, Some(ids["alice"].as_str())),
         (callers.alice, None),
@@ -1226,6 +1202,37 @@ async fn assert_removals(
         (StatusCode::NOT_FOUND, "not_found.generic"),
     )
     .await;
+    confirmation
+}
+
+async fn remove_bob_idempotently(
+    router: &Router,
+    alice: &str,
+    bob_path: &str,
+    confirmation: &str,
+    key_k5: &str,
+) {
+    let key_k6 = Uuid::now_v7().to_string();
+    for key in [key_k5, key_k5, key_k6.as_str()] {
+        let body = expect_json(
+            router,
+            (Method::DELETE, bob_path),
+            Some(json!({"confirm":true, "confirmation":confirmation})),
+            (Some(alice), Some(key)),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(body, json!({"outcome": "done"}));
+    }
+    assert!(!list_people_ids(router, alice).await.contains_key("bob"));
+    expect_problem(
+        router,
+        (Method::DELETE, bob_path),
+        None,
+        (Some(alice), Some(key_k5)),
+        (StatusCode::UNPROCESSABLE_ENTITY, "idempotency.key_reused"),
+    )
+    .await;
 }
 
 async fn assert_departure_preview(
@@ -1234,7 +1241,7 @@ async fn assert_departure_preview(
     ids: &BTreeMap<String, String>,
     bob_path: &str,
     key: &str,
-) -> [(String, String); 3] {
+) -> ([(String, String); 3], String) {
     let handoff = departure_handoff(router, callers, "Handoff", (true, "alice")).await;
     let unassigned = departure_handoff(router, callers, "Unassigned", (true, "")).await;
     let hidden = departure_handoff(router, callers, "Private notes", (false, "carol")).await;
@@ -1282,7 +1289,8 @@ async fn assert_departure_preview(
             .contains_key("bob")
     );
 
-    [handoff, unassigned, hidden]
+    let confirmation = preview["confirmation"].as_str().unwrap().to_owned();
+    ([handoff, unassigned, hidden], confirmation)
 }
 
 async fn departure_handoff(
@@ -1379,13 +1387,21 @@ async fn assert_bob_cleaned_up(router: &Router, alice: &str, prior_bob: &str, me
     );
 }
 
+type ReplayState<'a> = (
+    &'a PeopleCallers<'a>,
+    &'a BTreeMap<String, String>,
+    &'a str,
+    &'a str,
+    &'a str,
+);
+
 async fn assert_restored_cleanup_replay(
     fixture: &mut Fixture,
     users_file: &Path,
     policy: &Arc<TestCallerPolicy>,
-    state: (&PeopleCallers<'_>, &BTreeMap<String, String>, &str, &str),
+    state: ReplayState<'_>,
 ) {
-    let (callers, ids, space_slug, key_k5) = state;
+    let (callers, ids, space_slug, key_k5, bob_confirmation) = state;
     fixture.config.users_file = Some(users_file.to_path_buf());
     let (users_router, database) =
         closable_server(users_file_builder(fixture.config.clone())).await;
@@ -1400,7 +1416,7 @@ async fn assert_restored_cleanup_replay(
     let replay = expect_json(
         &router,
         (Method::DELETE, &bob_path),
-        Some(json!({"confirm":true})),
+        Some(json!({"confirm":true, "confirmation":bob_confirmation})),
         (Some(callers.alice), Some(key_k5)),
         StatusCode::OK,
     )
@@ -1484,11 +1500,20 @@ async fn assert_paused_patches_refused_after_removal(
     fresh_polled.await.unwrap();
     replay_polled.await.unwrap();
 
+    let preview = expect_problem(
+        router,
+        (Method::DELETE, bob_path),
+        Some(json!({"confirm":false})),
+        (Some(alice), None),
+        (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"),
+    )
+    .await;
+    let confirmation = preview["confirmation"].as_str().unwrap();
     let key_k7 = Uuid::now_v7().to_string();
     let removed = expect_json(
         router,
         (Method::DELETE, bob_path),
-        Some(json!({"confirm":true})),
+        Some(json!({"confirm":true, "confirmation":confirmation})),
         (Some(alice), Some(&key_k7)),
         StatusCode::OK,
     )
@@ -1528,10 +1553,11 @@ async fn assert_self_leave(router: &Router, alice: &str, carol: &str, carol_id: 
         preview["preview"][0],
         "You lose access to Our organization now; your work stays as a former member's."
     );
+    let confirmation = preview["confirmation"].as_str().unwrap();
     let left = expect_json(
         router,
         (Method::DELETE, &carol_path),
-        Some(json!({"confirm":true})),
+        Some(json!({"confirm":true, "confirmation":confirmation})),
         (Some(carol), None),
         StatusCode::OK,
     )

@@ -245,10 +245,7 @@ async fn deleted_source_keeps_attributed_comparison_and_refuses_restore() {
         let (task, first) = two_versions(store).await;
         let f = &store.fixture;
         finish_with_deliverables(f, &task).await;
-        f.state
-            .run_write(async |write| {
-                delete_file_version(write, &f.person, target(&task), &first.key).await
-            })
+        delete_file_version(&f.state, &f.person, target(&task), &first.key)
             .await
             .unwrap();
         let compared = compare_file(

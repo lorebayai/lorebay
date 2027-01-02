@@ -267,7 +267,7 @@ fn keys_unavailable(detail: Message, retry_after: Duration) -> ApiProblem {
 
 fn delete_preview_items(
     preview: lorebay_core::FileVersionDeletePreview,
-) -> (Vec<PreviewItem>, Option<String>) {
+) -> (Vec<PreviewItem>, String) {
     let confirmation = preview.confirmation;
     let record = BTreeMap::from([
         ("number".into(), serde_json::json!(preview.number)),
@@ -295,7 +295,7 @@ fn delete_confirm_problem(preview: lorebay_core::FileVersionDeletePreview) -> Ap
     ]);
     problem.detail = error_message();
     problem.preview = Some(items);
-    problem.confirmation = confirmation;
+    problem.confirmation = Some(confirmation);
     problem.into()
 }
 
@@ -307,7 +307,7 @@ fn preview_changed_problem(preview: lorebay_core::FileVersionDeletePreview) -> A
         .detail(detail)
         .build();
     problem.preview = Some(items);
-    problem.confirmation = confirmation;
+    problem.confirmation = Some(confirmation);
     problem.into()
 }
 

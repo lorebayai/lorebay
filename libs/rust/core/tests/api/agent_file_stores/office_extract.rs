@@ -13,8 +13,8 @@ use lorebay_core::{
     CallerResolver, CreatedTask, Entitlements, EntitlementsCapabilities, FILE_UPLOADED, FileAt,
     FileDetailBody, FileVersionState, FindingFileCheck, FreedBytes, GoalDrop, GoalVerdict,
     LibraryState, Limit, LimitSubject, NewFinding, OrgRole, PersonDetails, PersonSignInLookup,
-    Preview, PursuitTarget, Refusal, RefusalKind, SpaceRole, StartedAgentFile, StorageOrigin,
-    StoreAsk, StoreReport, TenantKind, WriteAsk, add_person, add_space_member, drop_goal,
+    Preview, PursuitTarget, Refusal, RefusalKind, RemovalConfirmation, SpaceRole, StartedAgentFile,
+    StorageOrigin, StoreAsk, StoreReport, TenantKind, WriteAsk, add_person, add_space_member,
     prepare_agent_file_report, read_agent_file, read_started_agent_file, read_store_render_source,
     read_task, reopen_goal, report_agent_file, set_goal, start_finding_file,
 };
@@ -39,6 +39,7 @@ use super::{indexed_search_state, search};
 use super::{signed_in_person, uploaded_named, version_scope};
 use crate::events::eventually;
 use crate::goals;
+use crate::helpers;
 use crate::helpers::{
     Fixture, Gates, Pause, SPACE, TIMEOUT, change_space_member_role, new_task, wait_for_events,
     with_blob_stores,
@@ -1089,11 +1090,10 @@ async fn drop_and_reopen_goal(
 ) {
     let drop = GoalDrop {
         reason: "Stopped".into(),
-        confirm: true,
+        confirm: RemovalConfirmation::Preview,
         revision: None,
     };
-    plain
-        .run_write(async |w| drop_goal(w, person, SPACE, "G-1", drop.clone()).await)
+    helpers::confirm_drop_goal(plain, person, SPACE, "G-1", drop.clone())
         .await
         .unwrap();
     reply1.send(extract_stream("Stale clean")).unwrap();

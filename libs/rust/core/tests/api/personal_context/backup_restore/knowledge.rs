@@ -5,9 +5,9 @@ use lorebay_core::{
     EraseKnowledgeInput, FileAt, FileDetailBody, FileVersion, KnowledgeChanges,
     KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
     PersonRequest, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
-    PersonRequestStatus, PersonRequestTarget, RequestWords, SpaceRole, SubmittedPersonRequest,
-    VersionedKnowledgeTarget, add_pin, approve_person_request, change_knowledge_entry,
-    erase_knowledge, get_file_storage, mark_knowledge_up_to_date, not_me_request,
+    PersonRequestStatus, PersonRequestTarget, RemovalConfirmation, RequestWords, SpaceRole,
+    SubmittedPersonRequest, VersionedKnowledgeTarget, add_pin, approve_person_request,
+    change_knowledge_entry, get_file_storage, mark_knowledge_up_to_date, not_me_request,
     read_person_request, read_space_file_detail, reject_person_request, submit_person_requests,
 };
 use lorebay_database::Database as RuntimeDatabase;
@@ -20,7 +20,9 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::Snaps;
-use crate::helpers::{Fixture, SPACE, add_test_comment, page, with_postgres, with_sqlite};
+use crate::helpers::{
+    Fixture, SPACE, add_test_comment, confirm_erase_knowledge, page, with_postgres, with_sqlite,
+};
 use crate::knowledge::create;
 use crate::knowledge::erase_proposal::erase_text;
 use crate::knowledge::files::attach_using_streams;
@@ -366,24 +368,20 @@ async fn approve_sibling(fix: &Fixture, pending: &SubmittedPersonRequest) {
 }
 
 async fn erase_entry(fix: &Fixture, id: String) {
-    fix.state
-        .run_write(async |write| {
-            erase_knowledge(
-                write,
-                &fix.person,
-                SPACE,
-                EraseKnowledgeInput {
-                    version: None,
-                    target: Some(KnowledgeTarget::from_reference(id).unwrap()),
-                    proposal: None,
-                    confirm: true,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    confirm_erase_knowledge(
+        &fix.state,
+        &fix.person,
+        SPACE,
+        EraseKnowledgeInput {
+            version: None,
+            target: Some(KnowledgeTarget::from_reference(id).unwrap()),
+            proposal: None,
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Guide".into()),
+        },
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -446,24 +444,20 @@ async fn backup_restore_erased_version_restores_current_and_withdraws_proposal()
 }
 
 async fn erase_restored_version(f: &Fixture, eraser: &Caller, target: KnowledgeTarget) {
-    f.state
-        .run_write(async |w| {
-            erase_knowledge(
-                w,
-                eraser,
-                SPACE,
-                EraseKnowledgeInput {
-                    target: Some(target),
-                    proposal: None,
-                    version: Some(2),
-                    confirm: true,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    confirm_erase_knowledge(
+        &f.state,
+        eraser,
+        SPACE,
+        EraseKnowledgeInput {
+            target: Some(target),
+            proposal: None,
+            version: Some(2),
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Guide".into()),
+        },
+    )
+    .await
+    .unwrap();
 }
 
 async fn revised_guide(f: &Fixture) -> KnowledgeTarget {
@@ -719,24 +713,20 @@ async fn revise_and_erase_v1(f: &Fixture, target: KnowledgeTarget) {
         })
         .await
         .unwrap();
-    f.state
-        .run_write(async |w| {
-            erase_knowledge(
-                w,
-                &f.person,
-                SPACE,
-                EraseKnowledgeInput {
-                    target: Some(target),
-                    proposal: None,
-                    version: Some(1),
-                    confirm: true,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    confirm_erase_knowledge(
+        &f.state,
+        &f.person,
+        SPACE,
+        EraseKnowledgeInput {
+            target: Some(target),
+            proposal: None,
+            version: Some(1),
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Guide".into()),
+        },
+    )
+    .await
+    .unwrap();
 }
 
 async fn assert_replayed_attachment_removed(

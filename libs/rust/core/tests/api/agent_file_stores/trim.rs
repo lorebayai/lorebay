@@ -4,9 +4,9 @@ use std::time::SystemTime;
 use lorebay_core::{
     AgentFileError, Caller, FileAt, FileDetailBody, FileTrimStart, FileVersionDeletion,
     GoalVerdict, LibraryState, NewFinding, PageOptions, PersonRequestError, PersonRequestFilters,
-    PersonRequestStatus, PursuitTarget, Settings, SpaceRole, TRIM_SURFACE, TrimPlan, TrimRun,
-    WriteOperation, add_finding, add_pin, ask_control_operation, claim_file_trim,
-    delete_file_version, list_person_requests, plan_file_trim, pursue_goal, read_space_file_detail,
+    PersonRequestStatus, PursuitTarget, RemovalConfirmation, Settings, SpaceRole, TRIM_SURFACE,
+    TrimPlan, TrimRun, WriteOperation, add_finding, add_pin, ask_control_operation,
+    claim_file_trim, list_person_requests, plan_file_trim, pursue_goal, read_space_file_detail,
     set_goal, start_file_trim, step_file_trim,
 };
 use lorebay_http::PageSizes;
@@ -18,7 +18,8 @@ use uuid::Uuid;
 use super::support::StoreFixture;
 use crate::goals::input as goal_input;
 use crate::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, browser, change_space_member_role, with_blob_stores,
+    Fixture, Gates, Pause, Records, SPACE, browser, change_space_member_role,
+    confirm_delete_file_version, with_blob_stores,
 };
 use crate::person_requests::control_changes::approve_as_read;
 use crate::task_claims::StepClock;
@@ -129,26 +130,21 @@ async fn trim_keeps_version_held_after_plan() {
             .await
             .unwrap();
         evidence(&state, f, &files[1].key).await;
-        state
-            .run_write(async |write| {
-                delete_file_version(
-                    write,
-                    &caller,
-                    FileAt {
-                        space: SPACE,
-                        file: &files[2].key,
-                    },
-                    FileVersionDeletion {
-                        version: 2,
-                        reason: "Wrong edition".into(),
-                        confirm: true,
-                        confirmation: None,
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
+        confirm_delete_file_version(
+            &state,
+            &caller,
+            FileAt {
+                space: SPACE,
+                file: &files[2].key,
+            },
+            FileVersionDeletion {
+                version: 2,
+                reason: "Wrong edition".into(),
+                confirm: RemovalConfirmation::Preview,
+            },
+        )
+        .await
+        .unwrap();
         let later = versions(store, "later.bin", 2).await;
         let run = start(&state, &caller, &plan).await.unwrap();
         assert_eq!(

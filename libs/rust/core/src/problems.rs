@@ -455,6 +455,19 @@ impl SpaceRoleCapError {
             Self::Preview(preview) => {
                 let mut problem = join_validation("confirm", "required", self.message());
                 problem.preview = Some(render_space_role_cap_preview(preview));
+                problem.confirmation = Some(preview.confirmation.clone());
+                Some(problem)
+            }
+            Self::PreviewChanged(preview) => {
+                let mut problem = refusal(
+                    "request.preview_changed",
+                    409,
+                    "Preview changed",
+                    1,
+                    self.message(),
+                );
+                problem.preview = Some(render_space_role_cap_preview(preview));
+                problem.confirmation = Some(preview.confirmation.clone());
                 Some(problem)
             }
             Self::Database(_) | Self::Internal(_) | Self::Tenant(_) => None,
@@ -767,27 +780,17 @@ impl crate::GoalError {
                 refusal("not_found.generic", 404, "Not found", 4, self.message())
             }
             Self::DropPreview {
-                preview, effects, ..
-            } => {
-                let mut problem = lorebay_http::validation_failed(vec![
-                    InvalidField::builder()
-                        .field("confirm")
-                        .code("required")
-                        .detail(self.message())
-                        .build(),
-                ]);
-                let lines = preview.iter().cloned().map(PreviewItem::Line);
-                problem.preview = Some(lines.collect());
-                if let Ok(value) = serde_json::to_value(effects)
-                    && let Ok(members) = ProblemMembers::try_from(serde_json::Map::from_iter([(
-                        "effects".into(),
-                        value,
-                    )]))
-                {
-                    problem.members = members;
-                }
-                problem
-            }
+                preview,
+                effects,
+                confirmation,
+                ..
+            } => drop_preview_problem(self.message(), preview, effects, confirmation, false),
+            Self::DropPreviewChanged {
+                preview,
+                effects,
+                confirmation,
+                ..
+            } => drop_preview_problem(self.message(), preview, effects, confirmation, true),
             Self::File(_) => return None,
             Self::Validation { field, detail } => lorebay_http::validation_failed(vec![
                 InvalidField::builder()
@@ -857,6 +860,36 @@ impl crate::GoalError {
     }
 }
 
+fn drop_preview_problem(
+    detail: Message,
+    preview: &[Message],
+    effects: &crate::DropEffects,
+    confirmation: &str,
+    changed: bool,
+) -> Problem {
+    let mut problem = if changed {
+        refusal("request.preview_changed", 409, "Preview changed", 1, detail)
+    } else {
+        lorebay_http::validation_failed(vec![
+            InvalidField::builder()
+                .field("confirm")
+                .code("required")
+                .detail(detail)
+                .build(),
+        ])
+    };
+    let lines = preview.iter().cloned().map(PreviewItem::Line);
+    problem.preview = Some(lines.collect());
+    problem.confirmation = Some(confirmation.to_owned());
+    if let Ok(value) = serde_json::to_value(effects)
+        && let Ok(members) =
+            ProblemMembers::try_from(serde_json::Map::from_iter([("effects".into(), value)]))
+    {
+        problem.members = members;
+    }
+    problem
+}
+
 impl crate::PersonRequestError {
     /// Preview of the effect of taking back a relayed decision.
     pub fn problem(&self) -> Option<Problem> {
@@ -914,6 +947,11 @@ impl crate::PersonRequestError {
             _ => None,
         }
     }
+}
+
+/// Returns the shared refusal sentence for `request.preview_changed`.
+pub fn preview_changed_message() -> Message {
+    message!(messages, "core-preview-changed")
 }
 
 /// Marks `problem` as the general `access.role_not_allowed` refusal.

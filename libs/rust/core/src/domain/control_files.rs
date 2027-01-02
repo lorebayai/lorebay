@@ -247,8 +247,7 @@ impl ControlOperation for DeleteFile {
             let input = FileVersionDeletion {
                 version: arguments.version,
                 reason: arguments.reason,
-                confirm: true,
-                confirmation: None,
+                confirm: crate::RemovalConfirmation::Approved,
             };
             delete_file_version_locked(write, approver, arguments.file, &input).await?;
             Ok(())

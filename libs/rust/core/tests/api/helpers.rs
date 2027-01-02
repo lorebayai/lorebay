@@ -1469,22 +1469,17 @@ pub async fn delete(
         FileDetailBody::Live(detail) => detail.file.file.version.unwrap_or(1) as i64,
         FileDetailBody::Erased(detail) => detail.number as i64,
     };
-    state
-        .run_write(async |write| {
-            lorebay_core::delete_file_version(
-                write,
-                caller,
-                at,
-                lorebay_core::FileVersionDeletion {
-                    version,
-                    reason: "No longer needed".into(),
-                    confirm: true,
-                    confirmation: None,
-                },
-            )
-            .await
-        })
-        .await
+    confirm_delete_file_version(
+        state,
+        caller,
+        at,
+        lorebay_core::FileVersionDeletion {
+            version,
+            reason: "No longer needed".into(),
+            confirm: RemovalConfirmation::Preview,
+        },
+    )
+    .await
 }
 
 pub fn target(task: &CreatedTask) -> TaskTarget<'_> {
@@ -2052,14 +2047,135 @@ pub async fn archive_space_confirmed(
     archive_space(state, caller, space, confirmation).await
 }
 
+pub async fn confirm_delete_file_version(
+    state: &LibraryState,
+    caller: &Caller,
+    at: FileAt<'_>,
+    mut input: lorebay_core::FileVersionDeletion,
+) -> Result<(), AgentFileError> {
+    input.confirm = RemovalConfirmation::Preview;
+    match state
+        .run_write(async |write| {
+            lorebay_core::delete_file_version(write, caller, at.clone(), input.clone()).await
+        })
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(AgentFileError::DeleteConfirm(preview)) => {
+            input.confirm = RemovalConfirmation::Confirmed(preview.confirmation);
+            state
+                .run_write(async |write| {
+                    lorebay_core::delete_file_version(write, caller, at, input).await
+                })
+                .await
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub async fn confirm_erase_knowledge(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    mut input: lorebay_core::EraseKnowledgeInput,
+) -> Result<lorebay_core::EraseKnowledgeResult, lorebay_core::KnowledgeError> {
+    input.confirm = RemovalConfirmation::Preview;
+    match state
+        .run_write(async |write| {
+            lorebay_core::erase_knowledge(write, caller, space, input.clone()).await
+        })
+        .await
+    {
+        Ok(result) => Ok(result),
+        Err(lorebay_core::KnowledgeError::EraseConfirm(preview)) => {
+            input.confirm = RemovalConfirmation::Confirmed(preview.confirmation);
+            state
+                .run_write(async |write| {
+                    lorebay_core::erase_knowledge(write, caller, space, input).await
+                })
+                .await
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub async fn confirm_drop_goal(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    goal: &str,
+    mut input: lorebay_core::GoalDrop,
+) -> Result<lorebay_core::GoalWrite, lorebay_core::GoalError> {
+    input.confirm = RemovalConfirmation::Preview;
+    match state
+        .run_write(async |write| {
+            lorebay_core::drop_goal(write, caller, space, goal, input.clone()).await
+        })
+        .await
+    {
+        Ok(result) => Ok(result),
+        Err(lorebay_core::GoalError::DropPreview { confirmation, .. }) => {
+            input.confirm = RemovalConfirmation::Confirmed(confirmation);
+            state
+                .run_write(async |write| {
+                    lorebay_core::drop_goal(write, caller, space, goal, input).await
+                })
+                .await
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub async fn confirm_change_space_role_cap(
+    state: &LibraryState,
+    (tenant, kind, person): (&str, TenantKind, &str),
+    target_caller: Option<&Caller>,
+    input: lorebay_core::SpaceRoleCapInput,
+) -> Result<lorebay_core::SpaceRoleCapResult, lorebay_core::SpaceRoleCapError> {
+    match state
+        .run_write(async |write| {
+            lorebay_core::change_space_role_cap(
+                write,
+                tenant,
+                kind,
+                person,
+                target_caller,
+                input.clone(),
+                RemovalConfirmation::Preview,
+            )
+            .await
+        })
+        .await
+    {
+        Ok(result) => Ok(result),
+        Err(lorebay_core::SpaceRoleCapError::Preview(preview)) => {
+            state
+                .run_write(async |write| {
+                    lorebay_core::change_space_role_cap(
+                        write,
+                        tenant,
+                        kind,
+                        person,
+                        target_caller,
+                        input,
+                        RemovalConfirmation::Confirmed(preview.confirmation),
+                    )
+                    .await
+                })
+                .await
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub async fn delete_file_version(
-    write: &mut lorebay_core::Write<'_>,
+    state: &LibraryState,
     caller: &Caller,
     target: TaskTarget<'_>,
     key: &str,
 ) -> Result<(), AgentFileError> {
-    lorebay_core::delete_file_version(
-        write,
+    confirm_delete_file_version(
+        state,
         caller,
         lorebay_core::FileAt {
             space: target.path_space.unwrap_or(SPACE),
@@ -2068,8 +2184,7 @@ pub async fn delete_file_version(
         lorebay_core::FileVersionDeletion {
             version: 1,
             reason: "No longer needed".into(),
-            confirm: true,
-            confirmation: None,
+            confirm: RemovalConfirmation::Preview,
         },
     )
     .await
@@ -2093,8 +2208,7 @@ pub async fn preview_delete(
                 lorebay_core::FileVersionDeletion {
                     version,
                     reason: String::new(),
-                    confirm: false,
-                    confirmation: None,
+                    confirm: RemovalConfirmation::Preview,
                 },
             )
             .await

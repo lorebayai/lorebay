@@ -1,12 +1,12 @@
 use lorebay_core::{
     Caller, EraseKnowledgeInput, KnowledgeError, LibraryState, PersonRequestFilters,
-    PersonRequestRevision, PersonRequestStatus, ProposalRevisionsTarget, erase_knowledge,
+    PersonRequestRevision, PersonRequestStatus, ProposalRevisionsTarget, RemovalConfirmation,
     list_person_requests, list_request_revisions, read_person_request_by_proposal_id,
     revise_person_request,
 };
 use serde_json::Value;
 
-use crate::helpers::{Fixture, SPACE, page, with_postgres, with_sqlite};
+use crate::helpers::{Fixture, SPACE, confirm_erase_knowledge, page, with_postgres, with_sqlite};
 use crate::person_requests::relays::decline;
 
 pub(super) async fn erase_declined(f: &Fixture, id: &str) {
@@ -157,22 +157,18 @@ pub(crate) async fn erase_text(
     caller: &Caller,
     (id, name): (&str, &str),
 ) -> Result<uuid::Uuid, KnowledgeError> {
-    state
-        .run_write(async |w| {
-            erase_knowledge(
-                w,
-                caller,
-                SPACE,
-                EraseKnowledgeInput {
-                    version: None,
-                    target: None,
-                    proposal: Some(id.into()),
-                    confirm: true,
-                    name: Some(name.into()),
-                },
-            )
-            .await
-            .map(|result| result.entry_id)
-        })
-        .await
+    confirm_erase_knowledge(
+        state,
+        caller,
+        SPACE,
+        EraseKnowledgeInput {
+            version: None,
+            target: None,
+            proposal: Some(id.into()),
+            confirm: RemovalConfirmation::Preview,
+            name: Some(name.into()),
+        },
+    )
+    .await
+    .map(|result| result.entry_id)
 }

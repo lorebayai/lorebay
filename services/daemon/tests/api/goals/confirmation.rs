@@ -1,5 +1,7 @@
 use super::*;
-use crate::helpers::{DEVICE_A, create_password_session_for, create_password_session_ok};
+use crate::helpers::{
+    DEVICE_A, create_password_session_for, create_password_session_ok, preview_confirmation,
+};
 
 use crate::requests::person_requests::helpers::{body, requests_path};
 use crate::requests::person_requests::knowledge_proposals::authorize_claude_agent;
@@ -458,12 +460,21 @@ async fn confirmed_reached_goal_records_released_pursuing_agent_receipt() {
         .await
         .unwrap();
     call(&server, &agent, "pursue_goal", json!({"goal_id": g3["id"]})).await;
+    let drop_path = format!("{GOALS}/G-3/drop");
+    let confirmation = preview_confirmation(
+        &server,
+        &person,
+        Method::POST,
+        &drop_path,
+        json!({"reason": "Canceled"}),
+    )
+    .await;
     request(
         &server,
         &person,
         Method::POST,
-        &format!("{GOALS}/G-3/drop"),
-        json!({"reason": "Canceled", "confirm": true}),
+        &drop_path,
+        json!({"reason": "Canceled", "confirm": true, "confirmation": confirmation}),
     )
     .await
     .error_for_status()

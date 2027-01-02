@@ -492,14 +492,21 @@ pub async fn assert_removed_person_history(world: &mut AuditedWorld, expected: &
     let expected_ids: Vec<String> = item_ids(&before).into_iter().map(str::to_owned).collect();
     assert!(!expected_ids.is_empty());
 
+    let removal_path = format!("/api/v1/namespaces/team/people/{}", expected.carol_id);
+    let preview = json_call(
+        world.public,
+        ("DELETE", &removal_path),
+        &world.alice,
+        json!({"confirm":false}),
+        422,
+    )
+    .await;
+    let confirmation = preview["confirmation"].as_str().unwrap();
     json_call(
         world.public,
-        (
-            "DELETE",
-            &format!("/api/v1/namespaces/team/people/{}", expected.carol_id),
-        ),
+        ("DELETE", &removal_path),
         &world.alice,
-        json!({"confirm":true}),
+        json!({"confirm":true, "confirmation":confirmation}),
         200,
     )
     .await;

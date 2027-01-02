@@ -11,17 +11,18 @@ use lorebay_core::{
     AgentFile, AgentFileError, AgentFileName, AgentFileRead, AgentFileRole, AgentFileStore,
     AgentFileSummary, AgentFileText, AgentFileTextError, ByteRange, CallTarget, Caller, Comment,
     CommentError, CommentRecordRef, CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileSettings,
-    FileStreams, FileVersionState, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText,
-    NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewSpace, NotePassageInput, OpenNoteInput,
-    PART_MIN_SIZE, PageOptions, ResultDeliverable, ReviewerRef, Space, SpaceFileFilters,
-    StartedAgentFile, StorePart, StoreReport, TargetKind, TaskEnding, TaskFinishInput,
-    TaskResultDraft, TaskResultInput, TenantDetails, TenantKind, TombstoneDeliverableRole,
-    WriteOperation, authorize_repeat, change_tenant, create_space, create_space_as_owner,
-    create_task, delete_task, delete_tenant, finish_task, get_file_storage, link_agent_file,
-    list_comments, list_space_files, list_space_files_ranked, list_task_files,
-    parse_link_status_at, put_agent_file_part, read_agent_file, read_agent_file_content,
-    read_linked_agent_file, read_space, read_space_file, read_started_agent_file, read_task,
-    report_agent_file, resolve_result_passages, start_agent_file_store, tenants_by_id,
+    FileStreams, FileVersionDeletion, FileVersionState, LibraryState, LinkAddress, LinkAudience,
+    LinkRole, LinkText, NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewSpace,
+    NotePassageInput, OpenNoteInput, PART_MIN_SIZE, PageOptions, RemovalConfirmation,
+    ResultDeliverable, ReviewerRef, Space, SpaceFileFilters, StartedAgentFile, StorePart,
+    StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
+    TenantDetails, TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat,
+    change_tenant, create_space, create_space_as_owner, create_task, delete_task, delete_tenant,
+    finish_task, get_file_storage, link_agent_file, list_comments, list_space_files,
+    list_space_files_ranked, list_task_files, parse_link_status_at, put_agent_file_part,
+    read_agent_file, read_agent_file_content, read_linked_agent_file, read_space, read_space_file,
+    read_started_agent_file, read_task, report_agent_file, resolve_result_passages,
+    start_agent_file_store, tenants_by_id,
 };
 use lorebay_core::{
     AgentStorage, EventLog, FILE_BYTES_FREED, PersonStorage, Position, SpaceAccessError,
@@ -47,7 +48,7 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use super::helpers::change_space_member_role;
-use crate::helpers::delete_file_version;
+use crate::helpers::{confirm_delete_file_version, delete_file_version, preview_delete};
 
 use super::events::{WAIT, eventually};
 use super::helpers::{
@@ -1641,11 +1642,7 @@ async fn delete_file_version_calls_free_bytes_with_who_stored_it() {
             },
         );
         let delete = async |caller: &Caller, key: &str| {
-            state
-                .run_write(async |write| {
-                    delete_file_version(write, caller, target(&task), key).await
-                })
-                .await
+            delete_file_version(&state, caller, target(&task), key).await
         };
         assert_eq!(
             delete(&fixture.agent, &file.key).await.unwrap_err().code(),
@@ -1656,14 +1653,7 @@ async fn delete_file_version_calls_free_bytes_with_who_stored_it() {
             "agent_file.not_found"
         );
         assert!(entitlements.freed.lock().unwrap().is_empty());
-        let transaction = fixture.database.begin().await.unwrap();
-        state
-            .run_write_in_transaction(&transaction, async |write| {
-                delete_file_version(write, &fixture.person, target(&task), &file.key).await
-            })
-            .await
-            .unwrap();
-        transaction.rollback().await.unwrap();
+        rollback_delete_file_version(fixture, &state, &file.key).await;
         assert_eq!(fixture.read(&task).await.files.len(), 1);
         entitlements.freed.lock().unwrap().clear();
         delete(&fixture.person, &file.key).await.unwrap();
@@ -1678,6 +1668,31 @@ async fn delete_file_version_calls_free_bytes_with_who_stored_it() {
         );
     })
     .await;
+}
+
+async fn rollback_delete_file_version(fixture: &Fixture, state: &LibraryState, key: &str) {
+    let preview = preview_delete(state, &fixture.person, key, 1).await;
+    let transaction = fixture.database.begin().await.unwrap();
+    state
+        .run_write_in_transaction(&transaction, async |write| {
+            lorebay_core::delete_file_version(
+                write,
+                &fixture.person,
+                FileAt {
+                    space: SPACE,
+                    file: key,
+                },
+                FileVersionDeletion {
+                    version: 1,
+                    reason: "No longer needed".into(),
+                    confirm: RemovalConfirmation::Confirmed(preview.confirmation),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    transaction.rollback().await.unwrap();
 }
 
 #[tokio::test]
@@ -2200,27 +2215,21 @@ async fn ranked_space_files_does_not_promote_v1_after_v2_deleted() {
         super::helpers::wait_until_after(fixture.read(&task).await.files[0].completed_at).await;
         let _v2 = uploaded_named(store, &task, "report.txt", b"Version 2").await;
         finish_for_review(fixture, &task).await;
-        fixture
-            .state
-            .run_write(async |write| {
-                lorebay_core::delete_file_version(
-                    write,
-                    &fixture.person,
-                    lorebay_core::FileAt {
-                        space: SPACE,
-                        file: &v1.key,
-                    },
-                    lorebay_core::FileVersionDeletion {
-                        version: 2,
-                        reason: "Outdated".into(),
-                        confirm: true,
-                        confirmation: None,
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
+        confirm_delete_file_version(
+            &fixture.state,
+            &fixture.person,
+            lorebay_core::FileAt {
+                space: SPACE,
+                file: &v1.key,
+            },
+            lorebay_core::FileVersionDeletion {
+                version: 2,
+                reason: "Outdated".into(),
+                confirm: RemovalConfirmation::Preview,
+            },
+        )
+        .await
+        .unwrap();
         let page = list_space_files_ranked(
             &fixture.state,
             &fixture.person,
@@ -3241,10 +3250,7 @@ async fn assert_link_deletes_and_purge(
     task: &CreatedTask,
     file: &lorebay_core::AgentFile,
 ) {
-    let refused = state
-        .run_write(async |write| {
-            delete_file_version(write, &fixture.person, target(task), &file.key).await
-        })
+    let refused = delete_file_version(state, &fixture.person, target(task), &file.key)
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "agent_file.not_found");
@@ -3405,11 +3411,7 @@ async fn delete_files_with_threads(fixture: &Fixture, task: &CreatedTask, keys: 
         assert_eq!(add_test_comment(fixture, *thread).await.number, 1);
     }
     for (index, key) in keys.iter().enumerate() {
-        fixture
-            .state
-            .run_write(async |write| {
-                delete_file_version(write, &fixture.person, target(task), key).await
-            })
+        delete_file_version(&fixture.state, &fixture.person, target(task), key)
             .await
             .unwrap();
         let error = list_comments(&fixture.state, &fixture.person, files[index], page())
@@ -3696,7 +3698,7 @@ async fn purge_of_already_freed_bytes_frees_nothing_again_on_replay() {
             entitlements: Some(port.clone()),
             ..Default::default()
         });
-        state.run_write(async |write| delete_file_version(write, &fixture.person, target(&task), &file.key).await).await.unwrap();
+        delete_file_version(&state, &fixture.person, target(&task), &file.key).await.unwrap();
         let scope = Scope { kind: ScopeKind::File, id: file.file_id.parse().unwrap() };
         for _ in 0..2 {
             purge_file_scope(store, &port, &scope, ErasureCause::Deletion).await;
@@ -3782,11 +3784,7 @@ async fn assert_evidence_storage_cycle(store: &StoreFixture, task: &CreatedTask)
         with_copy.total,
     );
     assert_eq!(check, (15, 5, 10, 30));
-    fixture
-        .state
-        .run_write(async |w| {
-            delete_file_version(w, &fixture.person, target(task), &started.key).await
-        })
+    delete_file_version(&fixture.state, &fixture.person, target(task), &started.key)
         .await
         .unwrap();
     let after = get_file_storage(&fixture.state, &fixture.person, SPACE)

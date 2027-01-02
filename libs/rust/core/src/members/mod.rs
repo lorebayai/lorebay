@@ -5,8 +5,8 @@ use crate::{Membership, MembershipPage, OperationHandle, SpaceRole, TenantError}
 pub use crate::repository::SpaceMemberCounts;
 pub use create_space::{create_space_as_owner, create_space_as_owner_in};
 pub use departure::{
-    PersonDeparturePreview, PrivateAgentWorkPreview, PrivateGoalsPreview, PrivateRequestsPreview,
-    PrivateSpaceOwnersPreview, SpaceOwnersPreview, SpacePassingGoalPreview,
+    PersonControlLock, PersonDeparturePreview, PrivateAgentWorkPreview, PrivateGoalsPreview,
+    PrivateRequestsPreview, PrivateSpaceOwnersPreview, SpaceOwnersPreview, SpacePassingGoalPreview,
     SpacePassingRequestsPreview, SpaceWithdrawnRequestsPreview, check_person_goal_departure,
     check_person_goal_departure_read, lock_person_control_change, preview_person_departure,
     preview_person_departure_in,

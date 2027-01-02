@@ -37,13 +37,21 @@ use crate::{
 
 use super::PersonMemberRoles;
 
+/// Whether a person-control lock covers only the person row or their full org departure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PersonControlLock {
+    ApprovedDeparture(Uuid),
+    DirectDeparture,
+    PersonOnly,
+}
+
 /// Requires earlier account, exclusive tenant and link locks; departures also hold credentials.
-/// Locks the person and, with a departure's approval ID, its work and requests in order.
+/// Locks the person and, on a departure, its work and requests in order.
 pub async fn lock_person_control_change(
     write: &Write<'_>,
     tenant: &str,
     person: Uuid,
-    departure: Option<Uuid>,
+    departure: PersonControlLock,
 ) -> anyhow::Result<()> {
     let tx = write.transaction();
     PersonRepository::builder()
@@ -51,8 +59,10 @@ pub async fn lock_person_control_change(
         .build()
         .lock_by_id(tenant, &person.to_string())
         .await?;
-    let Some(approved) = departure else {
-        return Ok(());
+    let approved = match departure {
+        PersonControlLock::PersonOnly => return Ok(()),
+        PersonControlLock::DirectDeparture => None,
+        PersonControlLock::ApprovedDeparture(id) => Some(id),
     };
     let repository = MemberRepository::builder().connection(tx).build();
     let memberships = repository.memberships(&person.to_string()).await?;
@@ -101,13 +111,13 @@ async fn person_departure_requests(
     tx: &DatabaseTransaction,
     tenant: &str,
     person: Uuid,
-    approved: Uuid,
+    approved: Option<Uuid>,
 ) -> anyhow::Result<Vec<Uuid>> {
     let mut extra = open_outside_requests(tx, tenant, OutsideParty::Person(person))
         .await?
         .into_iter()
         .map(|row| row.id)
-        .chain([approved])
+        .chain(approved)
         .collect::<Vec<_>>();
     extra.extend(
         open_outside_waiters(tx, tenant, person)

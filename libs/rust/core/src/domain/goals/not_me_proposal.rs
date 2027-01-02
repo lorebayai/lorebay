@@ -38,6 +38,7 @@ impl LockedProposal {
         LockedGoal {
             goal: self.goal.clone(),
             goals: self.goals.clone(),
+            open_tasks: Vec::new(),
         }
     }
 }

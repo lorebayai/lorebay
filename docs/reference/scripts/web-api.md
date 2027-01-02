@@ -310,14 +310,14 @@ called out in Notes. Errors return `application/problem+json`.
 | `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}` | `remove_knowledge` | Bearer | Public | 200, 201, 400, 401, 402, 403, 404, 409, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/attach` | `attach_knowledge` | Bearer | Public | 201, 403, 404, 409, 413, 422 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history` | `get_knowledge_history` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
-| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history` | `erase_knowledge` | Bearer | Public | 200, 202, 403, 404, 422 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history` | `erase_knowledge` | Bearer | Public | 200, 202, 403, 404, 409, 422 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/move` | `move_knowledge` | Bearer | Public | 200, 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/not-me` | `not_me_knowledge` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore` | `restore_knowledge` | Bearer | Public | 200, 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/review-date` | `review_date_knowledge` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule` | `rule_knowledge` | Bearer | Public | 200, 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/up-to-date` | `up_to_date_knowledge` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 422, 500, 501, 503 | — |
-| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/versions/{version}` | `erase_knowledge_version` | Bearer | Public | 200, 202, 403, 404, 422 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/versions/{version}` | `erase_knowledge_version` | Bearer | Public | 200, 202, 403, 404, 409, 422 | — |
 
 ## Personal context
 

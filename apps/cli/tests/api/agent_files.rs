@@ -642,13 +642,13 @@ async fn mount_replaced_file_delete(fake: &FakeServer) {
         .and(path(&route))
         .and(body_json(json!({"confirm": false, "reason": "Outdated"})))
         .respond_with(ResponseTemplate::new(422).set_body_json(
-            json!({"code": "validation.failed", "preview": ["Deletes F-1 v1 for good."]}),
+            json!({"code": "validation.failed", "preview": ["Deletes F-1 v1 for good."], "confirmation": "file-tok"}),
         ))
         .mount(&fake.server)
         .await;
     Mock::given(method("DELETE"))
         .and(path(&route))
-        .and(body_json(json!({"confirm": true, "reason": "Outdated"})))
+        .and(body_json(json!({"confirm": true, "reason": "Outdated", "confirmation": "file-tok"})))
         .respond_with(ResponseTemplate::new(404).set_body_json(json!({"code": "not_found.generic", "status": 404, "exit_code": 4, "detail": "Not found."})))
         .mount(&fake.server)
         .await;
@@ -662,9 +662,23 @@ async fn file_delete_and_restore_use_versioned_short_link() {
     let restored = fake.run(&["file", "restore", &versioned, "--json"]).await;
     assert_success(&restored);
     assert_eq!(body(&restored)["version"], 3);
-    let deleted = fake
+    let previewed = fake
         .run(&[
             "file", "delete", &versioned, "--reason", "Old", "--yes", "--json",
+        ])
+        .await;
+    let error = assert_json_error(&previewed, 2, "cli.cancelled");
+    assert_eq!(error["confirmation"], "link-tok");
+    let deleted = fake
+        .run(&[
+            "file",
+            "delete",
+            &versioned,
+            "--reason",
+            "Old",
+            "--confirmation",
+            "link-tok",
+            "--json",
         ])
         .await;
     assert_success(&deleted);
@@ -714,12 +728,12 @@ async fn mount_versioned_file_link(fake: &FakeServer, link_code: &str) {
     Mock::given(method("DELETE"))
         .and(path(&version_route))
         .and(body_json(json!({"confirm": false, "reason": "Old"})))
-        .respond_with(ResponseTemplate::new(422).set_body_json(json!({"code": "validation.failed", "preview": [{"kind": "file", "key": "F-1", "version": 1}]})))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({"code": "validation.failed", "preview": [{"kind": "file", "key": "F-1", "version": 1}], "confirmation": "link-tok"})))
         .mount(&fake.server)
         .await;
     Mock::given(method("DELETE"))
         .and(path(&version_route))
-        .and(body_json(json!({"confirm": true, "reason": "Old"})))
+        .and(body_json(json!({"confirm": true, "reason": "Old", "confirmation": "link-tok"})))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done", "version": 3, "versions": [{"number": 1, "tombstone_code": "file_gone.deleted"}]})))
         .mount(&fake.server)
         .await;

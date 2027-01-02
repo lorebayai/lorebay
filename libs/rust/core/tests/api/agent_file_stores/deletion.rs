@@ -3,13 +3,14 @@ use std::sync::Arc;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind};
 
 use lorebay_core::{
-    AgentFileStore, CreatedTask, FileAt, FileDetailBody, FileVersion, FileVersionDeletion,
-    FileVersionState, ReturnTaskInput, SearchQuery, TaskEnding, TaskFinishInput, TaskInclude,
-    TaskReason, TaskResultDraft, TaskResultInput, claim_task, delete_file_version, finish_task,
-    get_file_storage, read_space_file, read_task, return_task, search_records,
+    AgentFileError, AgentFileStore, CreatedTask, FileAt, FileDetailBody, FileVersion,
+    FileVersionDeletion, FileVersionState, RemovalConfirmation, ReturnTaskInput, SearchQuery,
+    TaskEnding, TaskFinishInput, TaskInclude, TaskReason, TaskResultDraft, TaskResultInput,
+    claim_task, delete_file_version, finish_task, get_file_storage, read_space_file, read_task,
+    return_task, search_records,
 };
 
-use crate::helpers::{Fixture, Gates, change_space_member_role, page};
+use crate::helpers::{Fixture, Gates, change_space_member_role, confirm_delete_file_version, page};
 
 use super::uploaded;
 use crate::helpers::{SPACE, delete, preview_delete, target, with_blob_stores};
@@ -92,8 +93,7 @@ async fn deletion_checks_space_access_before_reason() {
                     FileVersionDeletion {
                         version: 1,
                         reason: String::new(),
-                        confirm: true,
-                        confirmation: None,
+                        confirm: RemovalConfirmation::Preview,
                     },
                 )
                 .await
@@ -264,25 +264,29 @@ async fn remove(
     caller: &lorebay_core::Caller,
     file: &str,
     (version, reason, confirm): (i64, &str, bool),
-) -> Result<(), lorebay_core::AgentFileError> {
-    store
-        .fixture
-        .state
-        .run_write(async |write| {
-            delete_file_version(
-                write,
-                caller,
-                FileAt { space: SPACE, file },
-                FileVersionDeletion {
-                    version,
-                    reason: reason.into(),
-                    confirm,
-                    confirmation: None,
-                },
-            )
-            .await
-        })
+) -> Result<(), AgentFileError> {
+    let input = FileVersionDeletion {
+        version,
+        reason: reason.into(),
+        confirm: RemovalConfirmation::Preview,
+    };
+    if confirm {
+        confirm_delete_file_version(
+            &store.fixture.state,
+            caller,
+            FileAt { space: SPACE, file },
+            input,
+        )
         .await
+    } else {
+        store
+            .fixture
+            .state
+            .run_write(async |write| {
+                delete_file_version(write, caller, FileAt { space: SPACE, file }, input).await
+            })
+            .await
+    }
 }
 
 #[tokio::test]
@@ -305,7 +309,7 @@ async fn deletion_previews_references_and_keeps_attributed_tombstone() {
             .unwrap();
         let preview = preview_delete(&state, &f.person, &file.key, 1).await;
         assert_eq!(preview.number, 1);
-        assert!(preview.confirmation.is_some());
+        assert!(!preview.confirmation.is_empty());
         assert_eq!(preview.results.len(), 1);
         assert_eq!(preview.results[0]["task"], task.key);
         assert_eq!(preview.results[0]["task_title"], "Release evidence");
@@ -343,8 +347,7 @@ async fn delete_with_confirmation(
                 FileVersionDeletion {
                     version: 1,
                     reason: "Outdated".into(),
-                    confirm: true,
-                    confirmation: Some(confirmation.into()),
+                    confirm: RemovalConfirmation::Confirmed(confirmation.into()),
                 },
             )
             .await
@@ -463,6 +466,46 @@ async fn assert_current_lists(
         assert!(groups.items.is_empty());
         assert!(files.items.is_empty());
     }
+}
+
+#[tokio::test]
+async fn deletion_refuses_when_new_result_cites_version_after_preview() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Release evidence").await;
+        let file = uploaded(store, &task, b"Report").await;
+        let preview = preview_delete(&f.state, &f.person, &file.key, 1).await;
+        assert!(preview.results.is_empty());
+        finish_with_file_evidence(store, &task, &file.file_id).await;
+        let refused = f
+            .state
+            .run_write(async |write| {
+                delete_file_version(
+                    write,
+                    &f.person,
+                    FileAt {
+                        space: SPACE,
+                        file: &file.key,
+                    },
+                    FileVersionDeletion {
+                        version: 1,
+                        reason: "Outdated".into(),
+                        confirm: RemovalConfirmation::Confirmed(preview.confirmation),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(refused, AgentFileError::PreviewChanged(_)));
+        assert_eq!(refused.code(), "request.preview_changed");
+        let read = super::read_store_file(store, &f.state, &file.file_id)
+            .await
+            .unwrap();
+        assert!(matches!(read.detail, FileDetailBody::Live(_)));
+    })
+    .await;
 }
 
 async fn finish_with_file_evidence(

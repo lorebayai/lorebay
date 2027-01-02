@@ -15,9 +15,9 @@ use uuid::Uuid;
 use crate::accounts::database_accounts::{join_ren, restart_on_database_accounts, sign_in_ren};
 use crate::helpers::server::{TestIssuer, link_org};
 use crate::helpers::{
-    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, call,
-    create_password_session_for, create_password_session_ok, create_space, exchange_client_with,
-    login, request, two_people,
+    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
+    call, create_password_session_for, create_password_session_ok, create_space,
+    exchange_client_with, login, request, two_people,
 };
 
 const DELIVERY_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -361,13 +361,7 @@ async fn goal_passed_on_after_org_departure_notifies_space_owner() -> Result<()>
         .await?
         .error_for_status()?;
     let leave = format!("/v1/namespaces/team/people/{ren_id}");
-    server
-        .internal(Method::DELETE, &leave, "127.0.0.1")
-        .bearer_auth(ren_token)
-        .json(&json!({"confirm": true}))
-        .send()
-        .await?
-        .error_for_status()?;
+    leave_org_confirmed(&server, ren_token, &leave).await?;
     let inbox = "/v1/namespaces/team/inbox?kind=people_and_spaces";
     let page = wait_for_inbox_update(&server, &alice_token, inbox, |item| {
         item["kind"] == "org" && item["record_key"] == "G-1"
@@ -385,6 +379,32 @@ async fn goal_passed_on_after_org_departure_notifies_space_owner() -> Result<()>
     let code = item["id"].as_str().context("update code")?;
     assert_goal_inbox_record(&server, &alice_token, code, "G-1").await?;
     server.stop().await;
+    Ok(())
+}
+
+async fn leave_org_confirmed(server: &Server, token: &str, path: &str) -> Result<()> {
+    let preview = server
+        .internal(Method::DELETE, path, "127.0.0.1")
+        .bearer_auth(token)
+        .json(&json!({"confirm": false}))
+        .send()
+        .await?;
+    let confirmation = assert_problem(
+        preview,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await["confirmation"]
+        .as_str()
+        .context("leave confirmation")?
+        .to_owned();
+    server
+        .internal(Method::DELETE, path, "127.0.0.1")
+        .bearer_auth(token)
+        .json(&json!({"confirm": true, "confirmation": confirmation}))
+        .send()
+        .await?
+        .error_for_status()?;
     Ok(())
 }
 

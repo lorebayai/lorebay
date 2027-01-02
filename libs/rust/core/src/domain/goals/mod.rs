@@ -1790,7 +1790,15 @@ pub enum GoalError {
     DropPreview {
         goal: String,
         preview: Vec<Message>,
-        effects: DropEffects,
+        effects: Box<DropEffects>,
+        confirmation: String,
+    },
+    #[error("{}", self.message().english())]
+    DropPreviewChanged {
+        goal: String,
+        preview: Vec<Message>,
+        effects: Box<DropEffects>,
+        confirmation: String,
     },
     #[error(transparent)]
     File(#[from] crate::AgentFileError),
@@ -1907,6 +1915,7 @@ impl GoalError {
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::DeciderNotAllowed(refusal) => refusal.message(),
             Self::DropPreview { goal, .. } => drop_preview_msg(goal),
+            Self::DropPreviewChanged { .. } => message!(messages, "core-preview-changed"),
             Self::File(error) => error.message(),
             Self::NeedsClick(wait) => wait.detail.clone(),
             Self::NotFound => message!(messages, "core-not-found-generic-record"),
@@ -2095,13 +2104,13 @@ pub struct DropEffects {
 }
 
 /// A reason and confirmation for dropping a goal.
-#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalDrop {
     /// A one-line reason of at most 2,000 characters by default; a server may set another.
     pub reason: String,
-    /// True confirms the preview and applies the drop.
-    pub confirm: bool,
+    /// Confirms the preview and applies the drop.
+    pub confirm: crate::RemovalConfirmation,
     /// The goal revision the caller read; a goal changed since is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]

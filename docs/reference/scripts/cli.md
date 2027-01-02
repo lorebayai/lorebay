@@ -213,6 +213,7 @@ Usage: `lorebay file delete [OPTIONS] --reason <REASON> [FILE]`
 | `--superseded` | No | Trim counted older versions that no check, result or pin holds |
 | `--reason <REASON>` | Yes |  |
 | `--yes` | No | Confirm after printing the deletion preview |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ### `lorebay file download`
 
@@ -880,6 +881,7 @@ Usage: `lorebay goal drop [OPTIONS] --reason <REASON> <GOAL>`
 | `--space <SPACE>` | No | Space containing the goal |
 | `--reason <REASON>` | Yes | Why this goal is being dropped |
 | `--yes` | No | Confirm dropping without a prompt |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 | `--revision <REVISION>` | No | Goal revision (top-level revision in goal show --json, not terms version) |
 
 ### `lorebay goal gate`
@@ -1341,6 +1343,7 @@ Requirements: requires exactly one of `<ENTRY>` or `--proposal`.
 | `--proposal <PROPOSAL>` | No | Decided proposal ID or request reference |
 | `--name <NAME>` | No | Entry's exact name |
 | `--yes` | No | Erase without prompting |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ### `lorebay knowledge health`
 
@@ -1713,6 +1716,7 @@ Usage: `lorebay person remove [OPTIONS] <PERSON|--id <UUID>>`
 | `[PERSON]` | One of group | The person's username, display name or ID |
 | `--id <UUID>` | One of group | The person's ID |
 | `--yes` | No | Remove without asking |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ## `lorebay request`
 

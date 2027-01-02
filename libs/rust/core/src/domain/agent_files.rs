@@ -495,6 +495,7 @@ impl AgentFileError {
             }
             Self::Storage(_) => Message::default(),
             Self::DeleteConfirm(_) => message!(messages, "file-delete-confirm"),
+            Self::PreviewChanged(_) => message!(messages, "core-preview-changed"),
             Self::TrimConfirm(_) => message!(messages, "file-trim-confirm"),
             Self::TrimPlanExpired => message!(messages, "file-trim-plan-expired"),
             Self::TrimReasonRequired => message!(messages, "file-trim-reason"),
@@ -519,7 +520,6 @@ impl AgentFileError {
             Self::InvalidVersion(_) => message!(messages, "file-version-invalid"),
             Self::LargerThanDeclared => message!(messages, "file-larger-than-declared"),
             Self::NotCheckFile => message!(messages, "core-validation-failed-file-not-check"),
-            Self::PreviewChanged(_) => message!(messages, "core-preview-changed"),
             Self::RemovePreview { .. } => {
                 message!(messages, "core-validation-failed-file-remove-preview")
             }
@@ -544,7 +544,9 @@ impl AgentFileError {
             Self::VersionDeleted { tombstone, .. } => tombstone.clone(),
         }
     }
+}
 
+impl AgentFileError {
     /// Whether the server failed, rather than refusing the caller or the bytes.
     pub fn is_server_fault(&self) -> bool {
         matches!(

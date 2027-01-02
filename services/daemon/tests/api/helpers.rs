@@ -105,25 +105,29 @@ pub async fn remove_space_member_confirmed(
     confirmed_empty_write(server, tokens, reqwest::Method::DELETE, &path).await
 }
 
-async fn confirmed_empty_write(
+pub async fn preview_confirmation(
+    server: &Server,
+    tokens: &Value,
+    method: reqwest::Method,
+    path: &str,
+    mut body: Value,
+) -> String {
+    body["confirm"] = json!(false);
+    let preview = request(server, tokens, method, path, body).await;
+    assert_eq!(preview.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    preview.json::<Value>().await.unwrap()["confirmation"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+pub async fn confirmed_empty_write(
     server: &Server,
     tokens: &Value,
     method: reqwest::Method,
     path: &str,
 ) -> Value {
-    let preview = request(
-        server,
-        tokens,
-        method.clone(),
-        path,
-        json!({"confirm":false}),
-    )
-    .await;
-    assert_eq!(preview.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
-    let confirmation = preview.json::<Value>().await.unwrap()["confirmation"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let confirmation = preview_confirmation(server, tokens, method.clone(), path, json!({})).await;
     let response = request(
         server,
         tokens,

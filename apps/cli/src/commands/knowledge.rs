@@ -53,12 +53,13 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
             proposal,
             name,
             yes,
+            confirmation,
         } => {
             super::knowledge_erase::erase(
                 store,
                 (space, entry, proposal),
                 (version, name),
-                (yes, mode),
+                (yes, confirmation, mode),
             )
             .await
         }

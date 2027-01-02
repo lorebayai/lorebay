@@ -18,10 +18,10 @@ use crate::args::{
     GoalUpdateOptions, OutlineOptions, OutputMode, Page,
 };
 use crate::constants::{
-    CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
-    VALIDATION_FAILED,
+    CLI_CANCELLED, CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING,
+    REQUEST_PREVIEW_CHANGED, USAGE_EXIT, VALIDATION_FAILED,
 };
-use crate::credentials::{Credential, Session, Store, WriteTarget};
+use crate::credentials::{Credential, Session, SignIn, Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Outcome, Render};
@@ -567,8 +567,16 @@ async fn run_decision(command: GoalCommand, store: &Store, mode: OutputMode) -> 
             target,
             reason,
             yes,
+            confirmation,
             revision,
-        } => drop_named(store, &target, (&reason, yes, mode, revision)).await,
+        } => {
+            drop_named(
+                store,
+                &target,
+                (&reason, yes, confirmation.as_deref(), mode, revision),
+            )
+            .await
+        }
         _ => Err(usage("Choose a supported goal command.")),
     }
 }
@@ -576,7 +584,7 @@ async fn run_decision(command: GoalCommand, store: &Store, mode: OutputMode) -> 
 async fn drop_named(
     store: &Store,
     target: &GoalReference,
-    choice: (&str, bool, OutputMode, Option<i64>),
+    choice: (&str, bool, Option<&str>, OutputMode, Option<i64>),
 ) -> Result<Outcome> {
     let (space, goal) = goal_named(store, target).await?;
     drop_goal((&space, &goal), choice).await
@@ -1082,82 +1090,206 @@ fn goal_target_path(space: &Space, target: &WriteTarget, verb: &str) -> Result<S
 
 async fn drop_goal(
     (space, goal): (&Space, &str),
-    (reason, yes, mode, revision): (&str, bool, OutputMode, Option<i64>),
+    (reason, yes, confirmation, mode, revision): (
+        &str,
+        bool,
+        Option<&str>,
+        OutputMode,
+        Option<i64>,
+    ),
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let http = Http::for_session(&space.session)?;
-    let (space, target) = match WriteKey::saved_target(store, &space.session.sign_in).await? {
-        Some(target) => (space.clone(), target),
-        None => observe_drop_target(&http, (space, goal), (reason, yes, mode, revision)).await?,
+    let view = space_members::PreviewRender {
+        mode,
+        agent_verb: "",
+        render: space_members::render_member_preview,
     };
-    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
-    let bound = write.bind_target(store, target.clone()).await?;
-    if bound.id != target.id || bound.version != target.version {
-        return Err(bound_elsewhere());
+    if let Some(target) = WriteKey::saved_target(store, &space.session.sign_in).await? {
+        return send_drop_with_target(&http, space, reason, target, view).await;
     }
-    let result = async {
-        let path = goal_target_path(&space, &target, "drop")?;
-        let input = revision_input(json!({"reason": reason, "confirm": true}), target.version);
-        let body = http
-            .authorized_write(&space.session, (Method::POST, &path), &input, &write)
-            .await?;
-        let lines = vec![record_line(&body)];
-        Ok(Outcome::new(
-            body,
-            GoalLines::builder().lines(lines).build(),
-        ))
+    let (space, mut target) =
+        observe_goal_revision(&http, space, (goal, "drop"), (revision, None)).await?;
+    if let Some(token) = confirmation {
+        target.confirmation = Some(token.to_owned());
+        return send_drop_with_target(&http, &space, reason, target, view).await;
     }
-    .await;
-    write
-        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
-        .await?;
-    result
+    let path = goal_target_path(&space, &target, "drop")?;
+    let preview_input = revision_input(json!({"reason": reason, "confirm": false}), target.version);
+    let Some((preview, token)) = read_drop_preview(&http, &space, &path, &preview_input).await?
+    else {
+        return send_drop_with_target(&http, &space, reason, target, view).await;
+    };
+    if yes || !io::stdin().is_terminal() {
+        if !matches!(mode, OutputMode::Json) {
+            space_members::render_member_preview(&preview, mode, "")?;
+        }
+        return Err(Failure::local(
+            CLI_CANCELLED,
+            format!("Confirm with --confirmation {token}"),
+        )
+        .local_with_confirmation(preview, token));
+    }
+    drop_confirm_loop(
+        (&http, &space),
+        (goal, reason, &path, &target),
+        (preview, token),
+        view,
+    )
+    .await
 }
 
-async fn observe_drop_target(
+async fn read_drop_preview(
     http: &Http,
-    (space, goal): (&Space, &str),
-    (reason, yes, mode, revision): (&str, bool, OutputMode, Option<i64>),
-) -> Result<(Space, WriteTarget)> {
-    let (space, target) =
-        observe_goal_revision(http, space, (goal, "drop"), (revision, None)).await?;
-    let path = goal_target_path(&space, &target, "drop")?;
-    let input = revision_input(json!({"reason": reason, "confirm": false}), target.version);
+    space: &Space,
+    path: &str,
+    preview_input: &Value,
+) -> Result<Option<(Value, String)>> {
     let result = http
-        .authorized_without_key(&space.session, Method::POST, &path, Some(&input))
+        .authorized_without_key(&space.session, Method::POST, path, Some(preview_input))
         .await;
-    let preview = match result {
+    match result {
         Err(Failure::Server { body, .. })
             if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
         {
-            Some(body["preview"].clone())
+            let token = body["confirmation"]
+                .as_str()
+                .ok_or_else(invalid_response)?
+                .to_owned();
+            Ok(Some((body["preview"].clone(), token)))
         }
         Err(Failure::Server { body, .. })
             if body["code"] == GOAL_STATE_INVALID
                 && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
                     .await? =>
         {
-            None
+            Ok(None)
         }
-        Err(error) => return Err(error),
-        Ok(_) => return Err(invalid_response()),
-    };
-    if let Some(preview) = preview {
-        space_members::print_preview(&preview, mode, yes)?;
-        if !yes {
-            if matches!(mode, OutputMode::Human) {
-                output::hint(&format!("{goal} stays read-only with your reason."))?;
+        Err(error) => Err(error),
+        Ok(_) => Err(invalid_response()),
+    }
+}
+
+async fn drop_confirm_loop(
+    (http, space): (&Http, &Space),
+    (goal, reason, path, target): (&str, &str, &str, &WriteTarget),
+    (mut preview, mut token): (Value, String),
+    view: space_members::PreviewRender,
+) -> Result<Outcome> {
+    let store = &space.session.store;
+    let mut write: Option<WriteKey> = None;
+    loop {
+        space_members::show_interactive_preview(&preview, &token, view)?;
+        if matches!(view.mode, OutputMode::Human) {
+            output::hint(&format!("{goal} stays read-only with your reason."))?;
+        }
+        if let Err(error) = output::confirm("Drop", goal) {
+            if let Some(key) = write.take() {
+                key.finish(store, error.exit_code()).await?;
             }
-            output::confirm("Drop", goal).map_err(|error| {
-                if matches!(mode, OutputMode::Json) {
-                    error.local_with_preview(preview)
-                } else {
-                    error
+            return Err(if matches!(view.mode, OutputMode::Json) {
+                error.local_with_confirmation(preview, token)
+            } else {
+                error
+            });
+        }
+        let key =
+            ensure_drop_key(&mut write, store, &space.session.sign_in, target, &token).await?;
+        let input = confirmed_drop_body(reason, target.version, Some(&token));
+        match http
+            .authorized_write(&space.session, (Method::POST, path), &input, key)
+            .await
+        {
+            Ok(body) => {
+                if let Some(key) = write.take() {
+                    key.finish(store, 0).await?;
                 }
-            })?;
+                let lines = vec![record_line(&body)];
+                return Ok(Outcome::new(
+                    body,
+                    GoalLines::builder().lines(lines).build(),
+                ));
+            }
+            Err(Failure::Server { ref body, .. })
+                if body["code"] == REQUEST_PREVIEW_CHANGED
+                    && body["preview"].is_array()
+                    && body["confirmation"].is_string() =>
+            {
+                if !matches!(view.mode, OutputMode::Json) {
+                    output::hint("This changed since you read it.")?;
+                }
+                preview = body["preview"].clone();
+                token = body["confirmation"].as_str().unwrap_or_default().to_owned();
+            }
+            Err(error) => {
+                if let Some(key) = write.take() {
+                    key.finish(store, error.exit_code()).await?;
+                }
+                return Err(error);
+            }
         }
     }
-    Ok((space, target))
+}
+
+async fn ensure_drop_key<'a>(
+    slot: &'a mut Option<WriteKey>,
+    store: &Store,
+    sign_in: &SignIn,
+    target: &WriteTarget,
+    confirmation: &str,
+) -> Result<&'a WriteKey> {
+    if let Some(key) = slot.as_ref() {
+        key.update_target_confirmation(store, confirmation.to_owned())
+            .await?;
+    } else {
+        let mut observed = target.clone();
+        observed.confirmation = Some(confirmation.to_owned());
+        let key = WriteKey::begin_with_target(store, sign_in).await?;
+        let bound = key.bind_target(store, observed).await?;
+        if bound.id != target.id || bound.version != target.version {
+            return Err(bound_elsewhere());
+        }
+        *slot = Some(key);
+    }
+    slot.as_ref().ok_or_else(invalid_response)
+}
+
+async fn send_drop_with_target(
+    http: &Http,
+    space: &Space,
+    reason: &str,
+    target: WriteTarget,
+    view: space_members::PreviewRender,
+) -> Result<Outcome> {
+    let store = &space.session.store;
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let bound = write.bind_target(store, target.clone()).await?;
+    if bound.id != target.id || bound.version != target.version {
+        return Err(bound_elsewhere());
+    }
+    let path = goal_target_path(space, &bound, "drop")?;
+    let input = confirmed_drop_body(reason, bound.version, bound.confirmation.as_deref());
+    let result = http
+        .authorized_write(&space.session, (Method::POST, &path), &input, &write)
+        .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    space_members::hint_preview_changed(&result, view)?;
+    let body = result?;
+    let lines = vec![record_line(&body)];
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+fn confirmed_drop_body(reason: &str, revision: Option<i64>, confirmation: Option<&str>) -> Value {
+    let mut body = json!({"reason": reason, "confirm": true});
+    if let Some(confirmation) = confirmation {
+        body["confirmation"] = json!(confirmation);
+    }
+    revision_input(body, revision)
 }
 
 /// What the call without confirmation answers: the preview, or what the confirmation waits for.

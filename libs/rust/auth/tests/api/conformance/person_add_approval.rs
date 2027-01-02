@@ -30,8 +30,8 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     agent_sign_in, auth_request, auth_request_with_headers, cli_sign_in, create_browser_session,
-    hold_row, pending_device_code, response_json, token, verbatim, wait_for_database_lock_waiters,
-    with_database,
+    hold_row, pending_device_code, remove_person_confirmed, response_json, token, verbatim,
+    wait_for_database_lock_waiters, with_database,
 };
 use super::person_add::{
     DirectAddHost, TwoOrgs, add_to_studio, create_account, listed_people, stop_account,
@@ -636,9 +636,7 @@ async fn former_member(orgs: &TwoOrgs, bob: &Asker) -> Result<(Uuid, String)> {
     let person = added["person"]["id"].as_str().context("kim")?.to_owned();
     let path = format!("{PEOPLE}/{person}");
     let state = orgs.state();
-    let body = json!({"confirm": true});
-    let removed = auth_request(state, Method::DELETE, &path, body, Some(bob.bearer()?)).await?;
-    assert!(removed.status().is_success(), "{}", removed.status());
+    remove_person_confirmed(state, &path, bob.bearer()?).await?;
     stop_account(state, account).await?;
     Ok((account, person))
 }

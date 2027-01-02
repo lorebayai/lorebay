@@ -34,8 +34,8 @@ use crate::repository::{
     TaskResultDeliverableRepository, VersionCheckRef,
 };
 use crate::{
-    AgentFileError, CallTarget, Caller, FileAt, PINS_SURFACE, TaskTarget, TaskTextError,
-    TextSanitizer, Write, WriteOperation,
+    AgentFileError, CallTarget, Caller, FileAt, PINS_SURFACE, RemovalConfirmation, TaskTarget,
+    TaskTextError, TextSanitizer, Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -43,9 +43,7 @@ use crate::{
 pub struct FileVersionDeletion {
     pub version: i64,
     pub reason: String,
-    pub confirm: bool,
-    #[builder(default = None)]
-    pub confirmation: Option<String>,
+    pub confirm: RemovalConfirmation,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -57,9 +55,8 @@ pub struct FileVersionDeletePreview {
     pub checks: Vec<Value>,
     pub results: Vec<Value>,
     pub pins: Vec<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[builder(default = None)]
-    pub confirmation: Option<String>,
+    #[builder(default = String::new())]
+    pub confirmation: String,
 }
 
 /// Permanently deletes one completed version after a lead confirms its preview.
@@ -98,7 +95,7 @@ pub async fn delete_file_version(
     }
     let space = check_space(write.access(), caller, at.space, READ_ROLES).await?;
     require_lead(&space)?;
-    if input.confirm {
+    if !matches!(input.confirm, RemovalConfirmation::Preview) {
         input.reason = deletion_reason(input.reason, write.state().settings().core.texts.reason)?;
     }
     delete_file_version_locked(write, caller, observed.id, &input).await
@@ -146,17 +143,20 @@ pub(super) async fn delete_file_version_locked(
         .find(|locked| locked.id == row.id)
         .ok_or(AgentFileError::NotFound)?;
     check_scopes(write.transaction(), &row).await?;
-    if !input.confirm {
-        return Err(AgentFileError::DeleteConfirm(Box::new(
-            preview_with_confirmation(write, &row).await?,
-        )));
-    }
-    if let Some(submitted) = input.confirmation.as_deref() {
-        let preview = preview_with_confirmation(write, &row).await?;
-        let expected = delete_confirmation(&row, &preview)?;
-        if !Confirmation::verify(submitted, &expected) {
-            return Err(AgentFileError::PreviewChanged(Box::new(preview)));
+    match &input.confirm {
+        RemovalConfirmation::Preview => {
+            return Err(AgentFileError::DeleteConfirm(Box::new(
+                deletion_preview(write, &row).await?,
+            )));
         }
+        RemovalConfirmation::Confirmed(token) => {
+            let preview = deletion_preview(write, &row).await?;
+            let expected = delete_confirmation(&row, &preview)?;
+            if !Confirmation::verify(token, &expected) {
+                return Err(AgentFileError::PreviewChanged(Box::new(preview)));
+            }
+        }
+        RemovalConfirmation::Approved => {}
     }
     delete_versions_locked(write, caller, &[(file, row)], &input.reason).await
 }
@@ -246,15 +246,6 @@ pub(super) async fn deletion_version(
     Ok(row)
 }
 
-async fn preview_with_confirmation(
-    write: &Write<'_>,
-    row: &version::Model,
-) -> Result<FileVersionDeletePreview, AgentFileError> {
-    let mut preview = deletion_preview(write, row).await?;
-    preview.confirmation = Some(delete_confirmation(row, &preview)?.encode()?);
-    Ok(preview)
-}
-
 fn delete_confirmation(
     row: &version::Model,
     preview: &FileVersionDeletePreview,
@@ -298,15 +289,17 @@ pub(super) async fn deletion_preview(
         })
         .collect();
     let pins = preview_pins(write, row).await?;
-    Ok(FileVersionDeletePreview {
+    let mut preview = FileVersionDeletePreview {
         number,
         size: row.size.ok_or(AgentFileError::NotFound)?,
         created_at: ApiTime(row.completed_at.ok_or(AgentFileError::NotFound)?.to_utc()),
         checks,
         results,
         pins,
-        confirmation: None,
-    })
+        confirmation: String::new(),
+    };
+    preview.confirmation = delete_confirmation(row, &preview)?.encode()?;
+    Ok(preview)
 }
 
 async fn preview_checks(

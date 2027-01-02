@@ -5,8 +5,8 @@ use std::sync::Arc;
 use lorebay_core::{
     AgentFileError, Caller, Goal, GoalChanges, GoalCheck, GoalCheckChange, GoalCheckKind,
     GoalDirection, GoalError, GoalHealthValue, GoalQuery, GoalVerdict, LibraryState, NewFinding,
-    NewGoalCheck, NewGoalReading, RecordedFinding, Settings, SpaceRole, add_finding,
-    add_space_member, change_goal, list_goals, read_space, set_goal,
+    NewGoalCheck, NewGoalReading, RecordedFinding, RemovalConfirmation, Settings, SpaceRole,
+    add_finding, add_space_member, change_goal, list_goals, read_space, set_goal,
 };
 
 use super::pursuit::{assert_refused, at, clocked, drop_key, pursue, read};
@@ -571,8 +571,7 @@ async fn unavailable_evidence_does_not_refuse_findings() {
         let input = lorebay_core::FileVersionDeletion {
             version: 1,
             reason: "Outdated".into(),
-            confirm: false,
-            confirmation: None,
+            confirm: RemovalConfirmation::Preview,
         };
         let error = f
             .state

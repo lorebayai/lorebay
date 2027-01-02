@@ -826,6 +826,7 @@ fn knowledge_refusal_code(error: &KnowledgeError) -> Option<&'static str> {
         | KnowledgeError::ConfirmMismatch
         | KnowledgeError::Database(_)
         | KnowledgeError::EraseConfirm(_)
+        | KnowledgeError::PreviewChanged(_)
         | KnowledgeError::File(_)
         | KnowledgeError::Input(_)
         | KnowledgeError::Internal(_)

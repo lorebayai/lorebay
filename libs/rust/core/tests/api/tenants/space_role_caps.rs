@@ -2,10 +2,10 @@ use anyhow::Context;
 use lorebay_core::restore_space;
 use lorebay_core::{
     Caller, CreatedTask, NewSpace, OrgRole, PageOptions, PeopleListOptions, PersonDetails,
-    Position, SpaceChanges, SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceRoleCapError,
-    SpaceRoleCapInput, SpaceRoleCapResult, SpaceRoleCaps, TaskState, TenantKind, add_person,
-    add_space_member, change_agent_member_role, change_space, change_space_role_cap, create_space,
-    create_task, list_directory_people, list_space_members, read_events, read_space,
+    Position, RemovalConfirmation, SpaceChanges, SpaceMemberFilters, SpaceMemberKind, SpaceRole,
+    SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult, SpaceRoleCaps, TaskState, TenantKind,
+    add_person, add_space_member, change_agent_member_role, change_space, change_space_role_cap,
+    create_space, create_task, list_directory_people, list_space_members, read_events, read_space,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -271,13 +271,17 @@ async fn assert_reader_preview(fixture: &Fixture, task_key: &str) -> anyhow::Res
                 &fixture.person.person_id,
                 Some(&reader),
                 SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Team policies")?,
-                false,
+                RemovalConfirmation::Preview,
             )
             .await
         })
         .await
         .err()
         .context("expected a cap preview")?;
+    let SpaceRoleCapError::Preview(preview) = &error else {
+        anyhow::bail!("expected a cap preview, got {error:?}");
+    };
+    let reader_confirmation = preview.confirmation.clone();
     let items = error
         .problem()
         .and_then(|problem| problem.preview)
@@ -305,6 +309,61 @@ async fn assert_reader_preview(fixture: &Fixture, task_key: &str) -> anyhow::Res
         .context("Review agent")?;
     assert_eq!(hidden["canceled_tasks"], json!([]));
     assert_eq!(hidden["tasks_canceled"], 1);
+    assert_reader_mismatch(fixture, &reader, reader_confirmation).await
+}
+
+async fn cap_with_reader(
+    fixture: &Fixture,
+    caller: Option<&Caller>,
+    confirm: RemovalConfirmation,
+) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
+    fixture
+        .state
+        .run_write(async |write| {
+            change_space_role_cap(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &fixture.person.person_id,
+                caller,
+                SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Team policies")?,
+                confirm,
+            )
+            .await
+        })
+        .await
+}
+
+async fn assert_reader_mismatch(
+    fixture: &Fixture,
+    reader: &Caller,
+    reader_confirmation: String,
+) -> anyhow::Result<()> {
+    let mismatched_none = cap_with_reader(
+        fixture,
+        None,
+        RemovalConfirmation::Confirmed(reader_confirmation),
+    )
+    .await;
+    assert!(
+        matches!(mismatched_none, Err(SpaceRoleCapError::PreviewChanged(_))),
+        "confirming a reader preview without the reader must refuse: {mismatched_none:?}"
+    );
+    let Err(SpaceRoleCapError::Preview(none_preview)) =
+        cap_with_reader(fixture, None, RemovalConfirmation::Preview).await
+    else {
+        anyhow::bail!("expected a cap preview without reader");
+    };
+    let mismatched_reader = cap_with_reader(
+        fixture,
+        Some(reader),
+        RemovalConfirmation::Confirmed(none_preview.confirmation),
+    )
+    .await;
+    assert!(
+        matches!(mismatched_reader, Err(SpaceRoleCapError::PreviewChanged(_))),
+        "confirming a no-reader preview with a reader must refuse: {mismatched_reader:?}"
+    );
     Ok(())
 }
 
@@ -405,21 +464,32 @@ async fn set_cap_on(
     confirm: bool,
 ) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
     let tenant = &fixture.person.tenant_id;
-    fixture
-        .state
-        .run_write(async |write| {
-            change_space_role_cap(
-                write,
-                tenant,
-                TenantKind::Org,
-                person,
-                None,
-                SpaceRoleCapInput::new(role, " Team policies ")?,
-                confirm,
-            )
-            .await
-        })
+    let input = SpaceRoleCapInput::new(role, " Team policies ")?;
+    if confirm {
+        helpers::confirm_change_space_role_cap(
+            &fixture.state,
+            (tenant, TenantKind::Org, person),
+            None,
+            input,
+        )
         .await
+    } else {
+        fixture
+            .state
+            .run_write(async |write| {
+                change_space_role_cap(
+                    write,
+                    tenant,
+                    TenantKind::Org,
+                    person,
+                    None,
+                    input,
+                    RemovalConfirmation::Preview,
+                )
+                .await
+            })
+            .await
+    }
 }
 
 async fn rename_space(fixture: &Fixture) -> Result<lorebay_core::Space, lorebay_core::SpaceError> {

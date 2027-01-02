@@ -10,8 +10,8 @@ use lorebay_core::{
     GoalAccept, GoalAcknowledgement, GoalAnswer, GoalApproval, GoalBlock, GoalChanges,
     GoalCheckChange, GoalCheckKind, GoalConfirm, GoalDecline, GoalDrop, GoalError, GoalGateChanges,
     GoalGateEdit, GoalNotYetAnswer, GoalOffer, GoalStandingInput, OnceOutcome, PursuedGoal,
-    PursuitTarget, StepUpWait, TargetKind, Write, WriteCall, WriteOperation, Written, write_once,
-    write_once_or_release_or_refuse,
+    PursuitTarget, RemovalConfirmation, StepUpWait, TargetKind, Write, WriteCall, WriteOperation,
+    Written, write_once, write_once_or_release_or_refuse,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult, present};
 use lorebay_problem::ProblemDocument;
@@ -131,6 +131,10 @@ pub(crate) struct DropRequest {
     /// True confirms dropping; omission returns the impact preview without changes.
     #[serde(default)]
     confirm: bool,
+    /// The confirmation value from the preview response.
+    #[serde(default)]
+    #[builder(default = None)]
+    confirmation: Option<String>,
     /// The goal revision the caller read; a goal changed since is refused.
     #[builder(default = None)]
     revision: Option<i64>,
@@ -432,7 +436,7 @@ pub(crate) async fn gates<S: WebApiState>(
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.version_changed; goal.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.version_changed; goal.state_invalid; request.preview_changed; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; unconfirmed preview returns impact lines and structured effects; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -455,7 +459,7 @@ pub(crate) async fn drop<S: WebApiState>(
         key,
         GoalAction::Drop(GoalDrop {
             reason: request.reason,
-            confirm: request.confirm,
+            confirm: RemovalConfirmation::from_wire(Some(request.confirm), request.confirmation),
             revision: request.revision,
         }),
     )

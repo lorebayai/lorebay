@@ -140,6 +140,12 @@ pub(crate) enum AgentFileCommand {
         reason: String,
         #[arg(long, help = "Confirm after printing the deletion preview")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
     },
     /// Download a file into a directory.
     Download {
@@ -622,6 +628,12 @@ pub(crate) enum GoalCommand {
         reason: String,
         #[arg(long, help = "Confirm dropping without a prompt")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
         #[arg(long, help = GOAL_REVISION_HELP)]
         revision: Option<i64>,
     },
@@ -1433,6 +1445,12 @@ pub(crate) enum KnowledgeCommand {
         name: Option<String>,
         #[arg(long, help = "Erase without prompting")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
     },
     /// Show Knowledge health counts, waits, and flagged entries ranked by agent reads.
     Health {
@@ -2350,6 +2368,12 @@ pub(crate) enum PersonCommand {
         id: Option<String>,
         #[arg(long, help = "Remove without asking")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
     },
 }
 

@@ -8,8 +8,8 @@ use uuid::Uuid;
 use crate::addressing::Space;
 use crate::args::{MemberCommand, OutputMode, Page, Role};
 use crate::constants::{
-    CLI_ALREADY_MEMBER, CLI_CANCELLED, CLI_USAGE, MEMBER_GROUP, REQUEST_PREVIEW_CHANGED,
-    VALIDATION_FAILED,
+    CLI_ALREADY_MEMBER, CLI_CANCELLED, CLI_CONNECTION, CLI_USAGE, MEMBER_GROUP,
+    REQUEST_PREVIEW_CHANGED, VALIDATION_FAILED,
 };
 use crate::credentials::{Session, Store, WriteTarget};
 use crate::error::Failure;
@@ -201,6 +201,7 @@ async fn remove(
             action: "Remove",
             target: &target_label,
             yes,
+            require_preview: false,
             view,
         },
     )
@@ -220,6 +221,7 @@ pub(super) struct ConfirmPrompt<'a> {
     pub action: &'a str,
     pub target: &'a str,
     pub yes: bool,
+    pub require_preview: bool,
     pub view: PreviewRender,
 }
 
@@ -232,7 +234,7 @@ pub(super) struct ConfirmTarget<'a> {
     pub confirmation: Option<String>,
 }
 
-enum PreviewStep {
+pub(super) enum PreviewStep {
     Done(Value),
     NeedsConfirm(Value, String),
 }
@@ -267,6 +269,12 @@ pub(super) async fn confirmed_write(
         return send_explicit_confirmation(&target, token, prompt.view).await;
     }
     let (preview, confirmation) = match fetch_preview(&target).await? {
+        PreviewStep::Done(_) if prompt.require_preview => {
+            return Err(Failure::local(
+                CLI_CONNECTION,
+                "The server did not return a confirmation preview.",
+            ));
+        }
         PreviewStep::Done(body) => return Ok(body),
         PreviewStep::NeedsConfirm(preview, confirmation) => (preview, confirmation),
     };
@@ -305,7 +313,7 @@ async fn send_explicit_confirmation(
     result
 }
 
-fn hint_preview_changed(result: &Result<Value>, view: PreviewRender) -> Result<()> {
+pub(super) fn hint_preview_changed(result: &Result<Value>, view: PreviewRender) -> Result<()> {
     if let Err(Failure::Server { body, .. }) = result
         && body["code"] == REQUEST_PREVIEW_CHANGED
         && !matches!(view.mode, OutputMode::Json)
@@ -319,7 +327,7 @@ fn hint_preview_changed(result: &Result<Value>, view: PreviewRender) -> Result<(
     Ok(())
 }
 
-async fn fetch_preview(target: &ConfirmTarget<'_>) -> Result<PreviewStep> {
+pub(super) async fn fetch_preview(target: &ConfirmTarget<'_>) -> Result<PreviewStep> {
     let mut body = target.base_body.clone();
     body["confirm"] = json!(false);
     let response = Http::for_session(target.session)?
@@ -406,7 +414,7 @@ async fn interactive_confirm_loop(
     }
 }
 
-fn show_interactive_preview(
+pub(super) fn show_interactive_preview(
     preview: &Value,
     confirmation: &str,
     view: PreviewRender,
@@ -593,6 +601,7 @@ async fn make_viewer(
             action: "Make",
             target: &target_label,
             yes,
+            require_preview: false,
             view,
         },
     )

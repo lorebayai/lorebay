@@ -624,12 +624,21 @@ async fn assert_goal_removal_conflicts(
     (goals_base, dave_id): (&str, &Value),
     (dropped_key, offered_key): (&str, &str),
 ) {
+    let drop_path = format!("{goals_base}/{dropped_key}/drop");
+    let confirmation = api_helpers::preview_confirmation(
+        server,
+        carol,
+        Method::POST,
+        &drop_path,
+        json!({"reason":"Done"}),
+    )
+    .await;
     let drop_res = request(
         server,
         carol,
         Method::POST,
-        &format!("{goals_base}/{dropped_key}/drop"),
-        json!({"reason":"Done","confirm":true}),
+        &drop_path,
+        json!({"reason":"Done","confirm":true,"confirmation":confirmation}),
     )
     .await;
     assert_eq!(drop_res.status(), StatusCode::OK);

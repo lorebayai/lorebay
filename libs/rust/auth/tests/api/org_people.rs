@@ -34,8 +34,8 @@ use uuid::Uuid;
 use super::account_deletion::{PeopleEntitlements, org_person_identity, seed_org_goal};
 use super::helpers::{
     AuthHarness, TestDatabase, auth_json, auth_request, auth_request_with_headers,
-    create_browser_session, person_id_in, resolve_agent, response_json, token, wait_for_events,
-    with_database,
+    create_browser_session, person_id_in, preview_person_removal, resolve_agent, response_json,
+    token, wait_for_events, with_database,
 };
 use super::org_creation::{TestHostRows, create_host_rows, host_row_count};
 use super::tokens::token_caller;
@@ -79,6 +79,19 @@ async fn org_person_removal_refuses_ownerless_goal() -> Result<()> {
         let state = h.with_policy(&state, Arc::new(FreshRemovalPolicy))?;
         let session = create_browser_session(&state, "alice").await?;
         let key = Uuid::now_v7().to_string();
+        let preview = auth_request(
+            &state,
+            Method::DELETE,
+            &format!("/namespaces/goal-org/people/{}", caller.person_id()),
+            json!({"confirm": false}),
+            Some(token(&session)?),
+        )
+        .await?;
+        let confirmation =
+            response_json(preview, StatusCode::UNPROCESSABLE_ENTITY).await?["confirmation"]
+                .as_str()
+                .context("missing confirmation")?
+                .to_owned();
         h.take_records();
         let response = auth_request_with_headers(
             &state,
@@ -86,7 +99,7 @@ async fn org_person_removal_refuses_ownerless_goal() -> Result<()> {
                 Method::DELETE,
                 &format!("/namespaces/goal-org/people/{}", caller.person_id()),
             ),
-            json!({"confirm": true}),
+            json!({"confirm": true, "confirmation": confirmation}),
             Some(token(&session)?),
             &[("Idempotency-Key", &key)],
         )
@@ -116,11 +129,12 @@ async fn delete_person_keyed(
     path: &str,
     bearer: &str,
     key: &str,
+    confirmation: &str,
 ) -> Result<Response> {
     auth_request_with_headers(
         state,
         (Method::DELETE, path),
-        json!({"confirm": true}),
+        json!({"confirm": true, "confirmation": confirmation}),
         Some(bearer),
         &[("Idempotency-Key", key)],
     )
@@ -132,8 +146,9 @@ async fn assert_removal_fresh_refusal(
     path: &str,
     bearer: &str,
     key: &str,
+    confirmation: &str,
 ) -> Result<String> {
-    let stale = delete_person_keyed(state, path, bearer, key).await?;
+    let stale = delete_person_keyed(state, path, bearer, key, confirmation).await?;
     let refused = response_json(stale, StatusCode::FORBIDDEN).await?;
     assert_eq!(refused["code"], "session.fresh_sign_in_required");
     Ok(refused["challenge"]
@@ -155,12 +170,17 @@ async fn assert_bob_removed(
     Ok(())
 }
 
-async fn assert_keyless_removal_refused(state: &AuthState, path: &str, bearer: &str) -> Result<()> {
+async fn assert_keyless_removal_refused(
+    state: &AuthState,
+    path: &str,
+    bearer: &str,
+    confirmation: &str,
+) -> Result<()> {
     let keyless = auth_request(
         state,
         Method::DELETE,
         path,
-        json!({"confirm": true}),
+        json!({"confirm": true, "confirmation": confirmation}),
         Some(bearer),
     )
     .await?;
@@ -185,13 +205,24 @@ async fn remove_person_asks_fresh_sign_in_when_policy_requires_one() -> Result<(
         let alice_token = token(&alice)?;
         let bob_session = create_browser_session(&state, "bob").await?;
 
-        assert_keyless_removal_refused(&state, &path, alice_token).await?;
+        let alice_confirmation = preview_person_removal(&state, &path, alice_token).await?;
+        assert_keyless_removal_refused(&state, &path, alice_token, &alice_confirmation).await?;
         let key = Uuid::now_v7().to_string();
-        let challenge = assert_removal_fresh_refusal(&state, &path, alice_token, &key).await?;
+        let challenge =
+            assert_removal_fresh_refusal(&state, &path, alice_token, &key, &alice_confirmation)
+                .await?;
         assert_bob_removed(&state, &org.tenant.id, &bob_id, false).await?;
         let leave_key = Uuid::now_v7().to_string();
-        let _ =
-            assert_removal_fresh_refusal(&state, &path, token(&bob_session)?, &leave_key).await?;
+        let bob_bearer = token(&bob_session)?;
+        let bob_confirmation = preview_person_removal(&state, &path, bob_bearer).await?;
+        let _ = assert_removal_fresh_refusal(
+            &state,
+            &path,
+            bob_bearer,
+            &leave_key,
+            &bob_confirmation,
+        )
+        .await?;
 
         let fresh = auth_json(
             &state,
@@ -203,10 +234,18 @@ async fn remove_person_asks_fresh_sign_in_when_policy_requires_one() -> Result<(
         .await?;
         let fresh_token = token(&fresh)?;
         let other_key = Uuid::now_v7().to_string();
-        let _ = assert_removal_fresh_refusal(&state, &path, fresh_token, &other_key).await?;
+        let _ = assert_removal_fresh_refusal(
+            &state,
+            &path,
+            fresh_token,
+            &other_key,
+            &alice_confirmation,
+        )
+        .await?;
 
         for bearer in [fresh_token, alice_token] {
-            let done = delete_person_keyed(&state, &path, bearer, &key).await?;
+            let done =
+                delete_person_keyed(&state, &path, bearer, &key, &alice_confirmation).await?;
             assert_eq!(done.headers()["Lorebay-Namespace-Id"], org.tenant.id);
             assert_eq!(done.headers()["Lorebay-Person-Id"], bob_id);
             assert_eq!(response_json(done, StatusCode::OK).await?, json!({"outcome": "done"}));
@@ -402,11 +441,13 @@ async fn setup_link_accept_by_org_id_answers_not_found_to_outsider_without_code(
         let link = member_link(&harness, &other.tenant.id).await?;
         let alice = create_browser_session(&state, "alice").await?;
         let former = person_id_in(&harness, Uuid::parse_str(&org.tenant.id)?, "bob").await?;
+        let removal_path = format!("/namespaces/first/people/{former}");
+        let confirmation = preview_person_removal(&state, &removal_path, token(&alice)?).await?;
         let removal = auth_request(
             &state,
             Method::DELETE,
-            &format!("/namespaces/first/people/{former}"),
-            json!({"confirm": true}),
+            &removal_path,
+            json!({"confirm": true, "confirmation": confirmation}),
             Some(token(&alice)?),
         )
         .await?;

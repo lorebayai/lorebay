@@ -92,12 +92,13 @@ async fn person_remove_accepts_username_when_display_name_differs() {
         .respond_with(ResponseTemplate::new(422).set_body_json(json!({
             "code": "validation.failed",
             "preview": [{"kind": "access_loss"}],
+            "confirmation": "tok1",
         })))
         .mount(&fake.server)
         .await;
     Mock::given(method("DELETE"))
         .and(path(format!("{ns_path}/people/{anna_id}")))
-        .and(body_json(json!({"confirm": true})))
+        .and(body_json(json!({"confirm": true, "confirmation": "tok1"})))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
         .mount(&fake.server)
         .await;
@@ -169,16 +170,7 @@ async fn mount_lost_person_remove(proxy: &Proxy, anna_id: &str, bobby_id: &str) 
         .await;
     Mock::given(method("DELETE"))
         .and(path(format!("{ns_path}/people/{anna_id}")))
-        .and(body_json(json!({"confirm": false})))
-        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
-            "code": "validation.failed",
-            "preview": [{"kind": "access_loss"}],
-        })))
-        .mount(&proxy.server.server)
-        .await;
-    Mock::given(method("DELETE"))
-        .and(path(format!("{ns_path}/people/{anna_id}")))
-        .and(body_json(json!({"confirm": true})))
+        .and(body_json(json!({"confirm": true, "confirmation": "tok1"})))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
         .mount(&proxy.server.server)
         .await;
@@ -191,21 +183,21 @@ async fn person_remove_keeps_to_confirmed_person_when_name_passes_on_after_lost_
     let (anna_id, bobby_id) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
     mount_lost_person_remove(&proxy, &anna_id, &bobby_id).await;
 
-    let remove = ["person", "remove", "anna", "--yes"];
+    let confirmed = ["person", "remove", "anna", "--confirmation", "tok1"];
     proxy.fault.store(LOSE_PERSON_REMOVE, Ordering::SeqCst);
-    assert_eq!(proxy.server.run(&remove).await.status.code(), Some(8));
+    assert_eq!(proxy.server.run(&confirmed).await.status.code(), Some(8));
 
-    let again = proxy.server.run(&remove).await;
+    let again = proxy.server.run(&confirmed).await;
 
     assert_success(&again);
     assert!(
         String::from_utf8_lossy(&again.stdout).contains("That finishes the removal sent before.")
     );
     let requests = proxy.requests.lock().await;
-    assert_eq!(requests.len(), 3);
-    assert!(!requests[1]["key"].as_str().unwrap().is_empty());
-    assert_eq!(requests[1]["key"], requests[2]["key"]);
-    assert!(requests[2]["path"].as_str().unwrap().contains(&anna_id));
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[0]["key"].as_str().unwrap().is_empty());
+    assert_eq!(requests[0]["key"], requests[1]["key"]);
+    assert!(requests[1]["path"].as_str().unwrap().contains(&anna_id));
 }
 
 #[tokio::test]
@@ -266,6 +258,7 @@ async fn person_remove_asks_again_when_incoming_owner_changes() -> Result<()> {
         .respond_with(ResponseTemplate::new(422).set_body_json(json!({
             "code": "validation.failed",
             "preview": [{"kind": "space_owners", "space_name": "Launch", "owners": [{"id": admin_id, "name": fake.username}]}],
+            "confirmation": "c1",
         })))
         .up_to_n_times(1)
         .mount(&fake.server)
@@ -273,16 +266,20 @@ async fn person_remove_asks_again_when_incoming_owner_changes() -> Result<()> {
     let second_preview = json!([{"kind": "space_owners", "space_name": "Launch", "owners": [{"id": bobby_id, "name": "bobby"}]}]);
     Mock::given(method("DELETE"))
         .and(path(format!("{ns_path}/people/{anna_id}")))
-        .and(body_json(json!({"confirm": false})))
-        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
-            "code": "validation.failed",
+        .and(body_json(json!({"confirm": true, "confirmation": "c1"})))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "code": "request.preview_changed",
+            "status": 409,
+            "exit_code": 1,
+            "detail": "Changed",
             "preview": second_preview,
+            "confirmation": "c2",
         })))
         .mount(&fake.server)
         .await;
     Mock::given(method("DELETE"))
         .and(path(format!("{ns_path}/people/{anna_id}")))
-        .and(body_json(json!({"confirm": true})))
+        .and(body_json(json!({"confirm": true, "confirmation": "c2"})))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
         .mount(&fake.server)
         .await;
@@ -326,8 +323,14 @@ async fn mount_swapped_person_remove(fake: &FakeServer, anna_id: &str, bobby_id:
             .and(path(format!("{ns_path}/people/{id}")))
             .and(body_json(json!({"confirm": false})))
             .respond_with(ResponseTemplate::new(422).set_body_json(
-                json!({"code": "validation.failed", "preview": [{"kind": "access_loss"}]}),
+                json!({"code": "validation.failed", "preview": [{"kind": "access_loss"}], "confirmation": "tok1"}),
             ))
+            .mount(&fake.server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path(format!("{ns_path}/people/{id}")))
+            .and(body_json(json!({"confirm": true, "confirmation": "tok1"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
             .mount(&fake.server)
             .await;
     }

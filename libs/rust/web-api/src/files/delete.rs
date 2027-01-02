@@ -4,8 +4,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use lorebay_core::{
-    CallTarget, FileAt, FileVersionDeletion, WriteCall, WriteOperation, delete_file_version,
-    read_space_file, resolve_path_target, write_once,
+    CallTarget, FileAt, FileVersionDeletion, RemovalConfirmation, WriteCall, WriteOperation,
+    delete_file_version, read_space_file, resolve_path_target, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -111,7 +111,6 @@ async fn delete_as_person<S: WebApiState>(
         operation: WriteOperation::DeleteFile,
         target: CallTarget::Space(&path.space),
     };
-    let confirm = body.confirm.unwrap_or_default();
     write_once(state.library(), call, async |write| {
         delete_file_version(
             write,
@@ -120,8 +119,7 @@ async fn delete_as_person<S: WebApiState>(
             FileVersionDeletion {
                 version: path.version,
                 reason: body.reason.clone(),
-                confirm,
-                confirmation: body.confirmation.clone(),
+                confirm: RemovalConfirmation::from_wire(body.confirm, body.confirmation.clone()),
             },
         )
         .await?;

@@ -390,6 +390,7 @@ async fn leave(
             action: "Leave",
             target: &space.slug,
             yes,
+            require_preview: false,
             view,
         },
     )
@@ -692,6 +693,7 @@ async fn archive(
             action: "Archive",
             target: &space.slug,
             yes,
+            require_preview: false,
             view,
         },
     )

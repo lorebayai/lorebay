@@ -5,7 +5,9 @@ use crate::accounts::database_accounts::{join_ren, restart_on_database_accounts,
 use crate::accounts::device_sign_in::{codes, decide, exchange};
 use crate::accounts::oauth_token::assert_oauth_error;
 
-use crate::helpers::{NAMESPACE, Server, TEST_USERNAME, assert_problem, list, namespace_path};
+use crate::helpers::{
+    NAMESPACE, Server, TEST_USERNAME, assert_problem, confirmed_empty_write, list, namespace_path,
+};
 
 const PERSONAL: &str = "ren";
 const STOPPED_DETAIL: &str = "This account was stopped on this server.";
@@ -28,15 +30,8 @@ async fn removed_person_account_is_stopped_everywhere() {
     let (browser, ren_id) = join_ren(&server).await;
     let ren = issue_credentials(&server, browser).await;
 
-    let removed = server
-        .json(
-            Method::DELETE,
-            &namespace_path(&format!("/people/{ren_id}")),
-            json!({"confirm": true}),
-            alice["access_token"].as_str(),
-        )
-        .await;
-    assert_eq!(removed.status(), StatusCode::OK);
+    let removal_path = namespace_path(&format!("/people/{ren_id}"));
+    confirmed_empty_write(&server, &alice, Method::DELETE, &removal_path).await;
 
     assert_person_refused(&server, &ren).await;
     assert_agent_refused(&server, &ren).await;
@@ -55,15 +50,8 @@ async fn returning_person_cannot_use_browser_session_from_before_removal() {
     let (browser, ren_id) = join_ren(&server).await;
     let owner = alice["access_token"].as_str();
 
-    let removed = server
-        .json(
-            Method::DELETE,
-            &namespace_path(&format!("/people/{ren_id}")),
-            json!({"confirm":true}),
-            owner,
-        )
-        .await;
-    assert_eq!(removed.status(), StatusCode::OK);
+    let removal_path = namespace_path(&format!("/people/{ren_id}"));
+    confirmed_empty_write(&server, &alice, Method::DELETE, &removal_path).await;
     let added = server
         .json(
             Method::POST,

@@ -64,10 +64,12 @@ pub struct AgentMemberTarget<'a> {
 }
 
 /// Whether a destructive member change has been confirmed against its preview.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RemovalConfirmation {
     Approved,
     Confirmed(String),
+    #[default]
     Preview,
 }
 

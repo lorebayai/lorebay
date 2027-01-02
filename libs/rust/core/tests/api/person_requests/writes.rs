@@ -14,9 +14,9 @@ use lorebay_core::{
     TaskResultInput, TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation,
     add_checkpoint, add_person, add_space_member, approve_person_request, ask_question,
     cancel_task, change_knowledge_entry, change_lapsed_claims, change_person, change_person_grants,
-    change_space, change_space_role_cap, change_task, claim_task, create_knowledge_entry,
-    create_space_as_owner, create_space_as_owner_in, create_task, delete_knowledge_entry,
-    delete_task, deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
+    change_space, change_task, claim_task, create_knowledge_entry, create_space_as_owner,
+    create_space_as_owner_in, create_task, delete_knowledge_entry, delete_task,
+    deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
     list_person_requests, list_request_revisions, move_knowledge_entry, offer_task, person_by_id,
     plan_task, preview_person_departure, read_events, read_knowledge_entry, read_person_request,
     read_role, read_task, record_session_start_floor, reject_person_request, remove_person,
@@ -1100,7 +1100,7 @@ async fn clears_person_access(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let person = &fixture.person;
     let state = &fixture.state;
-    let capped = state
+    state
         .run_write(async |write| {
             change_person_grants(
                 write,
@@ -1109,21 +1109,16 @@ async fn clears_person_access(fixture: &Fixture) -> anyhow::Result<()> {
                 &person.person_id,
                 PersonGrantChanges::new(Some(Some("first".into())))?.reach(Some(true)),
             )
-            .await?;
-            Ok::<_, anyhow::Error>(
-                change_space_role_cap(
-                    write,
-                    &person.tenant_id,
-                    TenantKind::Org,
-                    &person.person_id,
-                    None,
-                    SpaceRoleCapInput::new(Some(SpaceRole::Owner), "Team policies")?,
-                    true,
-                )
-                .await?,
-            )
+            .await
         })
         .await?;
+    let capped = helpers::confirm_change_space_role_cap(
+        state,
+        (&person.tenant_id, TenantKind::Org, &person.person_id),
+        None,
+        SpaceRoleCapInput::new(Some(SpaceRole::Owner), "Team policies")?,
+    )
+    .await?;
     assert!(capped.person.grants.reach);
     assert_eq!(
         capped.person.grants.takes_ownerless.as_deref(),
@@ -1247,20 +1242,13 @@ async fn cap_member_role(
     role: SpaceRole,
 ) -> anyhow::Result<()> {
     let cap = SpaceRoleCapInput::new(Some(role), "Team policy")?;
-    state
-        .run_write(async |write| {
-            change_space_role_cap(
-                write,
-                &person.tenant_id,
-                TenantKind::Org,
-                &person.person_id,
-                None,
-                cap,
-                true,
-            )
-            .await
-        })
-        .await?;
+    helpers::confirm_change_space_role_cap(
+        state,
+        (&person.tenant_id, TenantKind::Org, &person.person_id),
+        None,
+        cap,
+    )
+    .await?;
     Ok(())
 }
 

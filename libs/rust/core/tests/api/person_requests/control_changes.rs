@@ -1,3 +1,4 @@
+use crate::helpers;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -11,16 +12,16 @@ use lorebay_core::{
     FeedPosition, FreedBytes, KnowledgeChanges, KnowledgeEntry, KnowledgeTarget, LibraryState,
     Limit, LimitSubject, NewCheckpoint, NewSpace, NewTask, PageOptions, PersonRequest,
     PersonRequestError, PersonRequestFilters, PersonRequestStatus, Preview, Refusal, RefusalKind,
-    RequestApproval, RequestDecline, RequestNotificationRead, RequestWords, SpaceAccessError,
-    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole, SpaceVisibility,
-    StepUpTarget, StorageOrigin, StoreAsk, StoredReason, TaskCancelCode, TaskCancelReason,
-    TaskResultDraft, TaskResultInput, TaskState, TenantKind, VersionedKnowledgeTarget,
-    WaitingRequestFilters, WriteAsk, WriteOperation, WriteSubject, add_checkpoint, add_pin,
-    agent_join_code, approve_request_in_namespace, ask_approval, ask_control_operation,
-    cancel_task, change_knowledge_entry, change_space, change_space_hold, claim_task, create_space,
-    create_step_up, decline_request, delete_knowledge_entry, end_agent_work, list_arrivals,
-    list_feed, list_person_requests, list_waiting_requests, plan_task, read_person_request_by_id,
-    read_space,
+    RemovalConfirmation, RequestApproval, RequestDecline, RequestNotificationRead, RequestWords,
+    SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole,
+    SpaceVisibility, StepUpTarget, StorageOrigin, StoreAsk, StoredReason, TaskCancelCode,
+    TaskCancelReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind,
+    VersionedKnowledgeTarget, WaitingRequestFilters, WriteAsk, WriteOperation, WriteSubject,
+    add_checkpoint, add_pin, agent_join_code, approve_request_in_namespace, ask_approval,
+    ask_control_operation, cancel_task, change_knowledge_entry, change_space, change_space_hold,
+    claim_task, create_space, create_step_up, decline_request, delete_knowledge_entry,
+    end_agent_work, list_arrivals, list_feed, list_person_requests, list_waiting_requests,
+    plan_task, read_person_request_by_id, read_space,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::Message;
@@ -1680,22 +1681,18 @@ async fn expanded_erasure(
     if let Some((state, caller)) = step_up {
         create_approval_step_up(state, caller, &asked.request.details.id).await?;
     }
-    f.state
-        .run_write(async |w| {
-            lorebay_core::erase_knowledge(
-                w,
-                &f.person,
-                SPACE,
-                lorebay_core::EraseKnowledgeInput {
-                    target: Some(target.clone()),
-                    proposal: None,
-                    version: Some(1),
-                    confirm: true,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await?;
+    helpers::confirm_erase_knowledge(
+        &f.state,
+        &f.person,
+        SPACE,
+        lorebay_core::EraseKnowledgeInput {
+            target: Some(target.clone()),
+            proposal: None,
+            version: Some(1),
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Guide".into()),
+        },
+    )
+    .await?;
     Ok((asked, target))
 }

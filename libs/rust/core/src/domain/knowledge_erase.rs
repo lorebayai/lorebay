@@ -5,6 +5,9 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::confirmation::{
+    Confirmation, ConfirmationFacts, ConfirmationOperation, ConfirmationTarget, EraseKnowledgeFacts,
+};
 use super::knowledge::{
     BatchTasks, SpaceWriteLock, lock_knowledge_space, lock_swept_entry, readable_entry,
     resolved_display_name,
@@ -20,8 +23,8 @@ use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::KnowledgeRepository;
 use crate::{
-    CallTarget, Caller, KnowledgeError, KnowledgeTarget, StoredReason, TargetKind, Write,
-    WriteOperation,
+    CallTarget, Caller, KnowledgeError, KnowledgeTarget, RemovalConfirmation, StoredReason,
+    TargetKind, Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -33,7 +36,7 @@ pub struct EraseKnowledgeInput {
     pub target: Option<KnowledgeTarget>,
     #[builder(default = None)]
     pub proposal: Option<String>,
-    pub confirm: bool,
+    pub confirm: RemovalConfirmation,
     pub name: Option<String>,
 }
 
@@ -51,6 +54,8 @@ pub struct EraseKnowledgePreview {
     pub proposals: u64,
     pub comments: u64,
     pub pins: u64,
+    #[builder(default = String::new())]
+    pub confirmation: String,
 }
 
 impl EraseKnowledgePreview {
@@ -252,9 +257,29 @@ pub(super) async fn erase_preview(
     entry: &entry::Model,
     number: Option<i64>,
 ) -> Result<EraseKnowledgePreview, KnowledgeError> {
-    match number {
-        Some(number) => super::knowledge_erase_version::preview_version(tx, entry, number).await,
-        None => entry_preview(tx, entry).await,
+    let mut preview = match number {
+        Some(number) => super::knowledge_erase_version::preview_version(tx, entry, number).await?,
+        None => entry_preview(tx, entry).await?,
+    };
+    let target = match number {
+        Some(version) => ConfirmationTarget::KnowledgeVersion {
+            entry: entry.id,
+            version,
+        },
+        None => ConfirmationTarget::KnowledgeEntry(entry.id),
+    };
+    preview.confirmation = erase_confirmation(target, &preview).encode()?;
+    Ok(preview)
+}
+
+pub(super) fn erase_confirmation(
+    target: ConfirmationTarget,
+    preview: &EraseKnowledgePreview,
+) -> Confirmation {
+    Confirmation {
+        operation: ConfirmationOperation::EraseKnowledge,
+        target,
+        facts: ConfirmationFacts::EraseKnowledge(EraseKnowledgeFacts::capture(preview)),
     }
 }
 
@@ -297,6 +322,7 @@ pub(super) async fn entry_preview(
             .filter(pin::Column::OuterId.is_in(records))
             .count(tx)
             .await?,
+        confirmation: String::new(),
     })
 }
 
@@ -325,12 +351,28 @@ async fn confirm_erase(
     input: &EraseKnowledgeInput,
 ) -> Result<(), KnowledgeError> {
     super::knowledge_erase_version::selected_version(tx, entry, input.version).await?;
-    if !input.confirm {
-        return Err(KnowledgeError::EraseConfirm(
+    match &input.confirm {
+        RemovalConfirmation::Preview => Err(KnowledgeError::EraseConfirm(
             erase_preview(tx, entry, input.version).await?,
-        ));
+        )),
+        RemovalConfirmation::Confirmed(token) => {
+            confirm_name(entry, input.name.as_deref())?;
+            let preview = erase_preview(tx, entry, input.version).await?;
+            let target = match input.version {
+                Some(version) => ConfirmationTarget::KnowledgeVersion {
+                    entry: entry.id,
+                    version,
+                },
+                None => ConfirmationTarget::KnowledgeEntry(entry.id),
+            };
+            let expected = erase_confirmation(target, &preview);
+            if !Confirmation::verify(token, &expected) {
+                return Err(KnowledgeError::PreviewChanged(preview));
+            }
+            Ok(())
+        }
+        RemovalConfirmation::Approved => confirm_name(entry, input.name.as_deref()),
     }
-    confirm_name(entry, input.name.as_deref())
 }
 
 pub(super) async fn erase_entry(

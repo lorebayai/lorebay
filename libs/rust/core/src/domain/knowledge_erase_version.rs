@@ -192,6 +192,7 @@ pub(super) async fn preview_version(
         proposals: open + u64::try_from(matched_ids.len()).map_err(anyhow::Error::from)?,
         comments,
         pins,
+        confirmation: String::new(),
     })
 }
 

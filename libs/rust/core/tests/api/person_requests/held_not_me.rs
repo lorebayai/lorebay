@@ -1,16 +1,17 @@
+use crate::helpers;
 use chrono::{DateTime, Duration, Utc};
 use lorebay_core::{
     ActorChannel, Caller, CancelTaskInput, Event, KnowledgeChanges, KnowledgeTarget, LibraryState,
     NewKnowledgeEntry, NotMeRead, PageOptions, PersonRequest, PersonRequestContent,
-    PersonRequestError, PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestApproval,
-    RequestDecline, SpaceRole, TaskCancelCode, TaskCancelReason, TaskTarget, TaskTitle,
-    VersionedKnowledgeTarget, WaitingRequestFilters, answer_request, approve_person_request,
-    approve_request, cancel_task, change_agent_member_role, count_waiting_requests,
-    create_knowledge_entry, decline_request, delete_knowledge_entry, delete_task,
-    list_agent_waiting_requests, list_arrivals, list_person_requests, list_waiting_requests,
-    not_me_request, read_knowledge_entry, read_not_me_states, read_person_request, read_task_by_id,
-    record_proposal_views_if_needed, reject_person_request, rule_knowledge, submit_person_request,
-    submit_person_requests,
+    PersonRequestError, PersonRequestSource, PersonRequestTarget, RemovalConfirmation,
+    RequestAnswer, RequestApproval, RequestDecline, SpaceRole, TaskCancelCode, TaskCancelReason,
+    TaskTarget, TaskTitle, VersionedKnowledgeTarget, WaitingRequestFilters, answer_request,
+    approve_person_request, approve_request, cancel_task, change_agent_member_role,
+    count_waiting_requests, create_knowledge_entry, decline_request, delete_knowledge_entry,
+    delete_task, list_agent_waiting_requests, list_arrivals, list_person_requests,
+    list_waiting_requests, not_me_request, read_knowledge_entry, read_not_me_states,
+    read_person_request, read_task_by_id, record_proposal_views_if_needed, reject_person_request,
+    rule_knowledge, submit_person_request, submit_person_requests,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
@@ -820,25 +821,20 @@ async fn erased_decline(f: &Fixture) {
         })
         .await
         .unwrap();
-    declined
-        .state
-        .run_write(async |w| {
-            lorebay_core::erase_knowledge(
-                w,
-                &owner,
-                SPACE,
-                lorebay_core::EraseKnowledgeInput {
-                    target: Some(target),
-                    proposal: None,
-                    version: Some(1),
-                    confirm: true,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    helpers::confirm_erase_knowledge(
+        &declined.state,
+        &owner,
+        SPACE,
+        lorebay_core::EraseKnowledgeInput {
+            target: Some(target),
+            proposal: None,
+            version: Some(1),
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Guide".into()),
+        },
+    )
+    .await
+    .unwrap();
     questions::backdate(f, &declined.id).await.unwrap();
     let kept = read(&declined.state, &declined.web, &declined.id).await;
     assert_eq!(statuses(&kept), ["rejected"]);
@@ -871,12 +867,10 @@ async fn post_erase_decline_not_me(f: &Fixture, relayed: &Relayed, owner: &Calle
         target: Some(target),
         proposal: None,
         version: Some(3),
-        confirm: true,
+        confirm: RemovalConfirmation::Preview,
         name: Some("Guide".into()),
     };
-    second
-        .state
-        .run_write(async |w| lorebay_core::erase_knowledge(w, owner, SPACE, erase_v3).await)
+    helpers::confirm_erase_knowledge(&second.state, owner, SPACE, erase_v3)
         .await
         .unwrap();
     assert_eq!(not_me_state(f, &second.id, second.decision).await, None);

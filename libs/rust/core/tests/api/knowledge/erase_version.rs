@@ -4,7 +4,7 @@ use lorebay_core::{
     KnowledgeInputError, KnowledgeProposalFilters, KnowledgeTarget, LibraryState,
     NewKnowledgeEntry, NotMeKnowledgeInput, PersonRequestContent, PersonRequestRevision,
     PersonRequestSource, PersonRequestStatus, ProposalRevisionsTarget, REQUEST_WITHDRAWN,
-    RequestWords, SpaceRole, VersionedKnowledgeTarget, approve_person_request,
+    RemovalConfirmation, RequestWords, SpaceRole, VersionedKnowledgeTarget, approve_person_request,
     ask_control_operation, delete_knowledge_entry, deliver_ordinary_arrivals, erase_knowledge,
     knowledge_version_kept, list_arrivals, list_comments, list_knowledge_proposals,
     list_knowledge_rules, list_knowledge_versions, list_request_revisions, not_me_knowledge,
@@ -15,7 +15,8 @@ use lorebay_core::{
 use super::files::attach;
 use super::{change, create, target};
 use crate::helpers::{
-    Fixture, SPACE, add_test_comment, browser, page, wait_for_events, with_postgres, with_sqlite,
+    Fixture, SPACE, add_test_comment, browser, confirm_erase_knowledge, page, wait_for_events,
+    with_postgres, with_sqlite,
 };
 use crate::person_requests::control_changes::{approve, step_up_state};
 use crate::person_requests::relays::relay_state;
@@ -340,7 +341,7 @@ async fn erases_only(f: &Fixture, removed: bool) {
                     target: Some(target().unwrap()),
                     proposal: None,
                     version: Some(1),
-                    confirm: false,
+                    confirm: RemovalConfirmation::Preview,
                     name: None,
                 },
             )
@@ -541,23 +542,19 @@ async fn seed(f: &Fixture) {
 }
 
 async fn erase(f: &Fixture, version: i64) -> Result<EraseKnowledgeResult, KnowledgeError> {
-    f.state
-        .run_write(async |w| {
-            erase_knowledge(
-                w,
-                &f.person,
-                SPACE,
-                EraseKnowledgeInput {
-                    target: Some(target().unwrap()),
-                    proposal: None,
-                    version: Some(version),
-                    confirm: true,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await
+    confirm_erase_knowledge(
+        &f.state,
+        &f.person,
+        SPACE,
+        EraseKnowledgeInput {
+            target: Some(target().unwrap()),
+            proposal: None,
+            version: Some(version),
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Guide".into()),
+        },
+    )
+    .await
 }
 
 async fn set_rule(f: &Fixture, caller: &Caller, key: &str, version: i64, rule: bool) {
@@ -736,7 +733,7 @@ async fn preview_version_erasure(f: &Fixture, version: i64) -> lorebay_core::Era
                     target: Some(target().unwrap()),
                     proposal: None,
                     version: Some(version),
-                    confirm: false,
+                    confirm: RemovalConfirmation::Preview,
                     name: None,
                 },
             )
@@ -942,24 +939,20 @@ async fn erases_taken_back_version(f: &Fixture) {
     let request_id = submit_approve_and_take_back(&state, f, (&proposer, &relay_agent)).await;
     assert_reopened_erase_preview(&state, f).await;
     list_arrivals(&state, &proposer, None).await.unwrap();
-    state
-        .run_write(async |w| {
-            erase_knowledge(
-                w,
-                &f.person,
-                SPACE,
-                EraseKnowledgeInput {
-                    target: Some(target().unwrap()),
-                    proposal: None,
-                    version: Some(2),
-                    confirm: true,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    confirm_erase_knowledge(
+        &state,
+        &f.person,
+        SPACE,
+        EraseKnowledgeInput {
+            target: Some(target().unwrap()),
+            proposal: None,
+            version: Some(2),
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Guide".into()),
+        },
+    )
+    .await
+    .unwrap();
     assert_reopened_erased(&state, f, &proposer, &request_id).await;
 }
 
@@ -1032,7 +1025,7 @@ async fn assert_reopened_erase_preview(state: &LibraryState, f: &Fixture) {
                     target: Some(target().unwrap()),
                     proposal: None,
                     version: Some(2),
-                    confirm: false,
+                    confirm: RemovalConfirmation::Preview,
                     name: None,
                 },
             )

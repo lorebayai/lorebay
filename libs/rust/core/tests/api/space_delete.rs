@@ -15,16 +15,17 @@ use lorebay_core::{
     NewGoalUpdate, NewKnowledgeEntry, NewLinkCapture, NewPlanItem, NewPlanMilestone,
     NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, NewSpace, NewTask,
     PersonDetails, PersonRequestContent, PersonRequestRevision, PersonRequestSource, PursuitTarget,
-    RecordedPlanRevision, RequestAnswer, SPACE_DELETED, Space, SpaceAccessError, SpaceChanges,
-    SpaceError, SpaceHoldScope, SpaceRole, TaskAccessError, TaskEnding, TaskError, TaskFinishInput,
-    TaskResultDraft, TaskResultInput, TaskTarget, TenantKind, add_finding, add_goal_update,
-    add_person, add_round, add_space_member, answer_request, ask_question, change_goal,
-    change_space, change_space_template, claim_task, create_knowledge_entry, create_space_as_owner,
-    create_task, decide_agent_join, delete_space, drop_goal, finish_task, get_personal_context,
-    join_goal, link_agent_file, list_namespace_tasks, load_agent_list_facts,
-    mark_knowledge_up_to_date, parse_link_status_at, plan_task, pursue_goal, read_agent_admissions,
-    read_person_request, read_plan_revision, read_space, read_space_link, read_task, remove_agent,
-    revise_person_request, revise_plan, set_goal, start_agent_file_store, submit_person_request,
+    RecordedPlanRevision, RemovalConfirmation, RequestAnswer, SPACE_DELETED, Space,
+    SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceRole, TaskAccessError,
+    TaskEnding, TaskError, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget,
+    TenantKind, add_finding, add_goal_update, add_person, add_round, add_space_member,
+    answer_request, ask_question, change_goal, change_space, change_space_template, claim_task,
+    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, delete_space,
+    finish_task, get_personal_context, join_goal, link_agent_file, list_namespace_tasks,
+    load_agent_list_facts, mark_knowledge_up_to_date, parse_link_status_at, plan_task, pursue_goal,
+    read_agent_admissions, read_person_request, read_plan_revision, read_space, read_space_link,
+    read_task, remove_agent, revise_person_request, revise_plan, set_goal, start_agent_file_store,
+    submit_person_request,
 };
 use lorebay_core::{
     FILE_BYTES_FREED, FileSettings, applied_position, change_index_consumer, file_purge_functions,
@@ -816,11 +817,10 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
         .unwrap();
     let drop = GoalDrop {
         reason: "Superseded before deletion".into(),
-        confirm: true,
+        confirm: RemovalConfirmation::Preview,
         revision: None,
     };
-    f.state
-        .run_write(async |write| drop_goal(write, &f.person, SPACE, "G-1", drop).await)
+    helpers::confirm_drop_goal(&f.state, &f.person, SPACE, "G-1", drop)
         .await
         .unwrap();
 }

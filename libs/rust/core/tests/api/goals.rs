@@ -35,16 +35,16 @@ use lorebay_core::{
     NewGoalCheck, NewGoalGate, NewGoalTarget, NotificationObjectKind, NotificationReadCandidate,
     NotificationReadDecision, PageOptions, RemovalConfirmation, SpaceMemberError, SpaceRole,
     accept_goal, add_finding, add_space_member, change_goal, change_space_member_role_in,
-    decline_goal, drop_goal, find_link, get_goal, inbox_scope, list_goals, list_namespace_goals,
-    offer_goal, read_browser_link, read_inbox_record, read_notifications_in, read_space_member,
-    remove_person, remove_space_member_in, resolve_short_link, set_goal,
+    decline_goal, find_link, get_goal, inbox_scope, list_goals, list_namespace_goals, offer_goal,
+    read_browser_link, read_inbox_record, read_notifications_in, read_space_member, remove_person,
+    remove_space_member_in, resolve_short_link, set_goal,
 };
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 
 use super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, new_space, org_member, page, uid,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, confirm_drop_goal, new_space,
+    org_member, page, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 use crate::request_reads::RequestReadExt;
@@ -663,15 +663,12 @@ async fn assert_lead_removal_goal_refusals(f: &Fixture, lead: &Caller, priya: &C
     let ana = member(f, "ana-refused", SpaceRole::Admin).await;
     let dropped = set(f, &ana, SPACE, input()).await.unwrap();
     let offered = set(f, &ana, SPACE, input()).await.unwrap();
-    f.state
-        .run_write(async |w| {
-            let input = GoalDrop {
-                reason: "Done".into(),
-                confirm: true,
-                revision: None,
-            };
-            drop_goal(w, &ana, SPACE, &dropped.key, input).await
-        })
+    let input = GoalDrop {
+        reason: "Done".into(),
+        confirm: RemovalConfirmation::Preview,
+        revision: None,
+    };
+    confirm_drop_goal(&f.state, &ana, SPACE, &dropped.key, input)
         .await
         .unwrap();
     f.state
@@ -1053,15 +1050,12 @@ async fn assert_viewer_offer_refusals(
     (lead, ana, priya): (&Caller, &Caller, &Caller),
     (dropped_key, offered_key): (&str, &str),
 ) {
-    f.state
-        .run_write(async |w| {
-            let input = GoalDrop {
-                reason: "Done".into(),
-                confirm: true,
-                revision: None,
-            };
-            drop_goal(w, ana, SPACE, dropped_key, input).await
-        })
+    let input = GoalDrop {
+        reason: "Done".into(),
+        confirm: RemovalConfirmation::Preview,
+        revision: None,
+    };
+    confirm_drop_goal(&f.state, ana, SPACE, dropped_key, input)
         .await
         .unwrap();
     f.state

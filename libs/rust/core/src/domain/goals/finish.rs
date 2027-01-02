@@ -29,6 +29,9 @@ use super::words::{
 };
 use super::{DropEffects, GoalDrop, GoalError, GoalWrite};
 use crate::StoredReason;
+use crate::domain::confirmation::{
+    Confirmation, ConfirmationFacts, ConfirmationOperation, ConfirmationTarget, DropGoalFacts,
+};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
 use crate::domain::space_access::SpaceAccessError;
@@ -40,7 +43,7 @@ use crate::domain::task_state::{TaskState, change_state, record_goal_states};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
 use crate::repository::{GoalRepository, PersonRequestRepository, TaskRepository};
-use crate::{Caller, TASK_CANCELED, Write, WriteOperation, messages};
+use crate::{Caller, RemovalConfirmation, TASK_CANCELED, Write, WriteOperation, messages};
 
 /// Whether ending preview lines join into one sentence or stand on their own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,6 +57,7 @@ pub(super) enum PreviewCase {
 pub(super) struct LockedGoal {
     pub(super) goal: space_goal::Model,
     pub(super) goals: BTreeSet<Uuid>,
+    pub(super) open_tasks: Vec<space_task::Model>,
 }
 
 impl LockedGoal {
@@ -110,35 +114,115 @@ pub async fn drop_goal(
     let row = &locked.goal;
     require_state(write, row).await?;
     require_goal_revision(row, input.revision)?;
-    if !input.confirm {
-        lock_tasks_and_requests(write, &locked, TaskScope::None, None).await?;
-        let pursuer = pursuer_name(write, caller, row.id).await?;
-        let open = preview_open_with_descendants(write.transaction(), row.id).await?;
-        let (preview, effects) = drop_preview_lines(write, row, pursuer.as_ref(), &open).await?;
-        return Err(GoalError::DropPreview {
-            goal: goal_key(row),
-            preview,
-            effects,
-        });
+    match input.confirm {
+        RemovalConfirmation::Preview => {
+            lock_tasks_and_requests(write, &locked, TaskScope::None, None).await?;
+            let (preview, effects, confirmation, _) =
+                drop_preview_and_token(write, caller, row, &locked.open_tasks).await?;
+            Err(GoalError::DropPreview {
+                goal: goal_key(row),
+                preview,
+                effects: Box::new(effects),
+                confirmation,
+            })
+        }
+        RemovalConfirmation::Confirmed(token) => {
+            clean_drop_reason(write, &mut input.reason)?;
+            let (preview, effects, confirmation, expected) =
+                drop_preview_and_token(write, caller, row, &locked.open_tasks).await?;
+            if !Confirmation::verify(&token, &expected) {
+                return Err(GoalError::DropPreviewChanged {
+                    goal: goal_key(row),
+                    preview,
+                    effects: Box::new(effects),
+                    confirmation,
+                });
+            }
+            let row = locked.goal;
+            let open = locked.open_tasks;
+            finish_drop_goal(write, caller, &authorized, &row, (input.reason, open)).await
+        }
+        RemovalConfirmation::Approved => {
+            clean_drop_reason(write, &mut input.reason)?;
+            let row = locked.goal;
+            let open = locked.open_tasks;
+            finish_drop_goal(write, caller, &authorized, &row, (input.reason, open)).await
+        }
     }
+}
+
+fn clean_drop_reason(write: &Write<'_>, reason: &mut String) -> Result<(), GoalError> {
     clean_line(
-        &mut input.reason,
+        reason,
         "reason",
         write.state().settings().core.texts.reason,
         message!(messages, "core-validation-failed-goal-reason-line"),
     )?;
-    let open = lock_open_with_descendants(write, row.id, &[], &locked.goals).await?;
-    let ending = Ending::Dropped(input.reason);
+    Ok(())
+}
+
+async fn finish_drop_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    authorized: &AuthorizedSpace,
+    row: &space_goal::Model,
+    (reason, open): (String, Vec<space_task::Model>),
+) -> Result<GoalWrite, GoalError> {
+    let ending = Ending::Dropped(reason);
     let updated = end_goal(write, caller, row, (ending, open)).await?;
-    let actor = (caller, &authorized);
+    let actor = (caller, authorized);
     confirmation::sync(write, actor, &updated, Touched::Nothing).await?;
     render(
         (write.transaction(), write.state(), caller),
         updated,
-        &authorized,
+        authorized,
         None,
     )
     .await
+}
+
+async fn drop_preview_and_token(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    open: &[space_task::Model],
+) -> Result<(Vec<Message>, DropEffects, String, Confirmation), GoalError> {
+    let pursuer = pursuer_name(write, caller, row.id).await?;
+    let (preview, effects) = drop_preview_lines(write, row, pursuer.as_ref(), open).await?;
+    let expected = drop_goal_confirmation(row, pursuer.as_ref(), open, effects.withdrawn_requests)?;
+    let confirmation = expected.encode()?;
+    Ok((preview, effects, confirmation, expected))
+}
+
+fn drop_goal_confirmation(
+    row: &space_goal::Model,
+    pursuer: Option<&(String, space_goal_pursuit::Model)>,
+    open: &[space_task::Model],
+    withdrawn_requests: usize,
+) -> anyhow::Result<Confirmation> {
+    let mut planned_canceled = 0_u64;
+    let mut told_tasks = BTreeSet::new();
+    for task in open {
+        if task.state == "planned" {
+            planned_canceled += 1;
+        } else {
+            told_tasks.insert(task.id);
+        }
+    }
+    let released_agents = pursuer
+        .iter()
+        .map(|(_, pursuit)| pursuit.agent_id)
+        .collect::<BTreeSet<_>>();
+    Ok(Confirmation {
+        operation: ConfirmationOperation::DropGoal,
+        target: ConfirmationTarget::Goal(row.id),
+        facts: ConfirmationFacts::DropGoal(DropGoalFacts {
+            planned_canceled,
+            withdrawn_requests: u64::try_from(withdrawn_requests)?,
+            released_agents,
+            told_tasks,
+        }),
+    })
 }
 
 async fn drop_preview_lines(
@@ -412,6 +496,21 @@ async fn ending_reason(
     ))
 }
 
+fn affected_open_tasks(
+    goal_id: Uuid,
+    tasks: Vec<space_task::Model>,
+    (planned_desc, held_desc): (&BTreeSet<Uuid>, &BTreeSet<Uuid>),
+) -> Vec<space_task::Model> {
+    tasks
+        .into_iter()
+        .filter(|task| {
+            task.goal_id == Some(goal_id)
+                || planned_desc.contains(&task.id)
+                || held_desc.contains(&task.id)
+        })
+        .collect()
+}
+
 /// Computes the deduplicated open tasks a goal ending cancels or notifies, matching execution.
 pub(super) async fn preview_open_with_descendants(
     tx: &DatabaseTransaction,
@@ -433,21 +532,19 @@ pub(super) async fn preview_open_with_descendants(
         return Ok(direct);
     }
     let desc_rows = repo.by_ids(&desc_ids).await?;
-    let (planned_desc, held_desc) = cascade_walk(&planned_roots, &desc_rows);
     let mut out = direct;
     let seen: BTreeSet<Uuid> = out.iter().map(|task| task.id).collect();
-    for row in desc_rows {
-        if (planned_desc.contains(&row.id) || held_desc.contains(&row.id))
-            && !seen.contains(&row.id)
-        {
-            out.push(row);
-        }
-    }
-    Ok(out)
+    out.extend(desc_rows.into_iter().filter(|row| !seen.contains(&row.id)));
+    let (planned_desc, held_desc) = cascade_walk(&planned_roots, &out);
+    Ok(affected_open_tasks(
+        goal_id,
+        out,
+        (&planned_desc, &held_desc),
+    ))
 }
 
 /// Locks open tasks under `goal_id`, open descendants of its Planned tasks, and `also` in ID order.
-/// Returns only the goal tasks and descendants; `also` adds locks without widening that set.
+/// Returns only the affected goal tasks and reachable descendants; `also` adds locks without widening that set.
 /// Call only while holding `goal_id`'s `NO KEY UPDATE` lock so filing cannot change the set.
 pub(super) async fn lock_open_with_descendants(
     write: &Write<'_>,
@@ -492,17 +589,21 @@ pub(super) async fn lock_open_with_descendants(
         .filter(|task| task.goal_id == Some(goal_id) && task.state == "planned")
         .cloned()
         .collect();
-    let (planned_desc, _) = cascade_walk(&direct_planned, &open);
+    let (planned_desc, held_desc) = cascade_walk(&direct_planned, &open);
     let parents: Vec<Uuid> = direct_planned
         .iter()
         .map(|task| task.id)
-        .chain(planned_desc)
+        .chain(planned_desc.iter().copied())
         .collect();
     if has_unlocked_open_children(tx, &parents, &locked_ids).await? {
         write.mark_stale_plan();
         return Err(SpaceAccessError::StalePlan.into());
     }
-    Ok(open)
+    Ok(affected_open_tasks(
+        goal_id,
+        open,
+        (&planned_desc, &held_desc),
+    ))
 }
 
 async fn cancel_and_notify_open_tasks(
@@ -806,11 +907,14 @@ async fn lock_goal_scope(
         write.mark_stale_plan();
         return Err(SpaceAccessError::StalePlan.into());
     }
-    if with_descendants {
-        lock_open_with_descendants(write, goal.id, &also, &locked_goals).await?;
-    }
+    let open_tasks = if with_descendants {
+        lock_open_with_descendants(write, goal.id, &also, &locked_goals).await?
+    } else {
+        Vec::new()
+    };
     Ok(LockedGoal {
         goal,
         goals: locked_goals,
+        open_tasks,
     })
 }

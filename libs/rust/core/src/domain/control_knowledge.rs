@@ -371,7 +371,7 @@ impl ControlOperation for EraseKnowledge {
                         .transpose()
                         .map_err(KnowledgeError::from)?,
                     proposal: args.proposal,
-                    confirm: true,
+                    confirm: crate::RemovalConfirmation::Approved,
                     name: Some(name),
                 },
             )
