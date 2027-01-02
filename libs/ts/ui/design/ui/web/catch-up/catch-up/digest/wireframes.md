@@ -4,22 +4,28 @@ The Digest screen's text wireframes, one state per heading. [Catch-up screens](.
 
 In HTML, Lorebay's linked lockup sits above the content, drawn below as
 `[Lorebay]`, and the preheader is hidden. Every digest opens with the
-organization's name (or `For you` in a Personal namespace) and its date or
-date range, one large line (`72px` serif numeral with `32px` words, or `36px`
-serif heading), and one 52px filled teal button right below so it sits above
-the fold on a phone. Rows have no `Blocking` chip, no wait aside, and no
-bracketed count in section headings.
+organization's name (or `For you` in a Personal namespace) and its full date
+or range (`Friday, December 4`, `Your goals, November 30 to December 6`), one
+large line (`72px` serif numeral with `32px` words, or `36px` serif heading),
+and one 52px filled teal button right below so it sits above the fold on a
+phone. Rows have no top rule above the first row, no `Blocking` chip, no wait
+aside, no keys or version numbers, and no bracketed count in section headings.
 
 The plain-text part gives the same content in the same order, with each full
 URL after its row or button label, as [Email](../../../../../DESIGN.md#email)
-sets. Category footer links (`Email settings`, `Unsubscribe`) remain at the
-foot of every digest email.
+sets. Digest emails end with a single schedule line (`Every morning at ...`
+before noon, `Every day at ...` otherwise, or `Every Monday at ...`, dropping
+`, if something is new.` when quiet days are sent) above `Email settings` and
+`Unsubscribe`.
 
 ## The digest
 
 A daily email when requests wait. Shows up to 3 waiting requests (configurable
-via `emails.advanced.daily_requests`), then `<M> more in your Inbox` when more
-wait, a hairline, and one line of linked counts omitting any part that is `0`.
+via `emails.advanced.daily_requests`), with underlined title on the left and
+muted asker on the right (top-aligned, at most a third of the width), a rule
+between rows, a rule above `<M> more in your Inbox` when more wait, a rule,
+and one line of unbroken linked counts separated by 16px space (no dots),
+omitting any part that is `0`.
 
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
@@ -28,29 +34,23 @@ wait, a hairline, and one line of linked counts omitting any part that is `0`.
 │                                                                                    │
 │ [Lorebay]                                                                          │
 │ Acme                                                                               │
-│ Dec 4                                                                              │
+│ Friday, December 4                                                                 │
 │                                                                                    │
 │ 6 waiting on you                                                                   │
 │ [ Answer now ]                                                                     │
 │                                                                                    │
+│ "Publish the release notes?"                                                Harbor │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ "Publish the release notes?"                                                       │
-│ Harbor                                                                             │
+│ Approve October vendor payment                                              Ledger │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Approve October vendor payment                                                     │
-│ Ledger                                                                             │
+│ "Merge the two refund guides?"                                               Quill │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ "Merge the two refund guides?"                                                     │
-│ Quill                                                                              │
-│                                                                                    │
 │ 3 more in your Inbox                                                               │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ 4 results to see · 1 task failed · 2 goals changed                                 │
+│ 4 results to see   1 task failed   2 goals changed                                 │
 │                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 AM Berlin time when something is new.                           │
-│ You're receiving this email because Summary email is on for your Lorebay account.  │
-│ Email settings · Unsubscribe                                                       │
+│ Every morning at 8:00 AM Berlin time, if something is new.                         │
+│ Email settings   Unsubscribe                                                       │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -66,29 +66,23 @@ to the Inbox. Non-zero news counts share one line below the rule.
 │                                                                                    │
 │ [Lorebay]                                                                          │
 │ Acme                                                                               │
-│ Dec 4                                                                              │
+│ Friday, December 4                                                                 │
 │                                                                                    │
 │ 8 waiting on you                                                                   │
 │ [ Answer now ]                                                                     │
 │                                                                                    │
+│ "Publish the release notes?"                                                Harbor │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ "Publish the release notes?"                                                       │
-│ Harbor                                                                             │
+│ Approve October vendor payment                                              Ledger │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Approve October vendor payment                                                     │
-│ Ledger                                                                             │
+│ "Merge the two refund guides?"                                               Quill │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ "Merge the two refund guides?"                                                     │
-│ Quill                                                                              │
-│                                                                                    │
 │ 5 more in your Inbox                                                               │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ 4 results to see · 1 task failed · 2 goals changed                                 │
+│ 4 results to see   1 task failed   2 goals changed                                 │
 │                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 AM Berlin time when something is new.                           │
-│ You're receiving this email because Summary email is on for your Lorebay account.  │
-│ Email settings · Unsubscribe                                                       │
+│ Every morning at 8:00 AM Berlin time, if something is new.                         │
+│ Email settings   Unsubscribe                                                       │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -96,34 +90,29 @@ to the Inbox. Non-zero news counts share one line below the rule.
 
 When nothing waits and news exists, the large line leads with the first
 non-zero count (results, failed tasks, changed goals, or other updates), the
-button opens the Inbox All view, result rows list name and maker, and a note
-says nothing is waiting on you.
+button opens the Inbox All view, result rows list title left and maker right,
+and `Nothing is waiting on you.` sits at the foot of the card.
 
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme: 4 new results, nothing waiting on you · Dec 4                       │
+│ Subject: Acme: 4 new results, nothing waiting on you · Saturday, December 5        │
 │                                                                                    │
 │ [Lorebay]                                                                          │
 │ Acme                                                                               │
-│ Dec 4                                                                              │
+│ Saturday, December 5                                                               │
 │                                                                                    │
 │ 4 new results                                                                      │
 │ [ See them ]                                                                       │
 │                                                                                    │
+│ Release notes draft                                                         Harbor │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Release notes draft                                                                │
-│ Harbor                                                                             │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ Refund policy cleanup                                                              │
-│ Quill                                                                              │
+│ Refund policy cleanup                                                        Quill │
 │                                                                                    │
 │ Nothing is waiting on you.                                                         │
 │                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 AM Berlin time when something is new.                           │
-│ You're receiving this email because Summary email is on for your Lorebay account.  │
-│ Email settings · Unsubscribe                                                       │
+│ Every morning at 8:00 AM Berlin time, if something is new.                         │
+│ Email settings   Unsubscribe                                                       │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -135,61 +124,58 @@ since last Monday".
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme: nothing new · Dec 4                                                 │
+│ Subject: Acme: nothing new · Friday, December 4                                    │
 │                                                                                    │
 │ [Lorebay]                                                                          │
 │ Acme                                                                               │
-│ Dec 4                                                                              │
+│ Friday, December 4                                                                 │
 │                                                                                    │
 │ Nothing new since yesterday                                                        │
 │                                                                                    │
 │ [ Open Acme ]                                                                      │
 │                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 AM Berlin time.                                                 │
-│ You're receiving this email because Summary email is on for your Lorebay account.  │
-│ Email settings · Unsubscribe                                                       │
+│ Every morning at 8:00 AM Berlin time.                                              │
+│ Email settings   Unsubscribe                                                       │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## The weekly digest
 
-One email per organization starting with changed goals off-track first. When no
-changed goal is off track, the large line says `All changed goals on track`
-(when every changed goal is on track) or `No changed goals off track` (when any
-changed goal is at risk, blocked, missing an update, or proposed), and the
-button reads `See your goals`. With zero changed goals, the weekly email falls
-back to the daily waiting or clear hero.
+One email per organization starting with changed goals off-track first, with
+no goal keys. The date line reads `Your goals, November 30 to December 6`
+(ending the day before the email is sent). The large line states what the
+listed goals show (`1 goal off track`, `1 goal at risk`, `3 goals on track`,
+or `3 goals changed` — never `all` or `no goals off track`), and the button
+reads `See what's wrong` or `See your goals`. Off-track goals open with bold
+red `Off track.`; other states use muted ink. Below sit `Waiting on you`,
+Inbox-only news counts (no dots), and unheaded outside-goal/overflow rows per
+space. With zero changed goals, the weekly email falls back to the daily hero.
 
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme: 1 goal off track, 2 on track · Dec 11                               │
+│ Subject: Acme: 1 goal is off track, 2 are on track                                 │
 │                                                                                    │
 │ [Lorebay]                                                                          │
 │ Acme                                                                               │
-│ Changed goals · Dec 4–Dec 11                                                       │
+│ Your goals, November 30 to December 6                                              │
 │                                                                                    │
 │ 1 goal off track                                                                   │
 │ [ See what's wrong ]                                                               │
 │                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ G-3 Vendor payments                                                  1 of 4 checks │
+│ Vendor payments                                                      1 of 4 checks │
 │ ████████░░░░░░░░░░░░░░░░░░░░░░░░                                                   │
-│ No goal update yet. The rules say this goal is Off track.                          │
+│ Off track. No goal update yet.                                                     │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ G-13 Month-end close                                                 3 of 3 checks │
+│ Month-end close                                                      3 of 3 checks │
 │ ████████████████████████████████                                                   │
-│ "Close complete" — Harbor, On track.                                               │
+│ On track. "Close complete", Harbor.                                                │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
 │ Waiting on you                                                                     │
-│ Approve October vendor payment                                                     │
-│ Ledger                                                                             │
+│ Approve October vendor payment                                              Ledger │
 │                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent each Monday at 8:00 AM Berlin time when something is new.                     │
-│ You're receiving this email because Summary email is on for your Lorebay account.  │
-│ Email settings · Unsubscribe                                                       │
+│ Every Monday at 8:00 AM Berlin time, if something is new.                          │
+│ Email settings   Unsubscribe                                                       │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
