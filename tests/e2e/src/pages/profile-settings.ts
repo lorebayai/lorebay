@@ -25,4 +25,59 @@ export class ProfileSettingsPage {
     await this.page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(field).toHaveCount(0);
   }
+
+  async changeEmail(
+    email: string,
+    submitFreshSignIn: () => Promise<void>,
+  ): Promise<void> {
+    await this.page
+      .getByRole("button", { name: "Edit email", exact: true })
+      .click();
+    const dialog = this.page.getByRole("dialog");
+    const field = dialog.getByLabel("New email", { exact: true });
+    await field.fill(email);
+    await dialog.getByRole("button", { name: /^Send links?$/u }).click();
+    const pendingHint = this.page
+      .locator('[data-slot="settings-row-group"]')
+      .getByText(email);
+    const freshSignIn = this.page.getByRole("button", {
+      name: "Sign in",
+      exact: true,
+    });
+    await expect(pendingHint.or(freshSignIn).first()).toBeVisible();
+    if (/\/sign-in/u.test(this.page.url())) {
+      await submitFreshSignIn();
+      await this.page.waitForURL(/\/settings\/profile/u);
+      await expect(
+        this.page.getByRole("heading", { name: "Profile", exact: true }),
+      ).toBeVisible();
+    }
+    await expect(field).toHaveCount(0);
+    await expect(pendingHint).toBeVisible();
+  }
+
+  async readEmail(): Promise<string | undefined> {
+    const details = this.page.getByRole("region", {
+      name: "Profile details",
+      exact: true,
+    });
+    const emailRow = details
+      .locator('[data-slot="settings-row-group"]')
+      .filter({ has: this.page.getByText("Email", { exact: true }) });
+    if ((await emailRow.count()) === 0) return undefined;
+    const text = (await emailRow.locator("bdi").first().textContent())?.trim();
+    return text || undefined;
+  }
+
+  async expectDetails(details: {
+    readonly username: string;
+    readonly email: string;
+  }): Promise<void> {
+    await expect(
+      this.page.getByText(details.email, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      this.page.getByText(new RegExp(`/${details.username}$`, "u")),
+    ).toBeVisible();
+  }
 }

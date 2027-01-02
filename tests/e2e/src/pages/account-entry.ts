@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { at, isSignInFor, sameAddress } from "../address";
+import { expectDocumentPost } from "../flows";
 
 // Next's route announcer is an alert too, and can be empty.
 function accountAlert(page: Page): Locator {
@@ -65,6 +66,86 @@ export class SignUpPage {
     ).toBeVisible();
   }
 
+  /** Expects the sign-up page to omit email sign-up while keeping any offered provider buttons. */
+  async expectEmailFormUnavailable(expectProviders: boolean): Promise<void> {
+    await expect(
+      this.page.getByRole("heading", {
+        name: "Create your account",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(this.createAccount()).toHaveCount(0);
+    await expect(this.page.getByLabel("Email", { exact: true })).toHaveCount(0);
+    if (expectProviders) {
+      await expect(
+        this.page.getByRole("button", { name: /^Continue with /u }).first(),
+      ).toBeVisible();
+    }
+  }
+
+  async submitSignUp(
+    details: {
+      readonly hosted: boolean;
+      readonly email: string;
+      readonly name?: string;
+      readonly password?: string;
+      readonly username?: string;
+      readonly timeZone?: string;
+    },
+    documentPost = false,
+  ): Promise<void> {
+    await this.page.getByLabel("Email", { exact: true }).fill(details.email);
+    if (!details.hosted) {
+      await this.page
+        .getByLabel("Name", { exact: true })
+        .fill(details.name ?? "Elena Ortiz");
+      await this.page
+        .getByLabel("Password", { exact: true })
+        .fill(details.password ?? "");
+      await this.page
+        .getByLabel("Username", { exact: true })
+        .fill(details.username ?? "");
+      const zone = this.page.getByLabel("Time zone", { exact: true });
+      if (await zone.isVisible()) {
+        await zone.fill(details.timeZone ?? "UTC");
+      }
+    }
+    const submit = () => this.createAccount().click();
+    if (documentPost) await expectDocumentPost(this.page, submit);
+    else await submit();
+  }
+
+  async expectReceipt(email: string): Promise<string> {
+    const heading = this.page.getByRole("heading", {
+      name: "Check your email",
+      exact: true,
+    });
+    const sentTo = this.page.getByText(`We sent a link to ${email}.`, {
+      exact: true,
+    });
+    const openAny = this.page.getByText("Open it on any device.", {
+      exact: true,
+    });
+    await expect(heading).toBeVisible();
+    await expect(sentTo).toBeVisible();
+    await expect(openAny).toBeVisible();
+    return [
+      await heading.innerText(),
+      await sentTo.innerText(),
+      await openAny.innerText(),
+    ].join("\n");
+  }
+
+  async expectRefused(): Promise<void> {
+    await expect(accountAlert(this.page)).toBeVisible();
+    await expect(
+      this.page.getByRole("heading", {
+        name: "Check your email",
+        exact: true,
+      }),
+    ).toHaveCount(0);
+  }
+
   private createAccount() {
     return this.page.getByRole("button", {
       name: "Create account",
@@ -113,11 +194,26 @@ export class ForgotPasswordPage {
     await this.page.goto(at(this.web, "forgot-password").href);
   }
 
-  async request(email: string): Promise<void> {
+  async request(email: string, documentPost = false): Promise<void> {
     await this.page.getByLabel("Email", { exact: true }).fill(email);
-    await this.page
-      .getByRole("button", { name: "Send the link", exact: true })
-      .click();
+    const submit = () =>
+      this.page
+        .getByRole("button", { name: "Send the link", exact: true })
+        .click();
+    if (documentPost) await expectDocumentPost(this.page, submit);
+    else await submit();
+  }
+
+  async resend(documentPost = false): Promise<void> {
+    const submit = () =>
+      this.page
+        .getByRole("button", { name: "Send it again", exact: true })
+        .click();
+    if (documentPost) await expectDocumentPost(this.page, submit);
+    else await submit();
+    await expect(
+      this.page.getByText("Sent again", { exact: true }),
+    ).toBeVisible();
   }
 
   async expectReceipt(): Promise<void> {
@@ -154,9 +250,14 @@ export class EmailLinkPage {
     await this.page.goto(at(this.web, `auth/confirm?${query}`).href);
   }
 
+  /** Expects one Confirm action without requiring scripts to strip the code from the address bar. */
+  async expectConfirmVisible(): Promise<void> {
+    await expect(this.confirmButton()).toBeVisible();
+  }
+
   /** Expects one Confirm action, with the code gone from the address bar. */
   async expectConfirm(): Promise<void> {
-    await expect(this.confirmButton()).toBeVisible();
+    await this.expectConfirmVisible();
     await expect(this.page).not.toHaveURL(/[?&]code=/);
   }
 
@@ -166,12 +267,46 @@ export class EmailLinkPage {
     await this.page.getByLabel("Password", { exact: true }).fill(password);
   }
 
-  async confirm(): Promise<void> {
-    await this.confirmButton().click();
+  async confirm(documentPost = false): Promise<void> {
+    const submit = () => this.confirmButton().click();
+    if (documentPost) await expectDocumentPost(this.page, submit);
+    else await submit();
   }
 
   async expectExpired(): Promise<void> {
     await expect(this.expired()).toBeVisible();
+  }
+
+  /** Expects the ended-link page copy and optionally follows Send a new link to `newLinkPath`. */
+  async expectEnded(newLinkPath?: string): Promise<void> {
+    await this.expectExpired();
+    await expect(
+      this.page.getByText("It works once, for a short time.", { exact: true }),
+    ).toBeVisible();
+    const sendNew = this.page.getByRole("link", {
+      name: "Send a new link",
+      exact: true,
+    });
+    await expect(sendNew).toBeVisible();
+    if (newLinkPath !== undefined) {
+      await sendNew.click();
+      await this.page.waitForURL((url) =>
+        sameAddress(url, at(this.web, newLinkPath)),
+      );
+    }
+  }
+
+  /** Waits for an email-change confirmation outcome and reports whether the other address still needs confirmation. */
+  async expectEmailChangeOtherPending(): Promise<boolean> {
+    const otherPending = this.page.getByText(
+      "Confirmed. Now open the link we sent to your other email address.",
+      { exact: true },
+    );
+    const saved = this.page.getByText("Your new email address is saved.", {
+      exact: true,
+    });
+    await expect(otherPending.or(saved).first()).toBeVisible();
+    return (await otherPending.count()) > 0;
   }
 
   /** Expects the page to refuse: the expired-link page, or a refusal alert where the server takes no such link. */
@@ -189,5 +324,32 @@ export class EmailLinkPage {
     return this.page.getByText("This link has ended", {
       exact: true,
     });
+  }
+}
+
+/** The password-reset form reached from an emailed recovery link. */
+export class NewPasswordPage {
+  constructor(private readonly page: Page) {}
+
+  async save(password: string, documentPost = false): Promise<void> {
+    await this.page.getByLabel("New password", { exact: true }).fill(password);
+    await this.page
+      .getByLabel("Confirm new password", { exact: true })
+      .fill(password);
+    const submit = () =>
+      this.page
+        .getByRole("button", { name: "Save password", exact: true })
+        .click();
+    if (documentPost) await expectDocumentPost(this.page, submit);
+    else await submit();
+  }
+
+  async expectSaved(): Promise<void> {
+    await expect(
+      this.page.getByRole("heading", {
+        name: "Your password is saved",
+        exact: true,
+      }),
+    ).toBeVisible();
   }
 }

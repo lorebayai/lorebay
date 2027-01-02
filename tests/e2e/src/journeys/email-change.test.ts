@@ -1,22 +1,60 @@
 import { randomUUID } from "node:crypto";
 
+import type { Page } from "@playwright/test";
+
 import { expect, test } from "../fixtures";
 import {
   changeProfile,
   expectProfileUnreleased,
+  markAbsent,
   needsAll,
   needsWithRefusals,
   personAt,
   readProfile,
   signInNeeds,
 } from "../flows";
+import { MailboxReader } from "../mailbox";
+import { EmailLinkPage } from "../pages/account-entry";
 import { ProfileSettingsPage } from "../pages/profile-settings";
+import { Shell } from "../pages/shell";
+import { SignInPage } from "../pages/sign-in";
+import { loginOf } from "../target";
+
+async function confirmEmailChangeLinks(
+  page: Page,
+  web: string,
+  mailbox: MailboxReader,
+  currentEmail: string | null,
+  newEmail: string,
+): Promise<void> {
+  const newLink = await mailbox.waitForConfirmLink(newEmail, "email_change");
+  await page.goto(newLink.url);
+  const linkPage = new EmailLinkPage(page, web);
+  await linkPage.expectConfirm();
+  await linkPage.confirm();
+  if (await linkPage.expectEmailChangeOtherPending()) {
+    if (!currentEmail) {
+      throw new Error(
+        "Email change asked for the previous address's confirmation without a current email",
+      );
+    }
+    const oldLink = await mailbox.waitForConfirmLink(
+      currentEmail,
+      "email_change",
+    );
+    await page.goto(oldLink.url);
+    await linkPage.expectConfirm();
+    await linkPage.confirm();
+    expect(await linkPage.expectEmailChangeOtherPending()).toBe(false);
+  }
+}
 
 test("core/account/accounts: Change my email only where the account store offers it", async ({
   target,
   discovery,
   page,
   signIn,
+  openContext,
 }) => {
   const org = await target.makeOrg(1);
   if (
@@ -28,7 +66,8 @@ test("core/account/accounts: Change my email only where the account store offers
   ) {
     return;
   }
-  const session = await signIn(org, personAt(org, 0));
+  const person = personAt(org, 0);
+  const session = await signIn(org, person);
   if (!test.needs("surface.profile")) {
     await test.step("the unreleased profile route refuses", async () => {
       await expectProfileUnreleased(discovery, session);
@@ -36,32 +75,82 @@ test("core/account/accounts: Change my email only where the account store offers
     return;
   }
   const before = await readProfile(discovery, session);
-  const email = `${randomUUID()}@example.com`;
+  const newEmail = `email-change-${randomUUID()}@example.com`;
 
   if (!needsAll("account.email_change")) {
     await test.step("an email change is refused and starts nothing", async () => {
-      expect(await changeProfile(discovery, session, { email })).toBe(501);
+      expect(await changeProfile(discovery, session, { email: newEmail })).toBe(
+        501,
+      );
       expect(await readProfile(discovery, session)).toEqual(before);
     });
     return;
   }
-  // A hosted email change runs on the platform, which only a host's own journeys reach.
-  if (!needsAll("flow_modes.email_change.run", "notifier_channels.email")) {
-    if (discovery.capabilities.flow_modes.email_change === "run") {
-      await test.step("without email delivery, Profile offers no email change", async () => {
-        const web = org.web ?? discovery.bases.web;
-        await new ProfileSettingsPage(session.page, web).open();
-        await expect(
-          session.page.getByRole("button", { name: "Edit email", exact: true }),
-        ).toHaveCount(0);
-      });
-    }
+  const mode = discovery.capabilities.flow_modes.email_change;
+  const web = org.web ?? discovery.bases.web;
+  if (mode === "run" && !test.needs("notifier_channels.email")) {
+    await test.step("without email delivery, Profile offers no email change", async () => {
+      await new ProfileSettingsPage(session.page, web).open();
+      await expect(
+        session.page.getByRole("button", { name: "Edit email", exact: true }),
+      ).toHaveCount(0);
+    });
     return;
   }
-  await test.step("the change waits for its link, and my email stays until then", async () => {
-    expect(await changeProfile(discovery, session, { email })).toBe(200);
-    const after = await readProfile(discovery, session);
-    expect(after.email).toBe(before.email);
-    expect(after.email_change?.new_address).toBe(email);
+  if (mode !== "run" && mode !== "hosted") {
+    markAbsent("flow_modes.email_change");
+    await new ProfileSettingsPage(session.page, web).open();
+    await expect(
+      session.page.getByRole("button", { name: "Edit email", exact: true }),
+    ).toHaveCount(0);
+    return;
+  }
+
+  const login = loginOf(person);
+  const browserPage = await (await openContext()).newPage();
+  const signInPage = new SignInPage(browserPage, web);
+  await signInPage.signIn(login, person.password);
+  const mailbox = target.mailbox
+    ? new MailboxReader(target.mailbox.url)
+    : undefined;
+  if (mailbox && before.email) await mailbox.ignoreExisting(before.email);
+
+  const profilePage = new ProfileSettingsPage(browserPage, web);
+  await profilePage.open();
+  await profilePage.changeEmail(newEmail, () =>
+    signInPage.submit(login, person.password),
+  );
+  const afterStart = await readProfile(discovery, session);
+  expect(afterStart.email).toBe(before.email);
+  expect(afterStart.email_change?.new_address).toBe(newEmail);
+  if (!mailbox) {
+    markAbsent("target.mailbox");
+    return;
+  }
+
+  await confirmEmailChangeLinks(
+    browserPage,
+    web,
+    mailbox,
+    before.email,
+    newEmail,
+  );
+  const afterConfirm = await readProfile(discovery, session);
+  expect(afterConfirm.id).toBe(before.id);
+  expect(afterConfirm.username).toBe(before.username);
+  expect(afterConfirm.email).toBe(newEmail);
+  expect(afterConfirm.email_change).toBeNull();
+
+  await browserPage.getByRole("link", { name: "Profile", exact: true }).click();
+  await browserPage.waitForURL(/\/settings\/profile/u);
+  await new Shell(browserPage, web).signOut();
+
+  const freshPage = await (await openContext()).newPage();
+  await new SignInPage(freshPage, web).signIn(newEmail, person.password);
+  const verifiedProfile = new ProfileSettingsPage(freshPage, web);
+  await verifiedProfile.open();
+  await verifiedProfile.expectDetails({
+    username: before.username,
+    email: newEmail,
   });
 });
