@@ -1,116 +1,201 @@
 .people {
+  --people-gutter: var(--side-panel-scroll-padding-inline);
+
+  container-type: inline-size;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-sm);
   min-block-size: 0;
 }
+
+/* Focus lands here when a phone opens one person, and the list isn't a control. */
+.people:focus {
+  outline: none;
+}
+
 .peoplePanel {
-  --side-panel-width: 35rem;
+  --side-panel-width: var(--side-panel-member-width);
 }
 
 .people[data-phone] {
-  padding: var(--space-md);
+  --people-gutter: var(--space-md);
+
+  padding: var(--people-gutter);
   overflow: auto;
 }
 
-.peopleSummary,
-.peopleFilters,
-.groupControl,
-.peopleGroupHead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2xs) var(--space-sm);
+.people[data-phone] > .peopleRows:first-child {
+  margin: 0;
+  border: 0;
 }
 
-.groupControl {
-  flex-wrap: wrap;
-  min-inline-size: 0;
-  gap: var(--space-xs);
+/* The header is padded less than the body, so the title needs its own indent. */
+.panelTitle {
+  display: block;
+  margin-inline-start: var(--space-xs);
+  font: var(--type-body-lg);
+  font-weight: 600;
+}
+
+.oldest {
+  margin: 0;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
 }
 
-.groupControl > span {
-  flex: none;
+.persons {
+  margin: 0 calc(-1 * var(--people-gutter));
+  padding: 0;
+  list-style: none;
+}
+
+/* Accordion is full width by default, which leaves the negative margin short on one side. */
+.people .persons {
+  inline-size: auto;
+}
+
+.persons .person {
+  position: relative;
+  border: 0;
+}
+
+.persons .person + .person::before {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: calc(
+      var(--people-gutter) + var(--avatar-size) + var(--space-sm)
+    )
+    var(--people-gutter);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  content: "";
+}
+
+/* The sunken band already closes an open person. */
+.persons .person[data-open] + .person::before {
+  content: none;
+}
+
+.persons .personHeading {
+  margin: 0;
+  font: var(--type-body-md);
+}
+
+.persons .personTrigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  min-block-size: 3.5rem;
+  padding: var(--space-xs) var(--people-gutter);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  text-align: start;
+  cursor: pointer;
+}
+
+.persons .personTrigger:active {
+  background: var(--color-surface-hover);
+}
+
+.persons .personTrigger:focus-visible {
+  outline-offset: calc(-1 * var(--space-3xs));
+}
+
+@media (hover: hover) {
+  .persons .personTrigger:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.persons .personTrigger > :first-child {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.personHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+/* The count drops under the name when large text leaves them no shared line. */
+.personWords {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.personName {
+  flex: 1 1 8rem;
+  min-inline-size: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.groupControl .groupSelect {
-  inline-size: fit-content;
+.personCount {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
 }
 
-.people[data-phone] .peopleFilterChips {
-  min-block-size: var(--space-target-touch);
+.people[data-phone] .personName {
+  font: var(--type-body-lg);
+  font-weight: 600;
 }
 
-.people[data-phone] .peopleSummary {
-  display: grid;
+/* Large text leaves a phone no room for a name on one line. */
+@container (inline-size < 16rem) {
+  .personName {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
 
-.peopleGroupHead h3 {
+.chevron {
+  flex: none;
+  color: var(--color-on-surface-muted);
+}
+
+.persons .personPanel {
+  max-width: none;
+  padding: 0;
+  background: var(--color-surface-sunken);
+  font: var(--type-body-sm);
+}
+
+.personPanel .peopleRows {
+  margin: 0;
+  padding: var(--space-2xs) calc(var(--people-gutter) - var(--space-sm));
+  border: 0;
+}
+
+.peopleGroupHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-xs);
+  gap: var(--space-2xs) var(--space-xs);
   margin: 0;
   color: var(--color-on-surface);
   font: var(--type-headline-sm);
 }
 
-.peopleGroupHead h3 span {
+.peopleGroupHead span {
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.peopleAges {
-  display: grid;
-  gap: var(--space-2xs);
-  min-inline-size: 0;
+  font: var(--type-body-md);
 }
 
 .peopleRows {
   margin-block-start: var(--space-xs);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
-}
-.peopleTitle {
-  margin: 0;
-  font: var(--type-headline-md);
-}
-.summary {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-/* A row nobody can act on keeps the places of a queue row. */
-.readOnlyRow {
-  display: grid;
-  grid-template-columns: var(--kind-mark-size) minmax(0, 1fr);
-  align-items: start;
-  gap: var(--space-sm);
-  padding: var(--space-sm);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
-  overflow-wrap: anywhere;
-}
-
-.readOnlyRow .readOnlyMark {
-  margin-block-start: 2px;
-}
-
-.readOnlyCopy {
-  display: grid;
-  gap: var(--space-3xs);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-xs);
-}
-
-.readOnlyCopy strong {
-  color: var(--color-on-surface);
-  font: var(--type-body-sm);
-  font-weight: 600;
-}
-
-.readOnlyMeta {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-xs);
 }

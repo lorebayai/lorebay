@@ -24,11 +24,20 @@ function scenario(state: InboxStoryState, phone = false, name?: string): Story {
 export const WaitingOnPeople = {
   ...scenario("waiting-on-people"),
   name: "Waiting on people",
+  tags: ["rtl"],
+};
+
+export const WaitingOnPeopleExpanded = {
+  ...scenario("waiting-on-people"),
+  name: "Waiting on people, one person open",
+  args: { state: "waiting-on-people", expandedPeople: "group:miles" },
+  tags: ["rtl"],
 };
 
 export const WaitingOnPeoplePhone = {
   ...scenario("waiting-on-people", true),
   name: "Waiting on people on a phone",
+  tags: ["rtl"],
 };
 
 export const AskedByYou = {
