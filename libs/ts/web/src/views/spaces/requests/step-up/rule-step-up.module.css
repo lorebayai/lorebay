@@ -140,25 +140,12 @@
   outline: none;
 }
 
-.scrollWrap {
-  position: relative;
+.body {
   display: flex;
-  flex: 0 1 auto;
-  flex-direction: column;
-  min-inline-size: 0;
-  min-block-size: 0;
-}
-
-.scrollBody {
-  display: flex;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: var(--space-md);
   min-inline-size: 0;
-  min-block-size: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-block-end: var(--space-xs);
 }
 
 .stepFields {
@@ -251,21 +238,25 @@
     [data-slot="focused-page-card"] {
     display: flex;
     flex-direction: column;
-    max-block-size: calc(100dvh - 120px);
-    overflow: hidden;
   }
 
   .approvalPage.approvalPage[data-appearance="sheet"]
     [data-slot="focused-page-card"]
     > div:last-of-type {
     display: flex;
-    flex: 1 1 auto;
+    flex: 1 0 auto;
     flex-direction: column;
     min-block-size: 0;
   }
 
+  .approvalPageAmount h1 {
+    font: var(--type-headline-lg);
+    font-variation-settings: var(--type-headline-lg-variation);
+    letter-spacing: var(--type-headline-lg-tracking);
+  }
+
   .approvalPage .change {
-    flex: 1 1 auto;
+    flex: 1 0 auto;
   }
 
   .rulePage.rulePage[data-appearance="sheet"]
@@ -324,27 +315,12 @@
     box-shadow: none;
   }
 
-  .approvalPage.approvalPage[data-appearance="sheet"]
-    [data-slot="focused-page-card"] {
-    flex: 1 1 auto;
-    min-block-size: 0;
-    max-block-size: calc(100dvh - 52px - env(safe-area-inset-top));
-    overflow: hidden;
-  }
-
   .rulePage.rulePage[data-appearance="sheet"]
     [data-slot="focused-page-card"]
     > div:last-of-type {
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
-    min-block-size: 0;
-  }
-
-  .approvalPage.approvalPage[data-appearance="sheet"]
-    [data-slot="focused-page-card"]
-    > div:last-of-type {
-    flex: 1 1 auto;
     min-block-size: 0;
   }
 
@@ -356,11 +332,6 @@
   .change:last-child,
   .change:last-child > .confirmForm {
     flex: 1 0 auto;
-  }
-
-  .approvalPage .change:last-child {
-    flex: 1 1 auto;
-    min-block-size: 0;
   }
 
   .change:last-child > [data-slot="dialog-footer"],
@@ -385,7 +356,7 @@
     [data-slot="focused-page-card"]
     > div:last-of-type,
   .answeredElsewhere .change:last-child,
-  .answeredElsewhere .scrollWrap {
+  .answeredElsewhere .body {
     flex: 0 0 auto;
   }
 
@@ -409,18 +380,5 @@
     flex-direction: column;
     min-block-size: 100%;
     background: var(--color-surface);
-  }
-}
-
-@media (height < 30rem) {
-  .approvalPage.approvalPage[data-appearance="sheet"]
-    [data-slot="focused-page-card"] {
-    max-block-size: none;
-    overflow: visible;
-  }
-
-  .approvalPage.approvalPage .scrollBody {
-    overflow-y: visible;
-    mask-image: none;
   }
 }

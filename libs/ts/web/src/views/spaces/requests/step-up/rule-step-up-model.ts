@@ -197,7 +197,6 @@ export type ApprovalStepUpModel = StepUpShared & {
   meanwhile: string | null;
   serverActed?: boolean;
   recoveryHref?: string;
-  googleHref?: string;
   frequencyNote?: string;
   resolvedByViewer?: boolean;
   canApprove: boolean;

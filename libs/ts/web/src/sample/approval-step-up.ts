@@ -37,6 +37,7 @@ export const sampleApprovalStepUp: ApprovalStepUpModel = {
   target: {
     ...gateRequest.target,
     space: requiredFixture(gateRequest.target.space, "gate space"),
+    title: "Launch print materials",
   },
   action: sourceRequest.question,
   gate: `G-3 · Ask before: '${octoberPrintGate}'`,
@@ -155,7 +156,7 @@ export const sampleLongApprovalStepUp: ApprovalStepUpModel = {
   target: {
     ...sampleApprovalStepUp.target,
     space: world.worstCase.spaceName,
-    title: world.worstCase.spaceName,
+    title: "October print invoice reconciliation",
   },
   action:
     "Approve the October print production invoice, rush courier dispatch, and regional warehouse intake fee?",
