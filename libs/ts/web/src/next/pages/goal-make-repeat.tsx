@@ -4,7 +4,11 @@ import { useTranslations } from "#translator";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useRef, useState } from "react";
 import type { GoalRead } from "../../api/goals";
-import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import {
+  newIdempotencyKey,
+  noAnswerKey,
+  refusalText,
+} from "../../shell/action-result";
 import { useAppRefresh } from "../../shell/navigation";
 import { MakeRepeat } from "../../views/spaces/goals/goal-page/goal-actions";
 import type { Period } from "../../views/spaces/goals/new-goal/period-preview";
@@ -58,7 +62,7 @@ export function GoalMakeRepeat({
       return;
     }
     if (!answer || answer.code === "unavailable") {
-      setOutcome(failed);
+      setOutcome({ kind: "failed", message: t(noAnswerKey) });
       return;
     }
     attempt.current = undefined;
@@ -80,6 +84,9 @@ export function GoalMakeRepeat({
       outcome={outcome}
       onClose={() => {
         if (!busy) onClose();
+      }}
+      onPeriodChange={() => {
+        setOutcome(undefined);
       }}
       onConfirm={(period) => {
         if (!busy) void send(period);

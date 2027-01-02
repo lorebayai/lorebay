@@ -601,7 +601,7 @@ export function projectGoalStanding(
     periodUnit: unit,
     periods,
     dateLabel: t("web.goalPages.page.repeatsAgain", { code: unit, date }),
-    againLabel: t("web.goalPages.page.periodsAgain", { date }),
+    repeatsOn: date,
   };
 }
 

@@ -145,6 +145,9 @@
   display: block;
   color: var(--color-on-surface);
 }
+.periodEnd {
+  color: var(--color-on-surface-muted);
+}
 .sentence + .sentence {
   margin-block-start: var(--space-md);
 }

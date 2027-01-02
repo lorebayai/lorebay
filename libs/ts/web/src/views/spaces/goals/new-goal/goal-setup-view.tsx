@@ -34,7 +34,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
-import { ArrowLeft, ChevronDown, Pencil, Repeat } from "lucide-react";
+import { ArrowLeft, ChevronDown, Pencil } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { GoalGate, GoalListCheck } from "../goals-list/goals-list-model";
 import type { GoalCheck } from "../goal-page/goal-model";
@@ -161,7 +161,7 @@ function Picker<T extends string>({
       >
         <SelectValue />
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent sheetTitle={label}>
         <SelectList>
           {options.map((option) => (
             <SelectItem value={option.value} key={option.value}>
@@ -1228,10 +1228,12 @@ export function GoalSetupView({
                           label={dateLabel}
                           value={period}
                           invalid={Boolean(shownError("period"))}
-                          describedBy={
-                            errorProps("period")["aria-describedby"] ??
-                            `${id}-period-end`
-                          }
+                          describedBy={[
+                            errorProps("period")["aria-describedby"],
+                            `${id}-period-end`,
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
                           set={(value) => {
                             setPeriod(value);
                             clearField("period");
@@ -1249,6 +1251,7 @@ export function GoalSetupView({
                           date: dateText(firstPeriodEnd(today, period)),
                         })}
                       </p>
+                      {error("period")}
                       <label className={layout.repeats}>
                         <Checkbox
                           checked={repeating}
@@ -1302,9 +1305,8 @@ export function GoalSetupView({
                           ? (close) => (
                               <Button
                                 type="button"
-                                size="sm"
+                                size={phone ? "touch" : "sm"}
                                 variant="ghost"
-                                leadingIcon={Repeat}
                                 onClick={() => {
                                   close();
                                   setRepeating(true);
@@ -1327,7 +1329,6 @@ export function GoalSetupView({
                     />
                   )}
                   {error("due")}
-                  {error("period")}
                 </div>
                 {settings}
               </>

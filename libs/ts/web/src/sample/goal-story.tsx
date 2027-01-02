@@ -1768,9 +1768,7 @@ function GoalRecordStory({
                 ? `${{ day: "Daily", month: "Monthly" }[visible.period ?? ""] ?? "Weekly"}, again on Monday`
                 : undefined
             }
-            againLabel={
-              details.periods || visible.period ? "again on Monday" : undefined
-            }
+            repeatsOn={details.periods || visible.period ? "Monday" : undefined}
             spend={
               visible.spend && {
                 ...visible.spend,

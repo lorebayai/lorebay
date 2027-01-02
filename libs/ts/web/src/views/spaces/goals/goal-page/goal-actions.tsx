@@ -127,6 +127,7 @@ interface MakeRepeatProps {
   busy?: boolean;
   outcome?: WriteOutcome;
   onClose: () => void;
+  onPeriodChange?: () => void;
   onConfirm: (period: Period) => void;
 }
 
@@ -139,6 +140,7 @@ export function MakeRepeat({
   busy,
   outcome,
   onClose,
+  onPeriodChange,
   onConfirm,
 }: MakeRepeatProps) {
   const t = useTranslations();
@@ -160,7 +162,8 @@ export function MakeRepeat({
           {budget && (
             <span className={css.sentence}>
               {t.rich("web.goalPages.actions.makeRepeatBudget", {
-                budget,
+                // The message ends the sentence; budget words may too.
+                budget: budget.replace(/\.$/u, ""),
                 v: bdi,
               })}
             </span>
@@ -191,7 +194,9 @@ export function MakeRepeat({
           presentation={phone ? "sheet" : undefined}
           value={period}
           onValueChange={(next) => {
-            if (next) setPeriod(next);
+            if (!next) return;
+            setPeriod(next);
+            onPeriodChange?.();
           }}
         >
           <SelectLabel>{t("web.goalPages.actions.repeats")}</SelectLabel>
@@ -208,7 +213,7 @@ export function MakeRepeat({
             </SelectList>
           </SelectContent>
         </Select>
-        <span id={`${id}-end`}>
+        <span id={`${id}-end`} className={css.periodEnd}>
           {t("web.goalPages.actions.firstPeriodEnds", {
             date: format.dateTime(firstPeriodEnd(today, period), {
               month: "long",

@@ -171,23 +171,16 @@ const periodOutcome = {
 function standingFields(standing: GoalSummary["standing"], locale: string) {
   if (!standing) return {};
   const { current } = standing;
-  // The server sends the newest first; the row draws the oldest first.
-  const periods: NonNullable<GoalListGoal["periods"]> = standing.periods
-    .map(({ number, result }) => ({
-      id: String(number),
-      label: String(number),
-      outcome: periodOutcome[result],
-    }))
-    .reverse();
-  const open = current && {
-    id: String(current.number),
-    label: String(current.number),
-    outcome: "open" as const,
-  };
   return {
     period: standing.period,
-    // A goal with no finished period keeps its checks tally in the row.
-    periods: open && periods.length > 0 ? [...periods, open] : periods,
+    // The server sends the newest first; the row draws the oldest first.
+    periods: standing.periods
+      .map(({ number, result }) => ({
+        id: String(number),
+        label: String(number),
+        outcome: periodOutcome[result],
+      }))
+      .reverse(),
     periodEnds: current
       ? formats(locale, current.zone).isoDay(current.due_at)
       : undefined,
