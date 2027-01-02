@@ -29,13 +29,14 @@ use uuid::Uuid;
 use lorebay_core::{
     AgentSpace, ArrivalItem, ArrivalsList, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
     DeliveryRequest, FileStreams, LibraryState, SessionDelivery, TaskPluginOfferHint,
-    TaskPluginOfferRequest, ToolArrivalNews, deliver_arrivals_after_tool, deliver_session,
-    find_matching_repeat, resolve_agent_space,
+    TaskPluginOfferRequest, ToolArrivalNews, WriteOperation, deliver_arrivals_after_tool,
+    deliver_session, find_matching_repeat, resolve_agent_space,
 };
 use lorebay_http::{
     AgentWriteOutcome, AgentWriteOutcomeKind, IdempotencyKey, ProblemResponse, RequestId,
     ResponseDeadline, WriteOutcomeObserver, WriteOutcomeTrace, dispatch_write_outcome,
-    is_observed_refusal_code, malformed, record_write_agent, scope_write_outcome,
+    is_observed_refusal_code, malformed, record_write_agent, record_write_target_if_unset,
+    scope_write_outcome,
 };
 use lorebay_problem::InvalidField;
 use lorebay_types::{Released, Surface};
@@ -238,12 +239,10 @@ impl ServerHandler for McpServer {
             _ => ToolError::invalid_body().into_result(),
         };
         if let Some(caller) = request_caller(&context).filter(|caller| caller.is_agent())
-            && let Some(operation) = catalog::write_operation(tool, None)
+            && catalog::write_operation(tool, None).is_some()
             && self.write_outcome_observer.is_some()
         {
             let trace = initial_mcp_trace(caller, tool, &params, false);
-            let mut trace = trace;
-            trace.operation = Some(operation.as_str());
             self.observe_mcp_result(&trace, &CallToolResponse::Complete(result.clone()));
         }
         if context
@@ -834,10 +833,15 @@ impl McpServer {
                 let resolved_space = self
                     .resolve_tool_space(tool, caller, request.arguments.as_ref())
                     .await?;
-                if target.is_none()
-                    && let Some(space) = &resolved_space
-                {
-                    *target = Some(catalog::OwnedCallTarget::Space(space.clone()));
+                if let Some(space) = &resolved_space {
+                    if target.is_none() {
+                        *target = Some(catalog::OwnedCallTarget::Space(space.clone()));
+                    }
+                    if catalog::write_operation(tool, request.arguments.as_ref())
+                        .is_some_and(WriteOperation::targets_space)
+                    {
+                        record_write_target_if_unset(Uuid::parse_str(space).ok());
+                    }
                 }
                 let settings = self.state.settings();
                 let arguments = Arguments::parse(
@@ -1262,37 +1266,8 @@ impl McpServer {
         ) else {
             return;
         };
-        if trace.bulk {
+        let Some(outcome) = mcp_outcome_kind(trace, response) else {
             return;
-        }
-        let outcome = match response {
-            CallToolResponse::InputRequired(_) => AgentWriteOutcomeKind::Succeeded,
-            CallToolResponse::Complete(result) => {
-                let structured = result.structured_content.as_ref();
-                if result.is_error == Some(true) {
-                    let Some(code) = structured
-                        .and_then(|body| body.get("code"))
-                        .and_then(Value::as_str)
-                    else {
-                        return;
-                    };
-                    if !is_observed_refusal_code(code) {
-                        return;
-                    }
-                    AgentWriteOutcomeKind::Refused {
-                        code: code.to_owned(),
-                    }
-                } else if structured
-                    .and_then(|body| body.get("outcome"))
-                    .and_then(Value::as_str)
-                    == Some("partly_done")
-                {
-                    return;
-                } else {
-                    AgentWriteOutcomeKind::Succeeded
-                }
-            }
-            _ => return,
         };
         dispatch_write_outcome(
             Some(observer),
@@ -1308,6 +1283,43 @@ impl McpServer {
                 .replayed(trace.replayed)
                 .build(),
         );
+    }
+}
+
+fn mcp_outcome_kind(
+    trace: &WriteOutcomeTrace,
+    response: &CallToolResponse,
+) -> Option<AgentWriteOutcomeKind> {
+    if trace.bulk {
+        return None;
+    }
+    if let Some(code) = trace.refusal_code {
+        return is_observed_refusal_code(code).then(|| AgentWriteOutcomeKind::Refused {
+            code: code.to_owned(),
+        });
+    }
+    match response {
+        CallToolResponse::InputRequired(_) => Some(AgentWriteOutcomeKind::Succeeded),
+        CallToolResponse::Complete(result) => {
+            let structured = result.structured_content.as_ref();
+            if result.is_error == Some(true) {
+                let code = structured
+                    .and_then(|body| body.get("code"))
+                    .and_then(Value::as_str)?;
+                return is_observed_refusal_code(code).then(|| AgentWriteOutcomeKind::Refused {
+                    code: code.to_owned(),
+                });
+            }
+            if structured
+                .and_then(|body| body.get("outcome"))
+                .and_then(Value::as_str)
+                == Some("partly_done")
+            {
+                return None;
+            }
+            Some(AgentWriteOutcomeKind::Succeeded)
+        }
+        _ => None,
     }
 }
 

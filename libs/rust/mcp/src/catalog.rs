@@ -290,11 +290,15 @@ pub(crate) fn seed_target_id(
         | ToolName::DeclineSuggestion
         | ToolName::ReadBackSuggestion
         | ToolName::WithdrawSuggestion => parse_uuid("suggestion_id"),
-        ToolName::UpToDateKnowledge => parse_uuid("entry_id"),
-        ToolName::ApproveKnowledge | ToolName::DeclineKnowledge | ToolName::NotMeKnowledge => {
-            parse_uuid("proposal_id")
+        ToolName::NotMeKnowledge | ToolName::UpToDateKnowledge => parse_uuid("entry_id"),
+        ToolName::ApproveKnowledge | ToolName::DeclineKnowledge => parse_uuid("proposal_id"),
+        ToolName::UploadAgentFile => {
+            if arg("store_id").is_some() {
+                None
+            } else {
+                arg("task_id").and_then(|value| decode_task_id(&value))
+            }
         }
-        ToolName::UploadAgentFile => parse_uuid("store_id"),
         ToolName::AskApproval
         | ToolName::AskQuestion
         | ToolName::CreateTask

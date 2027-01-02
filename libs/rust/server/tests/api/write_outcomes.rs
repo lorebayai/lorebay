@@ -3,8 +3,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use futures_util::future::BoxFuture;
-use lorebay_core::decode_task_id;
+use futures_util::future::{BoxFuture, ready};
+use lorebay_core::{
+    AllowAll, Allowance, CallContext, CallTarget, CallerPolicy, Refusal, RefusalKind,
+    decode_task_id,
+};
 use lorebay_server::{AgentWriteOutcome, AgentWriteOutcomeKind, WriteOutcomeObserver};
 use lorebay_types::Surface;
 use serde_json::{Value, json};
@@ -16,7 +19,7 @@ use uuid::Uuid;
 use crate::auth_boundary::mounted_request;
 use crate::helpers::{
     Fixture, browser_session, join_space_agent, json_call, mcp_tool_call, oauth_agent_connection,
-    users_file_builder, write_users_file,
+    users_file_builder, verbatim, write_users_file,
 };
 use crate::listeners::{configure, serve};
 
@@ -49,6 +52,37 @@ impl WriteOutcomeObserver for ChannelObserver {
     }
 }
 
+struct RefuseJoinPolicy;
+
+impl CallerPolicy for RefuseJoinPolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a sea_orm::DatabaseTransaction,
+        caller: &'a lorebay_core::Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let allowance = if matches!(call.target, CallTarget::AgentJoin { .. }) {
+            Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.join_refused")
+                    .sentence(verbatim("No joins here."))
+                    .build(),
+            )
+        } else {
+            Allowance::Allowed
+        };
+        Box::pin(ready(Ok(allowance)))
+    }
+}
+
 struct World {
     fixture: Fixture,
     serving: JoinHandle<Result<()>>,
@@ -59,17 +93,26 @@ struct World {
 
 impl World {
     async fn start(
-        observer: Arc<dyn WriteOutcomeObserver>,
+        observer: Option<Arc<dyn WriteOutcomeObserver>>,
         release_off: &[Surface],
+        configure_extra: impl FnOnce(&mut lorebay_server::ServerConfig),
+        policy: Option<Arc<dyn CallerPolicy>>,
     ) -> Result<Self> {
         let mut fixture = Fixture::new().await;
         configure(&mut fixture.config);
         for surface in release_off {
             fixture.config.release.insert(surface.0.to_owned(), false);
         }
+        configure_extra(&mut fixture.config);
         let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
         fixture.config.users_file = Some(users);
-        let builder = users_file_builder(fixture.config.clone()).on_write_outcome(observer);
+        let mut builder = users_file_builder(fixture.config.clone());
+        if let Some(observer) = observer {
+            builder = builder.on_write_outcome(observer);
+        }
+        if let Some(policy) = policy {
+            builder = builder.caller_policy(policy);
+        }
         let (serving, (public, internal, _)) = serve(builder).await;
         let public = public.context("missing public listener")?;
         let alice = browser_session(internal, "alice").await;
@@ -89,7 +132,7 @@ impl World {
             gate: None,
             fail: false,
         });
-        let world = Self::start(observer, &[]).await?;
+        let world = Self::start(Some(observer), &[], |_| {}, None).await?;
         Ok((world, receiver))
     }
 
@@ -210,7 +253,7 @@ async fn setup_task(
 async fn mcp_refused_then_committed_and_replayed_reports_same_operation_and_target() {
     let (world, mut receiver) = World::start_recording().await.unwrap();
     let (space_id, code) = world.create_space("Mcp").await.unwrap();
-    let token = world.connect_agent("McpWriter").await.unwrap();
+    let token = world.connect_agent("Claude Code").await.unwrap();
     let agent_id = world
         .join(&token, &space_id, "McpWriter", &code)
         .await
@@ -233,6 +276,7 @@ async fn mcp_refused_then_committed_and_replayed_reports_same_operation_and_targ
         first.outcome,
         AgentWriteOutcomeKind::Refused { .. }
     ));
+    assert_eq!(first.vendor_code.as_deref(), Some("claude"));
     assert_eq!(first.target_id, Some(task_uuid));
     assert!(!first.replayed);
 
@@ -327,31 +371,34 @@ async fn web_api_write_reports_refusal_success_and_replay() {
 
 #[tokio::test]
 async fn side_row_refusal_reports_refused_never_succeeded() {
-    let (world, mut receiver) = World::start_recording().await.unwrap();
-    let (space_id, code) = world.create_space("Taken").await.unwrap();
-    let first_token = world.connect_agent("SharedTool").await.unwrap();
-    world
-        .join(&first_token, &space_id, "SharedName", &code)
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let observer = Arc::new(ChannelObserver {
+        sender,
+        gate: None,
+        fail: false,
+    });
+    let policy = Arc::new(RefuseJoinPolicy);
+    let world = World::start(Some(observer), &[], |_| {}, Some(policy))
         .await
         .unwrap();
-    let _ = drain_until(&mut receiver, "JoinSpace").await.unwrap();
-
-    let second_token = world.connect_agent("OtherTool").await.unwrap();
-    let conflict = join_space_agent(
+    let (space_id, code) = world.create_space("SideRow").await.unwrap();
+    let token = world.connect_agent("SideRowTool").await.unwrap();
+    let refused_body = join_space_agent(
         world.public,
-        &second_token,
+        &token,
         &space_id,
-        ("SharedName", &code, 409),
+        ("RefusedAgent", &code, 403),
     )
     .await;
-    assert_eq!(conflict["code"], "agent.name_other_vendor");
+    assert_eq!(refused_body["code"], "test.join_refused");
     let refused = drain_until(&mut receiver, "JoinSpace").await.unwrap();
     assert_eq!(
         refused.outcome,
         AgentWriteOutcomeKind::Refused {
-            code: "agent.name_other_vendor".to_owned()
+            code: "test.join_refused".to_owned()
         }
     );
+    assert!(refused.agent_id.is_none());
     assert_eq!(refused.target_id, Some(Uuid::parse_str(&space_id).unwrap()));
     world.close().await;
 }
@@ -418,6 +465,7 @@ async fn bulk_up_to_date_emits_nothing_when_all_succeed() {
             "space_id": space_id,
             "entry_id": first["id"],
             "version": 1,
+            "quote": "Alice confirmed both entries are current",
             "entries": [{ "entry": second["id"], "version": 1 }]
         }),
     )
@@ -462,7 +510,7 @@ async fn excluded_errors_emit_nothing() {
         gate: None,
         fail: false,
     });
-    let world = World::start(observer, &[Surface("suggestions")])
+    let world = World::start(Some(observer), &[Surface("suggestions")], |_| {}, None)
         .await
         .unwrap();
     let (space_id, code) = world.create_space("Excluded").await.unwrap();
@@ -494,7 +542,7 @@ async fn excluded_errors_emit_nothing() {
         world.public,
         ("POST", &closed_path),
         (&token, &agent_id, None),
-        json!({ "text": "Blocked by gate" }),
+        json!({ "words": "Blocked by gate" }),
     )
     .await;
     assert!(closed.starts_with("HTTP/1.1 501 "), "{closed}");
@@ -521,7 +569,9 @@ async fn failing_and_delayed_observer_does_not_affect_response() {
         gate: Some((Arc::clone(&entered), Arc::clone(&release))),
         fail: true,
     });
-    let world = World::start(observer, &[]).await.unwrap();
+    let world = World::start(Some(observer), &[], |_| {}, None)
+        .await
+        .unwrap();
     let (space_id, code) = world.create_space("Delayed").await.unwrap();
     let token = world.connect_agent("SlowAgent").await.unwrap();
 
@@ -532,5 +582,73 @@ async fn failing_and_delayed_observer_does_not_affect_response() {
     let delivered = next_outcome(&mut receiver).await.unwrap();
     assert_eq!(delivered.operation, "JoinSpace");
     assert_eq!(delivered.outcome, AgentWriteOutcomeKind::Succeeded);
+    world.close().await;
+}
+
+#[tokio::test]
+async fn rate_limited_writes_emit_nothing() {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let observer = Arc::new(ChannelObserver {
+        sender,
+        gate: None,
+        fail: false,
+    });
+    let world = World::start(
+        Some(observer),
+        &[],
+        |config| config.agents.writes_per_minute = Some(1),
+        None,
+    )
+    .await
+    .unwrap();
+    let (space_id, code) = world.create_space("RateLimit").await.unwrap();
+    let first_token = world.connect_agent("AgentOne").await.unwrap();
+    let first_agent = world
+        .join(&first_token, &space_id, "AgentOne", &code)
+        .await
+        .unwrap();
+    let _ = drain_until(&mut receiver, "JoinSpace").await.unwrap();
+    let _ = setup_task(&world, &space_id, &first_token, &first_agent)
+        .await
+        .unwrap();
+    let _ = drain_until(&mut receiver, "StartTask").await.unwrap();
+    let limited = keyed_agent_call(
+        world.public,
+        ("POST", &format!("{SPACES}/{space_id}/tasks")),
+        (&first_token, &first_agent, None),
+        json!({ "title": "Over limit" }),
+    )
+    .await;
+    assert!(limited.starts_with("HTTP/1.1 429 "), "{limited}");
+    let second_token = world.connect_agent("AgentTwo").await.unwrap();
+    world
+        .join(&second_token, &space_id, "AgentTwo", &code)
+        .await
+        .unwrap();
+    let sentinel = next_outcome(&mut receiver).await.unwrap();
+    assert_eq!(sentinel.operation, "JoinSpace");
+    world.close().await;
+}
+
+#[tokio::test]
+async fn default_server_without_observer_serves_writes() {
+    let world = World::start(None, &[], |_| {}, None).await.unwrap();
+    let (space_id, code) = world.create_space("NoObserver").await.unwrap();
+    let token = world.connect_agent("PlainAgent").await.unwrap();
+    let agent_id = world
+        .join(&token, &space_id, "PlainAgent", &code)
+        .await
+        .unwrap();
+    let (task_id, _) = setup_task(&world, &space_id, &token, &agent_id)
+        .await
+        .unwrap();
+    let mcp = mcp_tool_call(
+        world.public,
+        &token,
+        "change_task",
+        json!({ "agent_id": agent_id, "task_id": task_id, "title": "Still works" }),
+    )
+    .await;
+    assert!(!mcp.contains("isError\":true"), "{mcp}");
     world.close().await;
 }

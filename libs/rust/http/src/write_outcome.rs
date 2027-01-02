@@ -62,6 +62,8 @@ pub struct WriteOutcomeTrace {
     pub replayed: bool,
     #[builder(default = false)]
     pub bulk: bool,
+    #[builder(default = None)]
+    pub refusal_code: Option<&'static str>,
 }
 
 /// Runs `future` with a task-local write-outcome trace and returns the final snapshot.
@@ -138,6 +140,13 @@ pub fn mark_write_replayed() {
 pub fn mark_write_bulk() {
     with_trace(|trace| {
         trace.bulk = true;
+    });
+}
+
+/// Records a domain refusal problem code when a write returns a non-error response without committing.
+pub fn record_write_refusal_code(code: &'static str) {
+    with_trace(|trace| {
+        trace.refusal_code = Some(code);
     });
 }
 

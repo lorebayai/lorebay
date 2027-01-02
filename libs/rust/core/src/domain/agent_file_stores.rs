@@ -630,6 +630,7 @@ pub async fn prepare_agent_file_report<'a>(
 ) -> Result<PreparedReport<'a>, AgentFileError> {
     let reported_at = now_millis()?;
     let (parent, row) = check_report_with_refusals(state, caller, &report).await?;
+    lorebay_http::record_write_target(Some(row.file_id));
     report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
     if row.completed_at.is_some() || is_staged(&row) {
         return Ok(PreparedReport {
@@ -1115,6 +1116,7 @@ async fn complete_agent_file_body(
         StoreCheck::Complete,
     )
     .await?;
+    lorebay_http::record_write_target(Some(row.file_id));
     let task = task.ok_or(AgentFileError::NotFound)?;
     report_ready(
         &row,

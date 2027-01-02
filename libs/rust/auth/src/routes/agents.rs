@@ -2063,14 +2063,22 @@ fn agent_page(page: PageQuery) -> PageOptions {
 
 /// Maps an Auth write route template and HTTP method to its fallback write operation.
 pub fn write_operation_for_route(method: &Method, template: &str) -> Option<WriteOperation> {
-    if method != Method::POST {
-        return None;
-    }
-    match template {
-        "/v1/namespaces/{namespace}/spaces/{space}/join" => Some(WriteOperation::JoinSpace),
-        "/v1/namespaces/{namespace}/join" => Some(WriteOperation::JoinOrg),
-        "/v1/namespaces/{namespace}/sign-ins/current/claim-renewals" => {
+    match (method.as_str(), template) {
+        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/join") => {
+            Some(WriteOperation::JoinSpace)
+        }
+        ("POST", "/v1/namespaces/{namespace}/join") => Some(WriteOperation::JoinOrg),
+        ("POST", "/v1/namespaces/{namespace}/sign-ins/current/claim-renewals") => {
             Some(WriteOperation::ClaimTask)
+        }
+        ("POST", "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect")
+        | ("POST", "/v1/namespaces/{namespace}/agents/{agent}/disconnect")
+        | ("POST", "/v1/namespaces/{namespace}/people")
+        | ("PATCH", "/v1/namespaces/{namespace}/people/{person}")
+        | ("DELETE", "/v1/namespaces/{namespace}/people/{person}")
+        | ("POST", "/v1/namespaces/{namespace}/tokens")
+        | ("POST", "/v1/namespaces/{namespace}/tokens/{token}/revoke") => {
+            Some(WriteOperation::AskApproval)
         }
         _ => None,
     }

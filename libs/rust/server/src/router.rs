@@ -644,6 +644,12 @@ fn web_api_seed_target(
             return Uuid::parse_str(raw).ok();
         }
     }
+    if let Some(rest) = value("rest") {
+        let entry = rest.trim_start_matches('/').split('/').next();
+        if let Some(id) = entry.and_then(|raw| Uuid::parse_str(raw).ok()) {
+            return Some(id);
+        }
+    }
     if operation.is_some_and(WriteOperation::targets_space) {
         return value("space").and_then(|raw| Uuid::parse_str(raw).ok());
     }

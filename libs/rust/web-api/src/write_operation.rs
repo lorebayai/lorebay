@@ -82,31 +82,22 @@ fn knowledge_write_operation(method: &Method, path: &str) -> Option<WriteOperati
 fn static_write_operation(method: &Method, template: &str) -> Option<WriteOperation> {
     match (method.as_str(), template) {
         ("POST", "/v1/namespaces/{namespace}/spaces") => Some(WriteOperation::CreateSpace),
-        ("PATCH", "/v1/namespaces/{namespace}/spaces/{space}") => Some(WriteOperation::ChangeSpace),
-        ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}") => {
-            Some(WriteOperation::DeleteSpace)
-        }
-        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/archive") => {
-            Some(WriteOperation::ArchiveSpace)
-        }
-        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/restore") => {
-            Some(WriteOperation::RestoreSpace)
-        }
-        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code") => {
-            Some(WriteOperation::RotateJoinCode)
-        }
-        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/leave") => {
-            Some(WriteOperation::LeaveSpace)
-        }
-        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/members") => {
-            Some(WriteOperation::AddMember)
-        }
-        ("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}") => {
-            Some(WriteOperation::ChangeMember)
-        }
-        ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}") => {
-            Some(WriteOperation::RemoveMember)
-        }
+        ("PATCH", "/v1/namespaces/{namespace}/spaces/{space}")
+        | ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}")
+        | ("POST", "/v1/namespaces/{namespace}/spaces/{space}/archive")
+        | ("POST", "/v1/namespaces/{namespace}/spaces/{space}/restore")
+        | ("POST", "/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code")
+        | ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}")
+        | ("POST", "/v1/namespaces/{namespace}/spaces/{space}/members")
+        | ("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}")
+        | ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}")
+        | ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/files/versions")
+        | ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}")
+        | ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}")
+        | (
+            "DELETE",
+            "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text",
+        ) => Some(WriteOperation::AskApproval),
         ("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks") => {
             Some(WriteOperation::CreateTask)
         }
@@ -232,19 +223,23 @@ fn static_write_operation(method: &Method, template: &str) -> Option<WriteOperat
         ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes") => {
             Some(WriteOperation::ProposeGoalChange)
         }
-        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/findings") => {
-            Some(WriteOperation::AddFinding)
+        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/leave") => {
+            Some(WriteOperation::LeaveSpace)
         }
+        (
+            "POST",
+            "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/checks/{check}/findings",
+        ) => Some(WriteOperation::AddFinding),
         ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/rounds") => {
             Some(WriteOperation::AddRound)
         }
         ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/updates") => {
             Some(WriteOperation::AddGoalUpdate)
         }
-        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/spend") => {
+        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/spend-reports") => {
             Some(WriteOperation::AddSpendReport)
         }
-        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/plans") => {
+        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/plan/revisions") => {
             Some(WriteOperation::RevisePlan)
         }
         ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/suggestions") => {
@@ -321,12 +316,6 @@ fn static_write_operation(method: &Method, template: &str) -> Option<WriteOperat
         }
         ("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context/propose") => {
             Some(WriteOperation::SubmitPersonRequest)
-        }
-        ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}") => {
-            Some(WriteOperation::DeleteFile)
-        }
-        ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}") => {
-            Some(WriteOperation::RemoveFile)
         }
         ("POST", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/restore") => {
             Some(WriteOperation::RestoreFile)

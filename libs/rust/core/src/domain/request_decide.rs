@@ -2329,16 +2329,26 @@ async fn form_error(
     match error {
         PersonRequestError::AlreadyDecided(_)
         | PersonRequestError::AlreadyStale(_)
-        | PersonRequestError::Withdrawn(_) => Ok(FormOutcome::Outcome(error.message().english())),
+        | PersonRequestError::Withdrawn(_) => {
+            lorebay_http::record_write_refusal_code(error.code());
+            Ok(FormOutcome::Outcome(error.message().english()))
+        }
         PersonRequestError::Access(SpaceAccessError::Held { sentence, .. }) => {
+            lorebay_http::record_write_refusal_code("space.held");
             Ok(FormOutcome::ReadOnly(sentence.english()))
         }
-        PersonRequestError::WordsRemoved(line) => Ok(FormOutcome::Removed(line.english())),
-        PersonRequestError::RelayNotAllowed(sentence) => Ok(FormOutcome::Refused {
-            sentence: sentence.english(),
-            page: approval_page((write.transaction(), write.state()), &caller.tenant_id, row)
-                .await?,
-        }),
+        PersonRequestError::WordsRemoved(line) => {
+            lorebay_http::record_write_refusal_code("request.words_removed");
+            Ok(FormOutcome::Removed(line.english()))
+        }
+        PersonRequestError::RelayNotAllowed(sentence) => {
+            lorebay_http::record_write_refusal_code("request.relay_not_allowed");
+            Ok(FormOutcome::Refused {
+                sentence: sentence.english(),
+                page: approval_page((write.transaction(), write.state()), &caller.tenant_id, row)
+                    .await?,
+            })
+        }
         error => Err(error),
     }
 }

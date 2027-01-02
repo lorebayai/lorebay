@@ -1374,11 +1374,19 @@ async fn create_with_departure(
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
     Ok(match outcome {
-        CreateSpaceOutcome::Created { space, caller, .. } => CreateSpaceOutcome::Created {
-            space,
-            caller,
-            notice: notice.map(|notice| notice.sentence),
-        },
+        CreateSpaceOutcome::Created { space, caller, .. } => {
+            lorebay_http::record_write_agent(
+                caller
+                    .agent
+                    .as_ref()
+                    .and_then(|agent| Uuid::parse_str(&agent.id).ok()),
+            );
+            CreateSpaceOutcome::Created {
+                space,
+                caller,
+                notice: notice.map(|notice| notice.sentence),
+            }
+        }
         CreateSpaceOutcome::Waiting(waiting) => CreateSpaceOutcome::Waiting(waiting),
     })
 }
@@ -1733,7 +1741,6 @@ async fn run_named_create(
             return create_space_hand_off(write, connection, (&existing, now), state, run).await;
         }
     };
-    lorebay_http::record_write_agent(Some(agent.id));
     let fresh_caller = acting_as(current_caller, &agent);
     let (first, _) = confirm_connection_link(write.transaction(), connection, &agent, now).await?;
     let mut space =
@@ -3959,9 +3966,6 @@ async fn finish_join(
             &intent.input.name.to_lowercase(),
         )
         .await?;
-    if let Some(named) = named.as_ref() {
-        lorebay_http::record_write_agent(Some(named.id));
-    }
     let carried = carried_agents(write.transaction(), tenant, connection.id).await?;
     if intent.input.rename_of.is_some() {
         return Box::pin(rename_join(write, caller, (named, carried), intent)).await;
@@ -4074,6 +4078,7 @@ async fn rename_join(
         .iter()
         .find(|agent| Some(agent.id.to_string()).as_ref() == intent.input.rename_of.as_ref())
         .ok_or(NamedAgentError::NotFound)?;
+    lorebay_http::record_write_agent(Some(target.id));
     if named.as_ref().is_some_and(|agent| agent.id != target.id) {
         return Err(NamedAgentError::NameTaken);
     }
@@ -4164,6 +4169,7 @@ async fn continue_named_join(
         return Err(NamedAgentError::VendorMismatch);
     }
     if carried.iter().any(|agent| agent.id == named.id) && named.disconnected_at.is_none() {
+        lorebay_http::record_write_agent(Some(named.id));
         if !matches!(intent.allowance, Allowance::Refused(_)) {
             charge_agent(write, &named).await?;
         }
