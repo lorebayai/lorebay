@@ -1,6 +1,6 @@
 "use client";
 
-import { Extension, mergeAttributes } from "@tiptap/core";
+import { Extension, mergeAttributes, type JSONContent } from "@tiptap/core";
 import Link, { isAllowedUri } from "@tiptap/extension-link";
 import Placeholder, {
   type PlaceholderOptions,
@@ -272,6 +272,59 @@ function makePasteToken(existing: string, pasted: string): string {
   return token;
 }
 
+function serializeWithToken(
+  instance: NonNullable<ReturnType<typeof useEditor>>,
+  token: string,
+  multiLine: boolean,
+): string {
+  const { state } = instance;
+  const { from, to } = state.selection;
+  const tokenNode = state.schema.text(token);
+  const tr = state.tr.delete(from, to);
+  const $pos = tr.doc.resolve(from);
+  const paragraph = state.schema.nodes.paragraph;
+  const hasMarks =
+    (state.storedMarks ?? $pos.marks()).length > 0 ||
+    ($pos.nodeBefore?.marks.length ?? 0) > 0 ||
+    ($pos.nodeAfter?.marks.length ?? 0) > 0;
+  const isSplittable =
+    $pos.parent.type.name === "paragraph" ||
+    $pos.parent.type.name === "heading";
+
+  if (multiLine && paragraph && isSplittable && $pos.depth > 0) {
+    const tokenParagraph = paragraph.create(null, tokenNode);
+    if ($pos.parentOffset === 0) {
+      tr.insert($pos.before(), tokenParagraph);
+    } else if ($pos.parentOffset === $pos.parent.content.size) {
+      tr.insert($pos.after(), tokenParagraph);
+    } else if (hasMarks || $pos.parent.type.name === "heading") {
+      tr.split(from);
+      tr.insert(tr.doc.resolve(from).after(), tokenParagraph);
+    } else {
+      tr.insert(from, tokenNode);
+    }
+  } else {
+    tr.insert(from, tokenNode);
+  }
+
+  const nextDoc = state.apply(tr).doc.toJSON() as JSONContent;
+  return instance.markdown
+    ? instance.markdown.serialize(nextDoc)
+    : instance.getMarkdown();
+}
+
+function prefixContinuationLines(text: string, prefix: string): string {
+  if (!prefix) return text;
+  const blank = prefix.trimEnd();
+  return text
+    .split("\n")
+    .map((line, index) => {
+      if (index === 0) return line;
+      return line ? `${prefix}${line}` : blank;
+    })
+    .join("\n");
+}
+
 export const RichMarkdownEditor = forwardRef<
   RichMarkdownEditorHandle,
   RichMarkdownEditorProps
@@ -294,7 +347,6 @@ export const RichMarkdownEditor = forwardRef<
   ref,
 ) {
   const lastEmittedRef = useRef(value);
-  const suppressUpdateRef = useRef(false);
   const pickerSelectionRef = useRef<{ from: number; to: number } | null>(null);
   const entryLinksRef = useRef(entryLinks);
   const brokenLabelRef = useRef(brokenLabel);
@@ -345,12 +397,19 @@ export const RichMarkdownEditor = forwardRef<
       const instance = editorRef.current;
       if (!instance) return false;
 
-      if (instance.isActive("codeBlock")) {
+      const inCodeBlock = instance.isActive("codeBlock");
+      if (inCodeBlock || instance.isActive("code")) {
         if (cleanedResult.removed > 0) {
           event.preventDefault();
-          if (cleaned)
-            instance.commands.insertContent({ type: "text", text: cleaned });
-          else instance.commands.deleteSelection();
+          if (cleaned) {
+            const { from, to } = instance.state.selection;
+            const text = inCodeBlock ? cleaned : cleaned.replace(/\n+/g, " ");
+            instance.view.dispatch(
+              instance.state.tr.insertText(text, from, to),
+            );
+          } else {
+            instance.commands.deleteSelection();
+          }
           return true;
         }
         return false;
@@ -359,14 +418,8 @@ export const RichMarkdownEditor = forwardRef<
       if (!canEditFormatted(cleaned)) {
         event.preventDefault();
         const token = makePasteToken(lastEmittedRef.current, cleaned);
-        suppressUpdateRef.current = true;
-        let serialized: string;
-        try {
-          instance.commands.insertContent({ type: "text", text: token });
-          serialized = instance.getMarkdown();
-        } finally {
-          suppressUpdateRef.current = false;
-        }
+        const multiLine = cleaned.includes("\n");
+        const serialized = serializeWithToken(instance, token, multiLine);
         const index = serialized.indexOf(token);
         const merged =
           index === -1
@@ -374,12 +427,17 @@ export const RichMarkdownEditor = forwardRef<
             : (() => {
                 const before = serialized.slice(0, index);
                 const after = serialized.slice(index + token.length);
-                const multiLine = cleaned.includes("\n");
+                const lastLine = before.slice(before.lastIndexOf("\n") + 1);
+                const prefix =
+                  multiLine && /^(?:> ?| +)$/.test(lastLine) ? lastLine : "";
+                const body = prefixContinuationLines(cleaned, prefix);
                 const padBefore =
-                  multiLine && before && !before.endsWith("\n") ? "\n\n" : "";
+                  multiLine && before && !before.endsWith("\n") && !prefix
+                    ? "\n\n"
+                    : "";
                 const padAfter =
                   multiLine && after && !after.startsWith("\n") ? "\n\n" : "";
-                return `${before}${padBefore}${cleaned}${padAfter}${after}`;
+                return `${before}${padBefore}${body}${padAfter}${after}`;
               })();
         lastEmittedRef.current = merged;
         onValueChangeRef.current(merged);
@@ -452,7 +510,7 @@ export const RichMarkdownEditor = forwardRef<
       handleClick,
     },
     onUpdate: ({ editor: current, transaction }) => {
-      if (!transaction.docChanged || suppressUpdateRef.current) {
+      if (!transaction.docChanged) {
         return;
       }
       const markdown = current.getMarkdown();

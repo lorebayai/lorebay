@@ -537,6 +537,7 @@
 }
 
 .root[data-variant="inline"] .editor {
+  overflow: visible;
   border: 0;
   border-radius: 0;
   background: transparent;

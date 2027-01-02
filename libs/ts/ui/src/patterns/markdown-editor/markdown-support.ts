@@ -101,10 +101,14 @@ export function canEditFormatted(markdown: string): boolean {
   const fenceMatches = normalized.match(fenceLine);
   if (fenceMatches && fenceMatches.length % 2 !== 0) return false;
 
-  const prose = normalized.replace(fencedBlock, "").replace(inlineCode, "");
+  const withoutFences = normalized.replace(fencedBlock, "");
+  if (hasUnsupportedBlockquote(withoutFences)) return false;
+
+  const prose = withoutFences
+    .replace(/^\s*>\s?.*$/gm, "")
+    .replace(inlineCode, "");
 
   if (
-    hasUnsupportedBlockquote(prose) ||
     hasTable(prose) ||
     deepHeading.test(prose) ||
     hasSetextUnderline(prose) ||
