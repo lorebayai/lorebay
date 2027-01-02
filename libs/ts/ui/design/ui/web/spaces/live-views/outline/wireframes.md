@@ -53,11 +53,11 @@ Stories in Storybook
 
 ## History
 
-Crew launch's history centers at 640 px with a back link to the goal and lists
-chapters newest first as quiet one-line closed rows (green check or red X with
-`Failed`, headline and date). Author, summary, cover thumbnail and key events
-sit inside the expanded body. The Crew FAQ and emails task's History lists its
-dated checkpoints with Copy link.
+Crew launch's history uses the centered goal history column with a back link
+to the goal. It lists chapters newest first as quiet one-line closed rows
+(green check or red X with `Failed`, headline and date). Author, summary,
+cover thumbnail and key events sit inside the expanded body. The Crew FAQ and
+emails task's History lists its dated checkpoints with Copy link.
 
 Stories in Storybook
 

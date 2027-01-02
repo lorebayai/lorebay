@@ -45,12 +45,12 @@ use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::person_requests::is_approved_archive;
 use super::request_arrivals_format::{
-    ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
-    format_check_flipped, format_goal_achieved, format_goal_changed, format_goal_dropped,
-    format_goal_not_yet, format_goal_ready, format_goal_reopened, format_goal_returned,
-    format_handoff, format_link_reported, format_not_in_plan, format_plan_result,
-    format_pursuit_released, format_readable_request, format_sent_back, format_taken_back,
-    format_unreadable_request, format_upstream_canceled, format_withdrawal,
+    ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_blocker_removed,
+    format_cancellation, format_check_flipped, format_goal_achieved, format_goal_changed,
+    format_goal_dropped, format_goal_not_yet, format_goal_ready, format_goal_reopened,
+    format_goal_returned, format_handoff, format_link_reported, format_not_in_plan,
+    format_plan_result, format_pursuit_released, format_readable_request, format_sent_back,
+    format_taken_back, format_unreadable_request, format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::{apply_due_void, apply_offer_void_meta};
@@ -247,6 +247,29 @@ impl NewArrival {
             actor_person_id: None,
             not_yet_reason: None,
             captured_target: target_session,
+            version: None,
+            created_at,
+        }
+    }
+
+    pub(super) fn blocker_removed(
+        (space_id, agent_id): (Uuid, Uuid),
+        task_id: Uuid,
+        blocker_id: Uuid,
+        actor_person_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id: Some(space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "blocker_removed",
+            request_id: None,
+            task_id: Some(task_id),
+            source_id: Some(blocker_id),
+            actor_person_id: Some(actor_person_id),
+            not_yet_reason: None,
+            captured_target: None,
             version: None,
             created_at,
         }
@@ -1141,8 +1164,8 @@ async fn readable_links(
     let linked: Vec<_> = rows
         .iter()
         .flat_map(|row| match row.kind.as_str() {
-            "acceptance" | "cancellation" | "not_in_plan" | "plan_result" | "return"
-            | "upstream_canceled" => [row.task_id, row.source_id],
+            "acceptance" | "blocker_removed" | "cancellation" | "not_in_plan" | "plan_result"
+            | "return" | "upstream_canceled" => [row.task_id, row.source_id],
             "not_me" if row.request_id.is_none() => [row.task_id, None],
             "link_reported" => [row.task_id, None],
             _ => [None, None],
@@ -1650,7 +1673,7 @@ async fn load_tasks(
         .filter_map(|row| row.task_id)
         .chain(
             rows.iter()
-                .filter(|row| row.kind == "upstream_canceled")
+                .filter(|row| matches!(row.kind.as_str(), "upstream_canceled" | "blocker_removed"))
                 .filter_map(|row| row.source_id),
         )
         .chain(requests.values().filter_map(|row| row.from_task_id))
@@ -1749,7 +1772,12 @@ async fn apply_due_holds(
     let mut picked = HashSet::new();
     for pick in due {
         if pick.hold.kind == "pick" {
-            picked.insert(pick.hold.request_id);
+            if !requests
+                .get(&pick.hold.request_id)
+                .is_some_and(|row| row.kind == "question" && row.words_removed)
+            {
+                picked.insert(pick.hold.request_id);
+            }
         } else if let Some(row) = requests.get_mut(&pick.hold.request_id) {
             apply_due_void(row, pick.hold.holder_person_id);
             if let Some(deadline) = pick.effective.expired_at() {
@@ -2094,6 +2122,7 @@ fn row_reaches_caller(
                     .and_then(|id| lookups.plans.get(&id))
                     .is_some_and(|plan| lookups.goals.contains_key(&plan.goal_id))
         }
+        "blocker_removed" => blocker_removed_reaches_caller(lookups, row),
         "upstream_canceled" => upstream_canceled_reaches_caller(lookups, row),
         kind if is_goal_notice(kind) => {
             notice_goal_id(row, (&lookups.pursuits, &lookups.flips, &lookups.plans))
@@ -2154,6 +2183,14 @@ async fn load_plan_result_headlines(
         .into_iter()
         .filter_map(|(id, row)| row.headline.map(|h| (id, h)))
         .collect())
+}
+
+fn blocker_removed_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
+    let open = row
+        .task_id
+        .and_then(|id| lookups.tasks.get(&id))
+        .is_some_and(|task| matches!(task.state.as_str(), "planned" | "working" | "waiting"));
+    reads_task(lookups, row.task_id) && reads_task(lookups, row.source_id) && open
 }
 
 fn upstream_canceled_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
@@ -2238,7 +2275,9 @@ fn request_row_reaches_caller(
 }
 
 fn is_hold_expired(req: &space_person_request::Model, expired_picks: &HashSet<Uuid>) -> bool {
-    req.host_kind.is_none() && expired_picks.contains(&req.id)
+    req.host_kind.is_none()
+        && !(req.kind == "question" && req.words_removed)
+        && expired_picks.contains(&req.id)
 }
 
 fn arrival_lookups<'a>(
@@ -2374,6 +2413,7 @@ fn render_agent_row(
         "acceptance" => Ok(format_acceptance(row, lookups)),
         "plan_result" => Ok(format_plan_result(row, lookups)),
         "not_in_plan" => Ok(format_not_in_plan(row, lookups)),
+        "blocker_removed" => Ok(format_blocker_removed(row, lookups)),
         "upstream_canceled" => Ok(format_upstream_canceled(row, lookups)),
         CHECK_FLIPPED => Ok(format_check_flipped(row, lookups)),
         "goal_returned" => Ok(format_goal_returned(row, lookups)),

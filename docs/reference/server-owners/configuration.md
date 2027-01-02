@@ -209,6 +209,7 @@ alone changes nothing:
 | `agents.advanced.start_tasks_considered` | `200` | `10` to `1000` | Candidate tasks inspected when building a session-start list. |
 | `agents.advanced.waiting_considered` | `100` | `10` to `1000` | Waiting requests inspected when building an agent's list. |
 | `agents.advanced.checkpoint_preview` | `20000` | `2000` to `100000` | Checkpoint characters included when an agent reads a task with its outline. |
+| `agents.advanced.finished_tasks_shown` | `3` | `1` to `100` | Recent finished tasks returned per agent row. |
 | `agents.advanced.feed.cards` | `25` | `1` to `100` | Feed cards returned per `list_feed` MCP call. |
 | `agents.advanced.feed.changes` | `5` | `1` to `50` | Newest changes kept per card before merging in `list_feed`. |
 | `agents.advanced.feed.text` | `200` | `50` to `2000` | Characters kept per change text before ellipsis truncation in `list_feed`. |
@@ -225,7 +226,7 @@ alone changes nothing:
 | `tasks.advanced.quiet_factor` | `2` | `1` to `20` | Multiplier of an agent's usual gap before a task becomes quiet. |
 | `tasks.advanced.quiet_samples` | `5` | `1` to `100` | Recorded gaps needed before using an agent's own usual gap. |
 | `tasks.advanced.stalled_after` | `24h` | `1h` to `30d` | Delay before a task is marked not started, an agent silent or a goal unpursued. |
-| `tasks.advanced.goals_done_shown_for` | `30d` | `1d` to `365d` | How long achieved or dropped goals remain listed. |
+| `tasks.advanced.goals_done_shown_for` | `30d` | `1d` to `365d` | How long reached or dropped goals remain listed. |
 | `tasks.advanced.goal_items_shown` | `20` | `1` to `100` | Done tasks and open questions included in one goal read. |
 | `tasks.advanced.goal_spend_margin` | `10` | `0` to `100` | Allowed budget lead ahead of elapsed time in percentage points. |
 | `tasks.advanced.goal_late_share` | `75` | `1` to `100` | Percentage of the deadline span after which a check must pass. |

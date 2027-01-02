@@ -894,6 +894,13 @@ impl crate::PersonRequestError {
                 proposal,
                 difference,
             } => proposal_changed_problem(proposal, difference),
+            Self::WordsRemoved(_) => Some(refusal(
+                "request.words_removed",
+                409,
+                "Question removed",
+                1,
+                self.message(),
+            )),
             _ => None,
         }
     }

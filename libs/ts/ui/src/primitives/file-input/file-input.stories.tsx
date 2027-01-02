@@ -49,6 +49,42 @@ export const PhotoUploading: Story = {
   ),
 };
 
+export const PhotoIndeterminate: Story = {
+  render: () => (
+    <Stage>
+      <PhotoExample state="uploading" indeterminate />
+    </Stage>
+  ),
+};
+
+export const PhotoNoConnection: Story = {
+  render: () => (
+    <Stage>
+      <PhotoExample state="uploaded" initialError="No connection" retryable />
+    </Stage>
+  ),
+};
+
+export const PhotoFailed: Story = {
+  render: () => (
+    <Stage>
+      <PhotoExample
+        state="uploaded"
+        initialError="Couldn’t be sent"
+        retryable
+      />
+    </Stage>
+  ),
+};
+
+export const PhotoTooBig: Story = {
+  render: () => (
+    <Stage>
+      <PhotoExample state="uploaded" initialError="Too big" />
+    </Stage>
+  ),
+};
+
 export const PhotoUploaded: Story = {
   render: () => (
     <Stage>
@@ -93,6 +129,58 @@ export const LogoUploading: Story = {
     <Stage>
       <LogoExample state="uploading" />
     </Stage>
+  ),
+};
+
+export const LogoIndeterminate: Story = {
+  render: () => (
+    <Stage>
+      <LogoExample state="uploading" indeterminate />
+    </Stage>
+  ),
+};
+
+export const LogoNoConnection: Story = {
+  render: () => (
+    <Stage>
+      <LogoExample state="uploaded" initialError="No connection" retryable />
+    </Stage>
+  ),
+};
+
+export const LogoFailed: Story = {
+  render: () => (
+    <Stage>
+      <LogoExample state="uploaded" initialError="Couldn’t be sent" retryable />
+    </Stage>
+  ),
+};
+
+export const LogoTooBig: Story = {
+  render: () => (
+    <Stage>
+      <LogoExample state="uploaded" initialError="Too big" />
+    </Stage>
+  ),
+};
+
+export const LogoLongGermanPhone: Story = {
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <main className={styles.phonePreview}>
+      <LogoExample
+        state="uploaded"
+        size="phone"
+        worst
+        retryable
+        initialError="Keine Verbindung zum Internet"
+        customLabels={{
+          retry: "Erneut senden",
+          remove: "Entfernen",
+          uploading: "Wird gerade gesendet",
+        }}
+      />
+    </main>
   ),
 };
 

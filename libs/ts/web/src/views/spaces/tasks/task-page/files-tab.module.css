@@ -3,6 +3,28 @@
   color: var(--color-on-surface);
 }
 
+.filesTab[data-phone] {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-block-size: 100%;
+}
+
+.emptyWrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-block-size: 100%;
+}
+
+.emptyPhone {
+  margin: auto;
+  padding: var(--space-lg);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-align: center;
+}
+
 .filesTab[data-phone] .preview {
   padding-inline: var(--space-md);
 }

@@ -115,16 +115,7 @@ pub(super) fn gone_line(code: &str, values: &Map<String, JsonValue>) -> Message 
             "file-gone-removed-version-at",
             "file-gone-removed-version-by"
         ),
-        FILE_GONE_DELETED => actor_line!(
-            code,
-            values,
-            "file-gone-deleted",
-            "file-gone-deleted-at",
-            "file-gone-deleted-by",
-            "file-gone-deleted-version",
-            "file-gone-deleted-version-at",
-            "file-gone-deleted-version-by"
-        ),
+        FILE_GONE_DELETED => deleted_line(code, values),
         _ => stored_unknown(code),
     }
 }
@@ -168,8 +159,75 @@ fn parse_at(values: &Map<String, JsonValue>) -> Result<Option<DateTime<Utc>>, ()
     }
 }
 
+fn deleted_line(code: &str, values: &Map<String, JsonValue>) -> Message {
+    let (Ok(version), Ok(at), Ok(by), Ok(reason)) = (
+        parse_version(values),
+        parse_at(values),
+        parse_by(values),
+        parse_text_field(values, "reason"),
+    ) else {
+        return stored_unknown(code);
+    };
+    match (version, at, by, reason) {
+        (Some(version), Some(at), Some(by), Some(reason)) => message!(
+            messages,
+            "file-gone-deleted-version-by-reason",
+            version = Value::Text(version.to_string()),
+            by = Value::Text(by),
+            at = date_value(at),
+            reason = Value::Text(reason),
+        ),
+        (None, Some(at), Some(by), Some(reason)) => message!(
+            messages,
+            "file-gone-deleted-by-reason",
+            by = Value::Text(by),
+            at = date_value(at),
+            reason = Value::Text(reason),
+        ),
+        (Some(version), Some(at), None, Some(reason)) => message!(
+            messages,
+            "file-gone-deleted-version-at-reason",
+            version = Value::Text(version.to_string()),
+            at = date_value(at),
+            reason = Value::Text(reason),
+        ),
+        (None, Some(at), None, Some(reason)) => message!(
+            messages,
+            "file-gone-deleted-at-reason",
+            at = date_value(at),
+            reason = Value::Text(reason),
+        ),
+        (Some(version), None, None, Some(reason)) => message!(
+            messages,
+            "file-gone-deleted-version-reason",
+            version = Value::Text(version.to_string()),
+            reason = Value::Text(reason),
+        ),
+        (None, None, None, Some(reason)) => message!(
+            messages,
+            "file-gone-deleted-reason",
+            reason = Value::Text(reason),
+        ),
+        (_, None, Some(_), _) => stored_unknown(code),
+        _ => actor_line!(
+            code,
+            values,
+            "file-gone-deleted",
+            "file-gone-deleted-at",
+            "file-gone-deleted-by",
+            "file-gone-deleted-version",
+            "file-gone-deleted-version-at",
+            "file-gone-deleted-version-by"
+        ),
+    }
+}
+
 fn parse_by(values: &Map<String, JsonValue>) -> Result<Option<String>, ()> {
-    match values.get("by") {
+    parse_text_field(values, "by")
+}
+
+fn parse_text_field(values: &Map<String, JsonValue>, key: &str) -> Result<Option<String>, ()> {
+    match values.get(key) {
         None => Ok(None),
         Some(JsonValue::String(text)) => Ok((!text.is_empty()).then(|| text.clone())),
         Some(_) => Err(()),

@@ -298,14 +298,17 @@ pub async fn answer_request_in_form(
     decide_in_form(write, caller, request, answer).await
 }
 
-pub(super) fn words_removed_line(request: &PersonRequest) -> Message {
-    let asker = match &request.details.asker {
+pub(super) fn asker_name(request: &PersonRequest) -> &str {
+    match &request.details.asker {
         RequestAsker::Agent { name, .. } | RequestAsker::Person { name, .. } => name,
-    };
+    }
+}
+
+pub(super) fn words_removed_line(request: &PersonRequest) -> Message {
     message!(
         messages,
         "request-form-words-removed",
-        asker = MessageValue::Text(asker.clone())
+        asker = MessageValue::Text(asker_name(request).to_owned())
     )
 }
 

@@ -140,6 +140,31 @@ impl Pursuit {
             })
     }
 
+    fn display_name(&self) -> String {
+        if self.sponsor_former && self.other_sponsor {
+            qualified_agent_name(
+                &self.bare_name,
+                Some(&former_person_name(&self.sponsor, true)),
+            )
+        } else {
+            self.addressed_name.clone()
+        }
+    }
+
+    /// The pursuing agent released when confirming `goal` reached, using reader-qualified
+    /// naming matching [`Self::released`].
+    pub(super) fn released_for_confirmation(&self, goal: &space_goal::Model) -> Option<GoalAgent> {
+        let finished_at = goal.finished_at?;
+        (goal.state == "achieved"
+            && self.row.ended_at == Some(finished_at)
+            && self.row.end_reason_code.as_deref() == Some("work_end.goal_achieved"))
+        .then(|| {
+            let mut agent = self.agent.clone();
+            agent.name = self.display_name();
+            agent
+        })
+    }
+
     /// Why the agent stopped, when that happened since the goal last became active.
     pub(super) fn released(
         &self,
@@ -150,14 +175,7 @@ impl Pursuit {
         let reason = StoredReason::pursuit(&self.row)?
             .message(catalogs)
             .english();
-        let name = if self.sponsor_former && self.other_sponsor {
-            qualified_agent_name(
-                &self.bare_name,
-                Some(&former_person_name(&self.sponsor, true)),
-            )
-        } else {
-            self.addressed_name.clone()
-        };
+        let name = self.display_name();
         (goal.state == "active" && at >= goal.active_since).then(|| GoalReleased {
             agent: PersonRef {
                 id: self.agent.id,
@@ -180,12 +198,22 @@ pub(super) async fn current_pursuers(
     caller: &Caller,
     goals: &[space_goal::Model],
 ) -> Result<HashMap<Uuid, GoalPursuer>, GoalError> {
+    Ok(pursuits_and_pursuers(at, caller, goals).await?.1)
+}
+
+/// Latest pursuits and currently active pursuers for `goals` in one bulk query.
+pub(super) async fn pursuits_and_pursuers(
+    at: (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    goals: &[space_goal::Model],
+) -> Result<(HashMap<Uuid, Pursuit>, HashMap<Uuid, GoalPursuer>), GoalError> {
     let ids: Vec<_> = goals.iter().map(|goal| goal.id).collect();
     let pursuits = latest_pursuits(at, caller, &ids).await?;
-    Ok(goals
+    let pursuers = goals
         .iter()
         .filter_map(|goal| Some((goal.id, pursuits.get(&goal.id)?.pursuer(goal)?)))
-        .collect())
+        .collect();
+    Ok((pursuits, pursuers))
 }
 
 /// The latest pursuit of each goal that has one.

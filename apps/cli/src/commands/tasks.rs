@@ -37,15 +37,9 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
         TaskCommand::Accept { .. } | TaskCommand::Decline { .. } | TaskCommand::Return { .. } => {
             run_verdict(command, store).await
         }
-        TaskCommand::AskSponsor { space, task, words } => {
-            ask_sponsor(store, space.as_deref(), &task, &words).await
-        }
-        TaskCommand::Cancel {
-            space,
-            task_id,
-            reason,
-            yes,
-        } => run_cancel(store, space, task_id, reason, yes).await,
+        TaskCommand::AskSponsor { .. }
+        | TaskCommand::Cancel { .. }
+        | TaskCommand::RemoveBlocker { .. } => run_task_action(command, store).await,
         TaskCommand::Change(options) => run_change(store, options).await,
         TaskCommand::Checkpoint(options) => checkpoint(store, options).await,
         TaskCommand::Claim(options) => claim(store, options).await,
@@ -108,6 +102,26 @@ async fn run_suggestion(command: TaskCommand, store: &Store) -> Result<Outcome> 
     }
 }
 
+async fn run_task_action(command: TaskCommand, store: &Store) -> Result<Outcome> {
+    match command {
+        TaskCommand::AskSponsor { space, task, words } => {
+            ask_sponsor(store, space.as_deref(), &task, &words).await
+        }
+        TaskCommand::Cancel {
+            space,
+            task_id,
+            reason,
+            yes,
+        } => run_cancel(store, space, task_id, reason, yes).await,
+        TaskCommand::RemoveBlocker {
+            space,
+            task,
+            blocker,
+        } => run_remove_blocker(store, space, task, blocker).await,
+        _ => Err(Failure::local(CLI_USAGE, "expected task action subcommand")),
+    }
+}
+
 async fn run_list(
     store: &Store,
     space: Option<&str>,
@@ -140,6 +154,17 @@ async fn run_cancel(
 ) -> Result<Outcome> {
     let (space, task) = task_named(store, space.as_deref(), &task_id).await?;
     cancel(&space, &task, &reason, yes).await
+}
+
+async fn run_remove_blocker(
+    store: &Store,
+    space: Option<String>,
+    task: String,
+    blocker: String,
+) -> Result<Outcome> {
+    let (space, task) = task_named(store, space.as_deref(), &task).await?;
+    let blocker = records::same_space_item(&space, &blocker, RecordKind::Task, "blocker").await?;
+    remove_blocker(&space, &task, &blocker).await
 }
 
 async fn run_change(store: &Store, options: TaskChangeOptions) -> Result<Outcome> {
@@ -719,6 +744,22 @@ async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result
     Ok(task_output(body, None))
 }
 
+async fn remove_blocker(space: &Space, task_id: &str, blocker_id: &str) -> Result<Outcome> {
+    let http = Http::for_session(&space.session)?;
+    let (space, id) = super::pin_target(
+        &http,
+        space,
+        Some((&space.path(&[TASKS, task_id])?, "task_id")),
+    )
+    .await?;
+    let id = id.ok_or_else(http::invalid_response)?;
+    let path = space.path(&[TASKS, &id, "blockers", blocker_id])?;
+    let body = http
+        .authorized(&space.session, Method::DELETE, &path, None)
+        .await?;
+    Ok(task_output(body, None))
+}
+
 async fn list(
     space: &Space,
     page: Page,
@@ -1166,6 +1207,19 @@ fn push_plan_fields(body: &Value, fields: &mut Vec<Field>) {
     for (label, field) in [("Blocked by", "blocked_by"), ("Blocks", "blocks")] {
         push_plan_lines(label, &body[field], fields, linked_task_line);
     }
+    push_plan_lines(
+        "Blockers removed",
+        &body["blockers_removed"],
+        fields,
+        |entry| {
+            format!(
+                "{} · {} · {}",
+                linked_task_line(&entry["task"]),
+                display_value(&entry["by"]["name"]),
+                display_time(&entry["at"]),
+            )
+        },
+    );
     push_plan_lines("Sub-tasks", &body["subtasks"], fields, |task| {
         let line = linked_task_line(task);
         match task["agent_name"].as_str() {

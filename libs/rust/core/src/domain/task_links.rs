@@ -1,13 +1,14 @@
 //! A planned task's brief, the tasks it is blocked by and the Knowledge it links.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::slice::from_ref;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use lorebay_messages::{Value, message};
 use lorebay_types::{Reference, Secret, is_id_shaped};
-use sea_orm::{DatabaseTransaction, DbErr, Set};
-use serde::Serialize;
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -19,14 +20,18 @@ use super::live::readable_live_tasks;
 use super::request_arrivals::NewArrival;
 use super::space_access::{SpaceAccessError, tenant_space};
 use super::stored::{require_stored_id, stored_time};
+use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::task_input::validate_one_line;
-use super::{AgentMark, KnowledgeTarget, Task, TaskError, TaskFlag, TaskFlagKind, TaskState};
+use super::{
+    AgentMark, KnowledgeTarget, Task, TaskError, TaskFlag, TaskFlagKind, TaskState, TaskTarget,
+    TaskWaitingPerson, TaskWrite,
+};
 use crate::entity::{space_task as task, space_task_blocker as blocker, space_task_knowledge};
 use crate::repository::{
     GoalPursuitRepository, KnowledgeRepository, TaskBlockerRepository, TaskKnowledgeRepository,
     TaskRepository,
 };
-use crate::{Caller, LibraryState, TextSanitizer, Write, messages};
+use crate::{Caller, LibraryState, TextSanitizer, Write, WriteOperation, messages};
 
 // The task contract names a person at most 100 sub-tasks, so another number would break it.
 pub(crate) const PERSON_SUBTASKS_MAX: usize = 100;
@@ -90,12 +95,80 @@ impl TaskLinks {
     }
 }
 
+/// Input for taking one canceled blocker out of a task's `blocked_by` list.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RemoveTaskBlockerInput {
+    pub blocker: String,
+}
+
+/// A canceled blocker removed from a task, with who removed it and when.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RemovedBlocker {
+    pub task: TaskLink,
+    pub by: TaskWaitingPerson,
+    pub at: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct StoredRemovedBlocker {
+    blocker_id: Uuid,
+    person_id: Uuid,
+    at: i64,
+}
+
+/// Takes one canceled blocker out of `target`'s `blocked_by` list at once.
+pub async fn remove_task_blocker(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    input: RemoveTaskBlockerInput,
+) -> Result<TaskWrite, TaskError> {
+    caller.person()?;
+    write
+        .begin_operation(caller, WriteOperation::RemoveTaskBlocker, target.into())
+        .await??;
+    let row = check_task(
+        write.access(),
+        caller,
+        target.check(TaskAction::RemoveBlocker),
+    )
+    .await?;
+    let (blocker, links) = resolve_removable_blocker(write, caller, &row, &input.blocker).await?;
+    let removed = TaskBlockerRepository::builder()
+        .connection(write.transaction())
+        .tenant_id(row.tenant_id)
+        .build()
+        .delete_link(row.id, blocker.id)
+        .await?;
+    if !removed {
+        return Err(TaskAccessError::StateInvalid(row.state.clone()).into());
+    }
+    let now = write.now_millis()?;
+    let person_id = require_stored_id(&caller.person_id)?;
+    let row = append_removed_blocker(write, row, (blocker.id, person_id, now)).await?;
+    record_removed_blocker_effects(write, caller, (&row, &blocker, &links), (person_id, now))
+        .await?;
+    super::tasks::task_write_response(write, caller, row, Vec::new()).await
+}
+
 type Reader<'a> = (&'a LibraryState, Option<&'a Caller>);
+
+pub(super) fn stored_removed_blocker_person_ids(
+    value: Option<&serde_json::Value>,
+) -> Result<Vec<String>, TaskError> {
+    Ok(parse_removed_blockers(value)?
+        .into_iter()
+        .map(|entry| entry.person_id.to_string())
+        .collect())
+}
 
 pub(super) async fn add_task_links(
     (state, caller): (&LibraryState, &Caller),
     tx: &DatabaseTransaction,
-    (id, task): (Uuid, &mut Task),
+    (id, raw_blockers_removed, task): (Uuid, Option<&serde_json::Value>, &mut Task),
+    people: (&HashMap<String, String>, &HashSet<String>),
     timing: (DateTime<Utc>, Duration),
 ) -> Result<(), TaskError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
@@ -106,7 +179,194 @@ pub(super) async fn add_task_links(
     {
         links.apply(task);
     }
+    add_removed_blockers(
+        (state, caller),
+        tx,
+        (raw_blockers_removed, task),
+        people,
+        timing,
+    )
+    .await?;
     add_subtasks((state, caller), tx, (id, task), timing).await
+}
+
+async fn add_removed_blockers(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    (raw, task): (Option<&serde_json::Value>, &mut Task),
+    (names, former): (&HashMap<String, String>, &HashSet<String>),
+    timing: (DateTime<Utc>, Duration),
+) -> Result<(), TaskError> {
+    let stored = parse_removed_blockers(raw)?;
+    if stored.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<_> = stored
+        .iter()
+        .map(|entry| entry.blocker_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let references = Box::pin(linked_tasks(
+        (state, Some(caller)),
+        tx,
+        &ids,
+        timing,
+        holder_or_planner,
+    ))
+    .await?;
+    task.blockers_removed = stored
+        .into_iter()
+        .filter_map(|entry| {
+            let (_, link) = references.get(&entry.blocker_id)?;
+            let person_id = entry.person_id.to_string();
+            let name = names
+                .get(&person_id)
+                .cloned()
+                .unwrap_or_else(|| "a former member".to_owned());
+            Some(RemovedBlocker {
+                task: link.clone(),
+                by: TaskWaitingPerson {
+                    id: person_id.clone(),
+                    name,
+                    former: former.contains(&person_id) || !names.contains_key(&person_id),
+                },
+                at: entry.at,
+            })
+        })
+        .collect();
+    Ok(())
+}
+
+fn parse_removed_blockers(
+    value: Option<&serde_json::Value>,
+) -> Result<Vec<StoredRemovedBlocker>, TaskError> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_value(value.clone())
+        .map_err(|error| DbErr::Type(format!("Invalid blockers_removed: {error}")).into())
+}
+
+async fn resolve_removable_blocker(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &task::Model,
+    reference: &str,
+) -> Result<(task::Model, Vec<blocker::Model>), TaskError> {
+    let tx = write.transaction();
+    let blocker = tasks_by_reference(tx, &row.space_id.to_string(), &[reference.to_owned()])
+        .await?
+        .into_iter()
+        .next()
+        .flatten()
+        .ok_or(TaskError::NotFound)?;
+    let readable = readable_live_tasks(write.state(), tx, Some(caller), from_ref(&blocker)).await?;
+    if !readable.contains(&blocker.id) {
+        return Err(TaskError::NotFound);
+    }
+    let links = TaskBlockerRepository::builder()
+        .connection(tx)
+        .tenant_id(row.tenant_id)
+        .build()
+        .blocking(&[row.id])
+        .await?;
+    if blocker.state != "canceled" || !links.iter().any(|link| link.blocked_by_id == blocker.id) {
+        return Err(TaskAccessError::StateInvalid(row.state.clone()).into());
+    }
+    Ok((blocker, links))
+}
+
+async fn append_removed_blocker(
+    write: &Write<'_>,
+    row: task::Model,
+    (blocker_id, person_id, at): (Uuid, Uuid, i64),
+) -> Result<task::Model, TaskError> {
+    let mut list = parse_removed_blockers(row.blockers_removed.as_ref())?;
+    list.push(StoredRemovedBlocker {
+        blocker_id,
+        person_id,
+        at,
+    });
+    let value = serde_json::to_value(list).map_err(anyhow::Error::from)?;
+    let mut active = row.into_active_model();
+    active.blockers_removed = Set(Some(value));
+    Ok(active.update(write.transaction()).await?)
+}
+
+async fn record_removed_blocker_effects(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (row, blocker, links): (&task::Model, &task::Model, &[blocker::Model]),
+    (person_id, now): (Uuid, i64),
+) -> Result<(), TaskError> {
+    let remaining: Vec<_> = links
+        .iter()
+        .map(|link| link.blocked_by_id)
+        .filter(|id| *id != blocker.id)
+        .collect();
+    let still_canceled = !remaining.is_empty()
+        && TaskRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .by_ids(&remaining)
+            .await?
+            .iter()
+            .any(|task| task.state == "canceled");
+    if !still_canceled {
+        let after = super::task_leases::current_flags(write, row, now).await?;
+        let mut before = after.clone();
+        before.push(TaskFlag {
+            kind: TaskFlagKind::UpstreamCanceled,
+            words: String::new(),
+        });
+        super::task_leases::record_flag_change(
+            write,
+            &caller.tenant_id,
+            row,
+            (&before, &after),
+            stored_time(now)?.to_utc(),
+        )?;
+    }
+    super::task_leases::task_event(
+        write,
+        &caller.tenant_id,
+        row,
+        (crate::TASK_BLOCKER_REMOVED, &row.state),
+        now,
+    )?;
+    if let Some(agent) = current_planner_agent(write.transaction(), row).await? {
+        write.queue_arrival(
+            row.tenant_id,
+            NewArrival::blocker_removed(
+                (row.space_id, agent),
+                row.id,
+                blocker.id,
+                person_id,
+                stored_time(now)?,
+            ),
+        );
+    }
+    Ok(())
+}
+
+async fn current_planner_agent(
+    tx: &DatabaseTransaction,
+    row: &task::Model,
+) -> Result<Option<Uuid>, DbErr> {
+    let pursuer = if let Some(goal_id) = row.goal_id {
+        GoalPursuitRepository::builder()
+            .connection(tx)
+            .build()
+            .latest_for(&[goal_id])
+            .await?
+            .into_iter()
+            .find(|pursuit| pursuit.ended_at.is_none())
+            .map(|pursuit| pursuit.agent_id)
+    } else {
+        None
+    };
+    Ok(pursuer.or(row.planner_agent_id))
 }
 
 async fn add_subtasks(

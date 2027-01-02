@@ -44,7 +44,7 @@ see [Rules](rules.md); for roles, see
 | [`cancel_task`](#cancel_task) | Write (destructive) | `task_id`, `reason` | Cancel a held Working or Waiting task using task_id, ending it as Canceled while preserving any partial result (finished and Planned tasks return task.state_invalid). |
 | [`change_task`](#change_task) | Write (destructive) | `task_id` | Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. |
 | [`claim_task`](#claim_task) | Write | `task_id` | Claim a planned task or take the next attempt on a returned done task. |
-| [`confirm_goal`](#confirm_goal) | Write | `goal_id` | Confirm an active finite goal achieved on your person's word, by goal_id. |
+| [`confirm_goal`](#confirm_goal) | Write | `goal_id` | Confirm an active finite goal reached on your person's word, by goal_id. |
 | [`correct_suggestion`](#correct_suggestion) | Write | `suggestion_id`, `words` | Send a correcting follow-up to an unanswered goal suggestion already read back, by suggestion_id. |
 | [`create_space`](#create_space) | Write | `name` | Create a new space for your person and start working in it. |
 | [`create_task`](#create_task) | Write | `title`, `parent` | Plan a child task under parent, the ID of a Working task you hold. |
@@ -423,6 +423,7 @@ Ask a person for approval before an action, with the exact values it acts on. Pa
 | `arguments.username` | `string` | No |  |
 | `arguments.version` | `integer` | No | min 1. |
 | `arguments.visibility` | `string` | No | Values: `open`, `private`. |
+| `check_id` | `string` | No |  |
 | `file` | `object` | No |  |
 | `file.id` | `string` | Yes | The file’s UUID in the request’s space. |
 | `file.version_id` | `string` | No | Optional version UUID to pin; omit to pin the latest live completed version. |
@@ -446,6 +447,7 @@ Ask a person a Question, with optional choices and a written-answer option. Leav
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
+| `check_id` | `string` | No |  |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `if_no_answer` | `object` | No |  |
 | `if_no_answer.by` | `string` | Yes | `if_no_answer.by` must be a UTC time, such as 2026-12-24T09:00:00Z. |
@@ -557,7 +559,7 @@ Claim a planned task or take the next attempt on a returned done task. Repeating
 
 **Annotations:** Write
 
-Confirm an active finite goal achieved on your person's word, by goal_id. First send without confirm to read the preview and revision (no quote needed), tell your person what confirming does, then send revision, confirm: true, and their exact words in quote. Never use this for your own judgment; a pursuing or asking agent, or any agent while a check has only a claimed pass, cannot confirm it. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Confirm an active finite goal reached on your person's word, by goal_id. First send without confirm to read the preview and revision (no quote needed), tell your person what confirming does, then send revision, confirm: true, and their exact words in quote. Never use this for your own judgment; a pursuing or asking agent, or any agent while a check has only a claimed pass, cannot confirm it. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1194,6 +1196,7 @@ Record your person's Not yet answer on an Achievement request by goal_id, with a
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
+| `check_id` | `string` | No | Optional check ID on this goal that Not yet concerns. |
 | `goal_id` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `quote` | `string` | No | max len 20000. |
