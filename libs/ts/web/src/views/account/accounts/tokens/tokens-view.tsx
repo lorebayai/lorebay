@@ -2,155 +2,113 @@
 
 import { useTranslations } from "#translator";
 import { AccessRecordRow } from "@lorebay/ui/access-record-row";
-import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
-import type { Translate } from "@lorebay/ui/messages";
-import { NoListMatches, PageListState } from "../../../../shell/state-view";
 import { Button } from "@lorebay/ui/button";
-import { Card } from "@lorebay/ui/card";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
-import { FactList } from "@lorebay/ui/fact-list";
-import { Icon } from "@lorebay/ui/icon";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
-import { SearchField } from "@lorebay/ui/search-field";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import {
-  MaskedToken,
   SecretOnceField,
   type SecretOnceDismissal,
 } from "@lorebay/ui/secret-once-field";
 import { SettingsTray } from "@lorebay/ui/tray";
-import { ChevronRight, Plus, X } from "lucide-react";
-import { Activity, useId, useRef, type MouseEvent } from "react";
+import type { Translate } from "@lorebay/ui/messages";
+import { MoreHorizontal } from "lucide-react";
+import { Activity, useRef, useState } from "react";
+import { PageListState } from "../../../../shell/state-view";
 import {
   AccountPage,
   useAccountDestination,
   type AccountPageProps,
 } from "../account-page";
-import { TokenForm, TokenFreshSignIn, TokenReference } from "./token-dialogs";
 import {
+  TokenDetailDialog,
+  TokenForm,
+  TokenProofDialog,
+  TokenReferenceBody,
+} from "./token-dialogs";
+import {
+  isEndedTokenState,
+  isExpiringSoon,
   tokenReach,
-  tokenStateTone,
-  type TokenAccess,
   type TokenDialog,
   type TokenDraft,
-  type TokenRecord,
   type TokenNamespace,
+  type TokenProofOptions,
+  type TokenRecord,
+  type TokenState,
 } from "./token-model";
 import styles from "./tokens-view.module.css";
-import { isPlainLinkClick } from "../../../../shell/route-navigation";
 
 export type TokensViewProps = AccountPageProps & {
   tokens: readonly Extract<TokenRecord, { kind: "token" }>[];
   terminals: readonly Extract<TokenRecord, { kind: "terminal" }>[];
   namespaces: readonly TokenNamespace[];
-  selectedId?: string;
   dialog?: TokenDialog;
-  search?: { query: string; onChange: (query: string) => void };
+  proof?: TokenProofOptions;
   feedback?: string;
-  hideToolbarAction?: boolean;
-  reference: { href?: string; actorExample: string };
-  onSelect: (id?: string) => void;
-  onOpen: (dialog: "create" | "reference" | "end") => void;
+  reference: { actorExample: string };
+  hideHeaderAction?: boolean;
+  onOpenCreate: () => void;
+  onOpenDetail: (id: string) => void;
+  onOpenEnd: (id: string, kind: TokenRecord["kind"]) => void;
   onClose: () => void;
+  onBackToForm: (draft: TokenDraft) => void;
   onSubmit: (draft: TokenDraft) => void;
-  onFreshSignIn: (draft: TokenDraft, code?: string) => void;
+  onVerifyPassword: (draft: TokenDraft, password: string) => void;
   onEnd: (id: string, kind: TokenRecord["kind"]) => void;
   onDismissSecret: (id: string, result: SecretOnceDismissal) => void;
 };
 
-const isolate = (value: string) => `\u2068${value}\u2069`;
-
-function tokenStateLabel(
-  t: Translate,
-  state: Extract<TokenRecord, { kind: "token" }>["state"],
-) {
+function tokenStateLabel(t: Translate, state: TokenState): string {
   switch (state) {
     case "active":
       return t("web.account.tokens.states.active");
-    case "expiring":
-      return t("web.account.tokens.states.expiring");
     case "waiting":
       return t("web.account.tokens.states.waiting");
     case "held":
       return t("web.account.tokens.states.held");
     case "stopped":
       return t("web.account.tokens.states.stopped");
+    case "revoked":
+      return t("web.account.tokens.states.revoked");
+    case "expired":
+      return t("web.account.tokens.states.expired");
   }
 }
 
-function tokenAccessLabel(t: Translate, scope: TokenAccess) {
-  return t(
-    scope === "read"
-      ? "web.account.tokens.access.read"
-      : "web.account.tokens.access.write",
-  );
-}
-
-function recordStatus(t: Translate, item: TokenRecord) {
-  if (item.kind === "terminal")
-    return { label: item.lastUsed, tone: "on" as const };
-  const label = tokenStateLabel(t, item.state);
-  const tone = tokenStateTone(item.state);
-  if (item.state === "active" || item.state === "expiring")
+function tokenStatus(
+  t: Translate,
+  item: Extract<TokenRecord, { kind: "token" }>,
+): { label: string; tone: "neutral" | "risk" | "info" } {
+  if (item.state === "active") {
+    if (isExpiringSoon(item.daysLeft, item.state)) {
+      const days = Math.max(0, item.daysLeft);
+      return {
+        label:
+          days === 0
+            ? t("web.account.tokens.endsToday")
+            : t("web.account.tokens.endsInDays", { count: days }),
+        tone: "risk",
+      };
+    }
     return {
-      tone,
-      label: t("web.account.tokens.stateStops", {
-        state: label,
-        date: item.expiry.label,
-      }),
+      label: t("web.account.tokens.endsDate", { date: item.expiresLabel }),
+      tone: "neutral",
     };
-  return { label, tone };
-}
-
-function RecordRow({
-  item,
-  opened,
-  onOpen,
-}: {
-  item: TokenRecord;
-  opened: boolean;
-  onOpen: (event: MouseEvent<HTMLElement>) => void;
-}) {
-  const t = useTranslations();
-  const isToken = item.kind === "token";
-  const status = recordStatus(t, item);
-  const reach = tokenReach(item);
-  return (
-    <AccessRecordRow
-      kind={item.kind}
-      name={item.name}
-      description={isToken ? (item.reason ? isolate(item.reason) : "") : reach}
-      status={status.label}
-      tone={status.tone}
-      expanded={opened}
-      onClick={onOpen}
-    />
-  );
-}
-
-function RecordList({
-  items,
-  selectedId,
-  onOpen,
-}: {
-  items: readonly TokenRecord[];
-  selectedId?: string;
-  onOpen: (id: string, event: MouseEvent<HTMLElement>) => void;
-}) {
-  return (
-    <ul className={styles.list} role="list">
-      {items.map((item) => (
-        <RecordRow
-          key={item.id}
-          item={item}
-          opened={selectedId === item.id}
-          onOpen={(event) => {
-            onOpen(item.id, event);
-          }}
-        />
-      ))}
-    </ul>
-  );
+  }
+  if (item.state === "waiting") {
+    return { label: tokenStateLabel(t, item.state), tone: "info" };
+  }
+  if (item.state === "held") {
+    return { label: tokenStateLabel(t, item.state), tone: "risk" };
+  }
+  return { label: tokenStateLabel(t, item.state), tone: "neutral" };
 }
 
 export function TokensView({
@@ -178,12 +136,10 @@ export function TokensView({
           frame={frame}
           {...props}
           offline={offline}
-          onOpen={(kind) => {
-            if (kind === "reference") props.onOpen(kind);
-            else guardChange(props.onOpen)(kind);
-          }}
+          onOpenCreate={guardChange(props.onOpenCreate)}
+          onOpenEnd={guardChange(props.onOpenEnd)}
           onSubmit={guardChange(props.onSubmit)}
-          onFreshSignIn={guardChange(props.onFreshSignIn)}
+          onVerifyPassword={guardChange(props.onVerifyPassword)}
           onEnd={guardChange(props.onEnd)}
         />
       )}
@@ -197,299 +153,244 @@ function TokensBody({
   tokens,
   terminals,
   namespaces,
-  selectedId,
   dialog,
-  search,
+  proof,
   offline,
   feedback,
-  hideToolbarAction,
   reference,
-  onSelect,
-  onOpen,
+  hideHeaderAction,
+  onOpenCreate,
+  onOpenDetail,
+  onOpenEnd,
   onClose,
+  onBackToForm,
   onSubmit,
-  onFreshSignIn,
+  onVerifyPassword,
   onEnd,
   onDismissSecret,
 }: Omit<TokensViewProps, "state" | "onRetry" | "onBack" | "guardChange"> & {
   offline: boolean;
 }) {
   const t = useTranslations();
-  const format = useFormats();
-  const paneTitle = useId();
-  const newButton = useRef<HTMLElement | null>(null);
+  const newButton = useRef<HTMLButtonElement | null>(null);
+  const [referenceOpen, setReferenceOpen] = useState(false);
   const agentsHref = useAccountDestination(
     frame,
     "my_agents",
     frame.personalLinks.agents,
   );
-  const referenceHref = useAccountDestination(
-    frame,
-    "api_reference",
-    reference.href,
-  );
-  const opener = useRef<HTMLElement | null>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
-  const searchInput = useRef<HTMLInputElement>(null);
-  const selected =
-    tokens.find(({ id }) => id === selectedId) ??
-    terminals.find(({ id }) => id === selectedId);
-  const token = selected?.kind === "token" ? selected : undefined;
+  const whollyEmpty = tokens.length === 0 && terminals.length === 0;
   const visibleDialog =
-    offline && dialog?.kind !== "receipt" && dialog?.kind !== "reference"
-      ? undefined
-      : dialog;
-  const visible = [...tokens]
-    .sort((a, b) => format.compare(a.expiry.date, b.expiry.date))
-    .filter(
-      (record) =>
-        !search ||
-        matchesFoldedText(
-          `${record.name} ${tokenReach(record)} ${record.reason ?? ""}`,
-          search.query,
-        ),
-    );
-  const confirm = visibleDialog?.kind === "end" && selected;
-  const closePane = () => {
-    onSelect(undefined);
-    requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
-  };
-  function openRecord(id: string, event: MouseEvent<HTMLElement>) {
-    if (selectedId === id) {
-      closePane();
-      return;
-    }
-    opener.current = event.currentTarget;
-    onSelect(id);
-    requestAnimationFrame(() => {
-      closeButton.current?.focus({ preventScroll: true });
-    });
-  }
-
-  function openNew() {
-    if (document.activeElement instanceof HTMLElement)
-      newButton.current = document.activeElement;
-    onOpen("create");
-  }
+    offline && dialog?.kind !== "receipt" ? undefined : dialog;
+  const detailToken =
+    visibleDialog?.kind === "detail"
+      ? tokens.find(({ id }) => id === visibleDialog.tokenId)
+      : undefined;
+  const endTarget =
+    visibleDialog?.kind === "end"
+      ? visibleDialog.targetKind === "token"
+        ? tokens.find(({ id }) => id === visibleDialog.targetId)
+        : terminals.find(({ id }) => id === visibleDialog.targetId)
+      : undefined;
 
   return (
     <div
       className={styles.page}
       data-compact={compact || undefined}
-      data-page-empty={
-        (tokens.length === 0 && terminals.length === 0) || undefined
-      }
-      onKeyDown={(event) => {
-        if (
-          event.key === "Escape" &&
-          !event.nativeEvent.isComposing &&
-          selected &&
-          !visibleDialog &&
-          !event.defaultPrevented
-        )
-          closePane();
-      }}
+      data-page-empty={whollyEmpty || undefined}
     >
-      <div className={styles.toolbar}>
-        <Link
-          className={styles.reference}
-          href={referenceHref}
-          render={referenceHref ? undefined : <button type="button" />}
-          onClick={(event) => {
-            if (referenceHref) {
-              if (!isPlainLinkClick(event)) return;
-              event.preventDefault();
-            }
-            onOpen("reference");
-          }}
-        >
-          {t("web.account.tokens.reference.link")} <Icon icon={ChevronRight} />
-        </Link>
-        {!offline && !hideToolbarAction && tokens.length > 0 && (
-          <Button
-            size="page-action"
-            variant={visibleDialog ? "secondary" : "primary"}
-            leadingIcon={Plus}
-            onClick={openNew}
-          >
-            {t("web.account.tokens.newToken")}
-          </Button>
-        )}
-      </div>
+      {compact && !whollyEmpty && (
+        <div className={styles.phoneTop}>
+          <p className={styles.phoneSubtitle}>
+            {t("web.account.tokens.subtitle")}
+          </p>
+          {!offline && !hideHeaderAction && (
+            <Button
+              ref={newButton}
+              size="page-action"
+              variant="primary"
+              onClick={onOpenCreate}
+            >
+              {t("web.account.tokens.newToken")}
+            </Button>
+          )}
+        </div>
+      )}
       {feedback && (
         <p role="status" className={styles.feedback}>
           {feedback}
         </p>
       )}
-      <div
-        className={styles.collections}
-        data-open={Boolean(selected) || undefined}
-      >
+      {whollyEmpty ? (
+        <PageListState
+          title={t("web.account.tokens.emptyTitle")}
+          line={t("web.account.tokens.emptyLine")}
+          action={
+            offline
+              ? undefined
+              : {
+                  label: t("web.account.tokens.newToken"),
+                  onClick: onOpenCreate,
+                }
+          }
+        />
+      ) : (
         <div className={styles.groups}>
           <SettingsTray>
-            {search && tokens.length > 0 && (
-              <div className={styles.search}>
-                <SearchField
-                  data-section-search=""
-                  label={t("web.account.tokens.findToken")}
-                  placeholder={t("web.account.tokens.findToken")}
-                  value={search.query}
-                  onValueChange={search.onChange}
-                  inputRef={searchInput}
-                />
-              </div>
-            )}
             {tokens.length === 0 ? (
-              <PageListState
-                title={t("web.account.tokens.emptyTitle")}
-                line={t("web.account.tokens.emptyLine")}
-                action={
-                  offline
-                    ? undefined
-                    : {
-                        label: t("web.account.tokens.newToken"),
-                        onClick: openNew,
-                      }
-                }
-              />
-            ) : visible.length > 0 ? (
-              <RecordList
-                items={visible}
-                selectedId={selectedId}
-                onOpen={openRecord}
-              />
-            ) : (
-              <NoListMatches
-                message={t("web.account.tokens.noMatch")}
-                onClear={() => {
-                  search?.onChange("");
-                  searchInput.current?.focus();
-                }}
-              />
-            )}
-          </SettingsTray>
-          <SettingsTray
-            heading={t("web.account.tokens.terminals")}
-            trayClassName={compact ? styles.flatTray : undefined}
-          >
-            {terminals.length ? (
-              <RecordList
-                items={terminals}
-                selectedId={selectedId}
-                onOpen={openRecord}
-              />
-            ) : (
               <p className={styles.empty}>
-                {t("web.account.tokens.noTerminals", { brand: t("brand") })}
+                {t("web.account.tokens.noTokensYet")}
               </p>
+            ) : (
+              <ul className={styles.list} role="list">
+                {tokens.map((item) => {
+                  const status = tokenStatus(t, item);
+                  const access = t(
+                    item.can === "read"
+                      ? "web.account.tokens.rowAccess.read"
+                      : "web.account.tokens.rowAccess.write",
+                  );
+                  const phoneSummary = t("web.account.tokens.phoneSummary", {
+                    first: access,
+                    second: item.lastUsedInline,
+                  });
+                  const canRevoke = !offline && !isEndedTokenState(item.state);
+                  return (
+                    <AccessRecordRow
+                      key={item.id}
+                      kind="token"
+                      name={item.name}
+                      meta={access}
+                      lastUsed={item.lastUsed}
+                      phoneSummary={phoneSummary}
+                      status={status.label}
+                      tone={status.tone}
+                      reason={item.reason ?? undefined}
+                      action={
+                        <Menu presentation={compact ? "sheet" : "auto"}>
+                          <MenuTrigger
+                            render={
+                              <IconButton
+                                icon={MoreHorizontal}
+                                label={t("web.account.tokens.rowActions", {
+                                  name: item.name,
+                                })}
+                              />
+                            }
+                          />
+                          <MenuContent align="end">
+                            <MenuItem
+                              onClick={() => {
+                                onOpenDetail(item.id);
+                              }}
+                            >
+                              {t("web.account.tokens.menu.details")}
+                            </MenuItem>
+                            {canRevoke && (
+                              <MenuItem
+                                variant="danger"
+                                onClick={() => {
+                                  onOpenEnd(item.id, "token");
+                                }}
+                              >
+                                {t("web.account.tokens.menu.revoke")}
+                              </MenuItem>
+                            )}
+                          </MenuContent>
+                        </Menu>
+                      }
+                    />
+                  );
+                })}
+              </ul>
             )}
           </SettingsTray>
-          <p className={styles.agents}>
-            {t("web.account.tokens.agentsNote")}
-            {agentsHref && (
-              <>
-                {" "}
-                <Link
-                  href={agentsHref}
-                  onClick={(event) => {
-                    if (
-                      event.metaKey ||
-                      event.ctrlKey ||
-                      event.shiftKey ||
-                      event.altKey
-                    )
-                      return;
-                    event.preventDefault();
-                    frame.onNavigate(agentsHref);
-                  }}
-                >
-                  {t("web.account.tokens.myAgents")}{" "}
-                  <Icon icon={ChevronRight} />
-                </Link>
-              </>
-            )}
-          </p>
+          {terminals.length > 0 && (
+            <section className={styles.section}>
+              <h2 className={styles.sectionHeading}>
+                {t("web.account.tokens.terminals")}
+              </h2>
+              <SettingsTray>
+                <ul className={styles.list} role="list">
+                  {terminals.map((item) => {
+                    const phoneSummary = t("web.account.tokens.phoneSummary", {
+                      first: item.namespace,
+                      second: item.lastUsedInline,
+                    });
+                    return (
+                      <AccessRecordRow
+                        key={item.id}
+                        kind="terminal"
+                        name={item.name}
+                        meta={item.namespace}
+                        lastUsed={item.lastUsed}
+                        phoneSummary={phoneSummary}
+                        action={
+                          !offline ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className={styles.signOutButton}
+                              aria-label={t("web.account.tokens.signOutLabel", {
+                                name: item.name,
+                              })}
+                              onClick={() => {
+                                onOpenEnd(item.id, "terminal");
+                              }}
+                            >
+                              {t("web.account.tokens.signOut")}
+                            </Button>
+                          ) : undefined
+                        }
+                      />
+                    );
+                  })}
+                </ul>
+              </SettingsTray>
+            </section>
+          )}
         </div>
-        {selected && (
-          <Card
-            className={styles.detail}
-            render={<aside aria-labelledby={paneTitle} />}
-          >
-            <header className={styles.detailHead}>
-              <div>
-                <h2 id={paneTitle}>{selected.name}</h2>
-                {token?.reason && (
-                  <p className={styles.context}>{token.reason}</p>
-                )}
-              </div>
-              <IconButton
-                icon={X}
-                label={t("web.account.tokens.closeDetails")}
-                ref={closeButton}
-                onClick={closePane}
-              />
-            </header>
-            <FactList
-              variant="credential"
-              valueStyle="plain"
-              facts={[
-                {
-                  label: t("web.account.tokens.facts.actsIn"),
-                  value: tokenReach(selected),
-                },
-                ...(token
-                  ? [
-                      {
-                        label: t("web.account.tokens.facts.can"),
-                        value: tokenAccessLabel(t, token.scope),
-                      },
-                      {
-                        label: t("web.account.tokens.facts.state"),
-                        value: tokenStateLabel(t, token.state),
-                      },
-                      {
-                        label: t("web.account.tokens.facts.expires"),
-                        value: (
-                          <time dateTime={token.expiry.date}>
-                            {token.expiry.label}
-                          </time>
-                        ),
-                      },
-                      {
-                        label: t("web.account.tokens.facts.madeIn"),
-                        value: token.origin,
-                      },
-                      {
-                        label: t("web.account.tokens.facts.token"),
-                        value: <MaskedToken masked={token.masked} />,
-                      },
-                    ]
-                  : []),
-                {
-                  label: t("web.account.tokens.facts.lastUsed"),
-                  value: selected.lastUsed,
-                },
-              ]}
-            />
-            {!offline && (
-              <footer className={styles.detailFoot}>
-                <Button
-                  variant="ghost"
-                  size="page-action"
-                  onClick={() => {
-                    onOpen("end");
-                  }}
-                >
-                  {t(
-                    token
-                      ? "web.account.tokens.revokeMore"
-                      : "web.account.tokens.signOutMore",
-                  )}
-                </Button>
-              </footer>
-            )}
-          </Card>
-        )}
+      )}
+      <div className={styles.footer}>
+        <Disclosure
+          open={referenceOpen}
+          onOpenChange={setReferenceOpen}
+          className={styles.referenceDisclosure}
+        >
+          <div className={styles.footerRow}>
+            <DisclosureTrigger className={styles.referenceLink}>
+              {t("web.account.tokens.reference.link")}
+            </DisclosureTrigger>
+            <p className={styles.agents}>
+              {t("web.account.tokens.agentsNote")}
+              {agentsHref && (
+                <>
+                  {" "}
+                  <Link
+                    variant="place"
+                    href={agentsHref}
+                    onClick={(event) => {
+                      if (
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey
+                      )
+                        return;
+                      event.preventDefault();
+                      frame.onNavigate(agentsHref);
+                    }}
+                  >
+                    {t("web.account.tokens.myAgents")}
+                  </Link>
+                </>
+              )}
+            </p>
+          </div>
+          <DisclosurePanel className={styles.referencePanel}>
+            <TokenReferenceBody actorExample={reference.actorExample} />
+          </DisclosurePanel>
+        </Disclosure>
       </div>
       {dialog?.kind === "create" && (
         <Activity mode={offline ? "hidden" : "visible"}>
@@ -502,54 +403,61 @@ function TokensBody({
           />
         </Activity>
       )}
-      {(dialog?.kind === "fresh" || dialog?.kind === "verify") && (
+      {dialog?.kind === "proof" && (
         <Activity mode={offline ? "hidden" : "visible"}>
-          <TokenFreshSignIn
-            key={dialog.kind}
+          <TokenProofDialog
             dialog={dialog}
             namespaces={namespaces}
             phone={compact}
+            proof={proof}
+            onBack={() => {
+              onBackToForm(dialog.draft);
+            }}
             onClose={onClose}
-            onContinue={onFreshSignIn}
+            onSubmit={onVerifyPassword}
           />
         </Activity>
       )}
-      {visibleDialog?.kind === "reference" && (
-        <TokenReference
-          actorExample={reference.actorExample}
+      {detailToken && (
+        <TokenDetailDialog
+          token={detailToken}
           phone={compact}
+          canRevoke={!offline && !isEndedTokenState(detailToken.state)}
           onClose={onClose}
+          onRevoke={() => {
+            onOpenEnd(detailToken.id, "token");
+          }}
         />
       )}
-      {confirm && (
+      {endTarget && (
         <ConfirmDialog
           open
           tone="danger"
-          presentation={compact ? "full" : "dialog"}
+          presentation={compact ? "sheet" : "dialog"}
           title={t.rich(
-            token
+            endTarget.kind === "token"
               ? "web.account.tokens.revokeTitle"
               : "web.account.tokens.signOutTitle",
-            { name: () => <bdi>{selected.name}</bdi> },
+            { name: () => <bdi>{endTarget.name}</bdi> },
           )}
           description={t.rich(
-            token
+            endTarget.kind === "token"
               ? "web.account.tokens.revokeDescription"
               : "web.account.tokens.signOutDescription",
-            { reach: () => <bdi>{tokenReach(selected)}</bdi> },
+            { reach: () => <bdi>{tokenReach(endTarget)}</bdi> },
           )}
           confirmLabel={t(
-            token
+            endTarget.kind === "token"
               ? "web.account.tokens.revokeConfirm"
               : "web.account.tokens.signOutConfirm",
           )}
           cancelLabel={t(
-            token
+            endTarget.kind === "token"
               ? "web.account.tokens.keepToken"
               : "web.account.tokens.keepSignedIn",
           )}
           onConfirm={() => {
-            onEnd(selected.id, selected.kind);
+            onEnd(endTarget.id, endTarget.kind);
           }}
           onOpenChange={(open, details) => {
             if (!open && details.reason !== "action") onClose();

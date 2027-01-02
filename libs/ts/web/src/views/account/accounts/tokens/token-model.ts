@@ -1,99 +1,133 @@
 import type { OnceToken } from "@lorebay/ui/secret-once-field";
 
-export type TokenAccess = "read" | "write";
+export type TokenGrant = "read" | "read-write";
+export type TokenExpiry = "7d" | "30d" | "90d" | "365d";
+export type TokenState =
+  "active" | "waiting" | "held" | "stopped" | "revoked" | "expired";
+
+export const TOKEN_EXPIRIES: readonly TokenExpiry[] = [
+  "7d",
+  "30d",
+  "90d",
+  "365d",
+];
+
+export const TOKEN_NAME_MAX_LENGTH = 64;
+const tokenNamePattern = /^[a-z0-9-]+$/u;
+
+export function isValidTokenName(name: string): boolean {
+  return (
+    name.length > 0 &&
+    name.length <= TOKEN_NAME_MAX_LENGTH &&
+    tokenNamePattern.test(name)
+  );
+}
+
+export function isEndedTokenState(state: TokenState): boolean {
+  return state === "stopped" || state === "revoked" || state === "expired";
+}
+
+export function isExpiringSoon(daysLeft: number, state: TokenState): boolean {
+  return state === "active" && daysLeft <= 7;
+}
 
 export type TokenRecord = {
   id: string;
   name: string;
+  namespaceId: string;
   namespace: string;
   lastUsed: string;
+  lastUsedInline: string;
+  createdAt: string;
+  createdLabel: string;
+  current?: boolean;
 } & (
   | { kind: "terminal" }
   | {
       kind: "token";
-      space?: string;
-      scope: TokenAccess;
-      expiry: { date: string; label: string };
-      origin: string;
-      masked: string;
-      state: "active" | "expiring" | "waiting" | "held" | "stopped";
-      reason?: string;
+      spaceId: string | null;
+      space: string | null;
+      can: TokenGrant;
+      expiresAt: string;
+      expiresLabel: string;
+      daysLeft: number;
+      neverUsed: boolean;
+      state: TokenState;
+      reason: string | null;
     }
 );
-
-type TokenState = Extract<TokenRecord, { kind: "token" }>["state"];
-
-const tokenTones = {
-  active: "on",
-  expiring: "risk",
-  waiting: "info",
-  held: "neutral",
-  stopped: "neutral",
-} satisfies Record<TokenState, "on" | "risk" | "info" | "neutral">;
-
-export function tokenStateTone(state: TokenState) {
-  return tokenTones[state];
-}
 
 export type TokenNamespace = {
   id: string;
   name: string;
-  spaces: readonly { id: string; name: string; readOnlyReason?: string }[];
-  expiries: readonly {
-    id: string;
-    label: string;
-    dateLabel: string;
-    date: string;
-  }[];
+  kind?: "org" | "personal";
+  readOnly?: boolean;
   readOnlyReason?: string;
-  requiresApproval?: boolean;
+  spaces: readonly {
+    id: string;
+    name: string;
+    readOnly?: boolean;
+    readOnlyReason?: string;
+  }[];
 };
 
 export type TokenDraft = {
   name: string;
-  namespace: string;
-  space: string;
-  scope: TokenAccess;
-  expiry: string;
+  namespaceId: string;
+  spaceId: string;
+  can: TokenGrant;
+  expires: TokenExpiry;
+};
+
+export type TokenProofOptions = {
+  recoveryHref?: string;
+  googleHref?: string;
 };
 
 export type TokenDialog =
   | {
       kind: "create";
       draft: TokenDraft;
-      needsFreshSignIn?: boolean;
       error?: string;
       busy?: boolean;
     }
-  | { kind: "fresh"; draft: TokenDraft; needsSecondStep?: boolean }
   | {
-      kind: "verify";
+      kind: "proof";
       draft: TokenDraft;
-      codeRule: string;
       error?: string;
       busy?: boolean;
     }
-  | { kind: "reference" | "end" }
+  | {
+      kind: "detail";
+      tokenId: string;
+    }
+  | {
+      kind: "end";
+      targetId: string;
+      targetKind: TokenRecord["kind"];
+    }
   | { kind: "receipt"; secret: OnceToken };
 
 export function tokenDraftPolicy(
   draft: TokenDraft,
   namespaces: readonly TokenNamespace[],
 ) {
-  const namespace = namespaces.find(({ id }) => id === draft.namespace);
-  const space = namespace?.spaces.find(({ id }) => id === draft.space);
-  const expiry = namespace?.expiries.find(({ id }) => id === draft.expiry);
-  const restriction = namespace?.readOnlyReason ?? space?.readOnlyReason;
+  const namespace = namespaces.find(({ id }) => id === draft.namespaceId);
+  const space = draft.spaceId
+    ? namespace?.spaces.find(({ id }) => id === draft.spaceId)
+    : undefined;
+  const readOnly = Boolean(namespace?.readOnly || space?.readOnly);
+  const readOnlyReason =
+    space?.readOnlyReason ?? namespace?.readOnlyReason ?? undefined;
   const allowed = Boolean(
     namespace &&
-    expiry &&
-    (!draft.space || space) &&
-    (!restriction || draft.scope === "read"),
+    (!draft.spaceId || space) &&
+    (!readOnly || draft.can === "read"),
   );
-  return { namespace, space, expiry, restriction, allowed };
+  return { namespace, space, readOnly, readOnlyReason, allowed };
 }
 
-export function tokenReach(item: TokenRecord) {
+export function tokenReach(item: TokenRecord): string {
   return item.kind === "token" && item.space
     ? `${item.namespace} · ${item.space}`
     : item.namespace;

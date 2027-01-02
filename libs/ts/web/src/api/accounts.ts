@@ -676,3 +676,110 @@ export const createSignIn = {
   surface: "oauth",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const tokenGrant = z.enum(["read", "read-write"]);
+export const tokenExpiry = z.enum(["7d", "30d", "90d", "365d"]);
+export const tokenState = z.enum([
+  "active",
+  "waiting",
+  "held",
+  "stopped",
+  "revoked",
+  "expired",
+]);
+
+export type TokenGrant = z.output<typeof tokenGrant>;
+export type TokenExpiry = z.output<typeof tokenExpiry>;
+export type TokenWireState = z.output<typeof tokenState>;
+
+const personalTokenRecord = z.object({
+  id: z.string(),
+  name: z.string(),
+  space: z.string().nullable(),
+  can: tokenGrant,
+  created_at: timestamp,
+  expires_at: timestamp,
+  last_used_at: timestamp,
+  state: tokenState,
+  reason: z.string().nullable(),
+});
+
+const cliSignInRecord = z.object({
+  id: z.string(),
+  device: z.string(),
+  created_at: timestamp,
+  last_used_at: timestamp,
+});
+
+export type PersonalTokenRecord = z.output<typeof personalTokenRecord>;
+export type CliSignInRecord = z.output<typeof cliSignInRecord>;
+
+export const listTokens = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/tokens",
+  input: z.object({
+    namespace: z.string(),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(
+      z.discriminatedUnion("kind", [
+        personalTokenRecord.extend({
+          kind: z.literal("token"),
+          current: z.boolean(),
+        }),
+        cliSignInRecord.extend({
+          kind: z.literal("cli_sign_in"),
+          current: z.boolean(),
+        }),
+      ]),
+    ),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const createToken = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/tokens",
+  input: z.object({
+    namespace: z.string(),
+    name: z.string(),
+    space: z.string().nullable(),
+    can: tokenGrant,
+    expires: tokenExpiry,
+  }),
+  answer: personalTokenRecord.extend({
+    outcome: z.enum(["done", "waiting"]),
+    secret: z.string().optional(),
+    server: z.string(),
+  }),
+  surface: "tokens",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const revokeToken = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/tokens/{token}/revoke",
+  input: z.object({
+    namespace: z.string(),
+    token: z.string(),
+  }),
+  answer: personalTokenRecord.extend({ outcome: done }),
+  surface: "tokens",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const deleteCliSignIn = {
+  method: "DELETE",
+  path: "/v1/namespaces/{namespace}/cli-sign-ins/{cli_sign_in}",
+  input: z.object({
+    namespace: z.string(),
+    cli_sign_in: z.string(),
+  }),
+  answer: cliSignInRecord.extend({ outcome: done }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;

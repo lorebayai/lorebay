@@ -4,50 +4,62 @@ The Tokens screen's states and their Storybook stories. [Accounts screens](../ov
 
 ## Settings, Tokens
 
-Tokens sits under Developer, last in Settings. "What a token can read and
-write ›" opens the reference. A stopped or held list row shows its reason
-in the server's words, such as "stopped: you left Ops" or "stopped: your
-sign-in was reset". Every opened token shows Last used in its facts
-alongside its state. The command line's sign-ins follow the tokens, one
-per device, named for it; `lorebay login` adds one when it signs in to the
-server, and Sign out ends it. Webhooks follows Tokens under Developer.
+Tokens sits under Developer in Settings with subtitle "Keys for your own scripts"
+and a primary "New token" button (no icon, no count). Personal token rows sit in
+one flat raised tray with four aligned columns (name, access, last use, expiry
+or state) and a trailing overflow menu (`Details`, `Revoke`). Ended tokens
+(`Stopped`, `Revoked`, `Expired`) omit `Revoke`. Tokens expiring within a week
+use warning color (`Ends in 2 days`). Waiting, held, and stopped tokens show
+their server reason in full on a quiet wrapped line below.
 
-Story: Settings, Tokens.
+Below sits "Terminals signed in" with one row per CLI sign-in (device name,
+namespace, last use) and a secondary `Sign out` button. At the foot sit "What a
+token can read and write" (an inline fold trigger) on the left and "Agents need
+no token." with a "My agents" link (only where `my_agents` is released) on the
+right.
 
-## Tokens on a phone
-
-The list shows every token and terminal sign-in, with New token at the top.
-Where a fresh sign-in is needed, New token opens a full-screen sign-in first,
-then the New token form full screen with Back. After creation, the token is
-shown once in a sheet with Copy first at its foot and Done below it. Opening a
-token shows its facts full screen, and Revoke… opens a full-screen
-confirmation.
-
-Stories: Settings, Tokens on a phone · New token on a phone · Fresh sign-in
-before a new token on a phone · Shown once on a phone · Token details on a
-phone · Revoke on a phone.
-
+Stories: Settings, Tokens · Settings, Tokens on a phone · One token · Many
+tokens · Never used · Long name · Long name on a phone · Waiting token · Waiting
+token on a phone · Held token · Held token on a phone · Stopped token · Stopped
+token on a phone · Token details · Token details on a phone · Revoke · Revoke on
+a phone · Sign out a terminal · Sign out a terminal on a phone · Loading ·
+Offline · Not found · No access · Worst case · Phone.
 
 ## Nothing yet
 
-A person with no token and no command-line sign-in sees one empty page: the
-title, the reference link, both headings, their lines and New token are
-centered. With either one listed, the page keeps its normal layout.
+A person with no token and no terminal signed in sees the centered seal empty
+state ("No tokens yet", one line, "New token") while the page keeps its
+Settings heading. With a terminal signed in and no tokens, the tokens tray shows
+a quiet "No tokens yet." line.
 
-Stories: Nothing yet · Nothing yet on a phone.
+Stories: None yet · None yet on a phone · Nothing yet · Nothing yet on a phone.
 
 ## New token
 
-Expiry choices longer than the server allows are left out, and Read and write is
-left out where the person only reads. The selected organization and space (or
-explicit "All your spaces") stay visible in a live summary line above the
-disclosure, and "Organization and spaces" folds only the pickers. Changing
-organization resets the space to all spaces and updates the visible summary
-immediately. A Read and write token also does the work and the decisions its
-person may; each write shows as "<person> via token <name>". No token changes
-members, settings, agents, tokens or webhooks, or starts or saves an export.
-Create token first asks for a fresh sign-in when the last one isn't fresh by
-the server's rule. After creation, the token is shown once, with Copy as the
-primary action.
+A centered 460 px dialog (bottom sheet with handle on a phone, no close button)
+with `Name`, two stacked card choices (`Read`, `Read and write`), a four-way
+`Ends in` segmented control (`7 days`, `30 days`, `90 days`, `1 year`), and a
+collapsed scope selector (`All your spaces in <org>`). Read-only orgs or spaces
+omit `Read and write` and place the reason under `Read`. Equal-width footer
+buttons show `Cancel` and `Create token` on desktop, and `Create token` above
+`Cancel` on a phone.
 
-Story: New token.
+Stories: New token · New token on a phone · Read-only organization · Viewer in a
+space · Creation refused · Creating token.
+
+## Password step
+
+When the server asks for a fresh sign-in, the same sheet switches to
+`Create <name>?`, one summary sentence, `Your password` with `Forgot it?` and
+optional `Use Google instead`, and `Back` / `Create token`.
+
+Stories: Password step · Password step on a phone · Password step error.
+
+## Shown once
+
+After creation, the same sheet shows `Copy your token now`, `You see it only
+this once.`, a large monospace sunken box, the summary line with the token name
+in bold, and `Done` / `Copy token` (`Copy token` above `Done` on a phone). The
+secret is kept only in memory until dismissed.
+
+Stories: Shown once · Shown once on a phone · One-time token copy refused.

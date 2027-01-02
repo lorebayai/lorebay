@@ -336,8 +336,7 @@ export const initialSecurityDialogs: Readonly<Record<string, SecurityDialog>> =
   };
 
 type Token = Extract<TokenRecord, { kind: "token" }>;
-const mask = "exam…-82";
-export const previewToken = "example-only-token-unusable-82";
+export const previewToken = "lby_sample_4Kq9vT2mXz7Rw1Nc8Hf3Jd6Ps0";
 
 function ends(date: string) {
   const label = new Intl.DateTimeFormat("en-US", {
@@ -351,83 +350,112 @@ function ends(date: string) {
 const ordinaryTokens: readonly Token[] = [
   {
     kind: "token",
-    id: "ci-export",
-    name: "ci-export",
+    id: "ops-digest",
+    name: "ops-digest",
+    namespaceId: "ns-rowanfield",
     namespace: world.org.name,
-    scope: "read",
-    expiry: ends("2026-12-18"),
-    lastUsed: "2 hours ago",
-    origin: "Settings",
+    spaceId: null,
+    space: null,
+    can: "read-write",
+    expiresAt: "2027-03-02T00:00:00Z",
+    expiresLabel: ends("2027-03-02").label,
+    daysLeft: 60,
+    lastUsed: "Used today",
+    lastUsedInline: "used today",
+    neverUsed: false,
+    createdAt: "2026-12-01T00:00:00Z",
+    createdLabel: "Dec 1",
     state: "active",
-    masked: mask,
+    reason: null,
   },
   {
     kind: "token",
-    id: "ops-digest",
-    name: "ops-digest",
+    id: "ci-export",
+    name: "ci-export",
+    namespaceId: "ns-rowanfield",
     namespace: world.org.name,
-    space: "Ops",
-    scope: "write",
-    expiry: ends("2027-01-02"),
-    lastUsed: "Yesterday",
-    origin: "CLI, work-laptop",
+    spaceId: null,
+    space: null,
+    can: "read",
+    expiresAt: "2027-01-20T00:00:00Z",
+    expiresLabel: ends("2027-01-20").label,
+    daysLeft: 19,
+    lastUsed: "Used today",
+    lastUsedInline: "used today",
+    neverUsed: false,
+    createdAt: "2026-12-01T00:00:00Z",
+    createdLabel: "Dec 1",
     state: "active",
-    masked: mask,
+    reason: null,
   },
   {
     kind: "token",
     id: "notes-sync",
     name: "notes-sync",
+    namespaceId: "personal",
     namespace: personalSpaceNamespace.name,
-    scope: "write",
-    expiry: ends("2027-01-04"),
+    spaceId: null,
+    space: null,
+    can: "read",
+    expiresAt: "2027-01-03T00:00:00Z",
+    expiresLabel: ends("2027-01-03").label,
+    daysLeft: 2,
     lastUsed: "Never used",
-    origin: "Settings",
+    lastUsedInline: "never used",
+    neverUsed: true,
+    createdAt: "2026-12-27T00:00:00Z",
+    createdLabel: "Dec 27",
     state: "active",
-    masked: mask,
+    reason: null,
   },
 ];
+
 const backfill: Token = {
   kind: "token",
   id: "backfill",
   name: "backfill",
+  namespaceId: "northwind",
   namespace: "Northwind",
+  spaceId: "distribution",
   space: "Distribution",
-  scope: "write",
-  expiry: ends("2026-12-25"),
+  can: "read-write",
+  expiresAt: "2027-02-01T00:00:00Z",
+  expiresLabel: ends("2027-02-01").label,
+  daysLeft: 30,
   lastUsed: "Never used",
-  origin: "Settings",
+  lastUsedInline: "never used",
+  neverUsed: true,
+  createdAt: "2027-01-01T00:00:00Z",
+  createdLabel: "Jan 1",
   state: "waiting",
   reason: "waiting for a Northwind admin",
-  masked: mask,
 };
+
 export const weeklyReport: Token = {
   kind: "token",
   id: "weekly-report",
   name: "weekly-report",
+  namespaceId: "ns-rowanfield",
   namespace: world.org.name,
-  scope: "read",
-  expiry: ends("2026-12-25"),
+  spaceId: null,
+  space: null,
+  can: "read",
+  expiresAt: "2027-02-01T00:00:00Z",
+  expiresLabel: ends("2027-02-01").label,
+  daysLeft: 30,
   lastUsed: "Never used",
-  origin: "Settings",
+  lastUsedInline: "never used",
+  neverUsed: true,
+  createdAt: "2027-01-02T00:00:00Z",
+  createdLabel: "Jan 2",
   state: "active",
-  masked: mask,
+  reason: null,
 };
 
 function datesAfter(days: number) {
-  return ends(
-    new Date(Date.UTC(2026, 10, 25 + days)).toISOString().slice(0, 10),
-  );
+  const iso = new Date(Date.UTC(2027, 0, 2 + days)).toISOString();
+  return { iso, label: ends(iso).label };
 }
-const sampleExpiries = ([7, 30, 90, 365] as const).map((days) => {
-  const expiry = datesAfter(days);
-  return {
-    id: String(days),
-    label: days === 365 ? "1 year" : `${String(days)} days`,
-    dateLabel: expiry.label,
-    date: expiry.date,
-  };
-});
 
 const longTokenNames = [
   "Месячный отчет о передачах",
@@ -450,11 +478,22 @@ const longNamespaceNames = [
 
 export function accountTokens(state: string): Token[] {
   if (state === "none-yet" || state === "nothing-yet") return [];
+  if (state === "one") return ordinaryTokens.slice(0, 1);
+  if (state === "never-used") {
+    return ordinaryTokens.map((item) =>
+      item.id === "ci-export"
+        ? {
+            ...item,
+            lastUsed: "Never used",
+            lastUsedInline: "never used",
+            neverUsed: true,
+          }
+        : item,
+    );
+  }
   const tokens = ordinaryTokens
     .filter(({ id }) => state !== "revoked" || id !== "ci-export")
     .map((item): Token => {
-      if (state === "expiring" && item.id === "ci-export")
-        return { ...item, state: "expiring", expiry: ends("2026-11-26") };
       if (state === "held" && item.namespace === world.org.name)
         return {
           ...item,
@@ -463,41 +502,41 @@ export function accountTokens(state: string): Token[] {
         };
       if (state === "stopped" && item.id === "ops-digest")
         return { ...item, state: "stopped", reason: "stopped: you left Ops" };
-      if (
-        ["org-rule-refuses", "org-rule-changed"].includes(state) &&
-        item.namespace === world.org.name
-      )
+      if (state === "long-name" && item.id === "ops-digest")
         return {
           ...item,
-          state: "stopped",
-          reason: "stopped: Rowanfield turned tokens off",
+          name: "international-research-and-operations-handover-report-export",
         };
       return item;
     });
   if (state === "waiting") tokens.push(backfill);
-  if (state === "approved")
-    tokens.push({ ...backfill, state: "active", reason: undefined });
-  if (state === "declined")
-    tokens.push({
-      ...backfill,
-      state: "stopped",
-      reason: "stopped: a Northwind admin declined it",
-    });
   if (state === "shown-once") tokens.push(weeklyReport);
-  if (state === "worst-case") {
-    for (let index = 0; tokens.length < 40; index += 1) {
+  if (state === "many" || state === "worst-case") {
+    for (let index = 0; tokens.length < 18; index += 1) {
       const name = longTokenNames[index % longTokenNames.length] ?? "Report";
+      const expiry = datesAfter(8 + index * 2);
       tokens.push({
         kind: "token",
         id: `sample-${String(index)}`,
-        name: `${name} ${String(index + 1)}`,
+        name:
+          state === "worst-case"
+            ? `${name} ${String(index + 1)}`
+            : `script-job-${String(index + 1)}`,
+        namespaceId: `namespace-${String(index % 2)}`,
         namespace: longNamespaceNames[index % 2] ?? world.org.name,
-        scope: index % 2 === 0 ? "write" : "read",
-        expiry: datesAfter(8 + index * 2),
-        lastUsed: `${String(index + 2)} days ago`,
-        origin: "Settings",
+        spaceId: null,
+        space: null,
+        can: index % 2 === 0 ? "read-write" : "read",
+        expiresAt: expiry.iso,
+        expiresLabel: expiry.label,
+        daysLeft: 8 + index * 2,
+        lastUsed: `Used ${ends(new Date(Date.UTC(2026, 11, 20 - (index % 12))).toISOString()).label}`,
+        lastUsedInline: `used ${ends(new Date(Date.UTC(2026, 11, 20 - (index % 12))).toISOString()).label}`,
+        neverUsed: false,
+        createdAt: "2026-11-10T00:00:00Z",
+        createdLabel: "Nov 10",
         state: "active",
-        masked: mask,
+        reason: null,
       });
     }
   }
@@ -512,15 +551,23 @@ export const accountTerminals: readonly Extract<
     kind: "terminal",
     id: "work-laptop",
     name: "work-laptop",
+    namespaceId: "ns-rowanfield",
     namespace: world.org.name,
-    lastUsed: "Just now",
+    lastUsed: "Used today",
+    lastUsedInline: "used today",
+    createdAt: "2026-11-20T00:00:00Z",
+    createdLabel: "Nov 20",
   },
   {
     kind: "terminal",
     id: "build-box",
     name: "build-box",
+    namespaceId: "personal",
     namespace: personalSpaceNamespace.name,
-    lastUsed: "3 days ago",
+    lastUsed: "Used Dec 12",
+    lastUsedInline: "used Dec 12",
+    createdAt: "2026-10-05T00:00:00Z",
+    createdLabel: "Oct 5",
   },
 ];
 
@@ -528,83 +575,43 @@ export function tokenNamespaces(state: string): TokenNamespace[] {
   const personal: TokenNamespace = {
     id: "personal",
     name: personalSpaceNamespace.name,
+    kind: "personal",
     spaces: [{ id: "notes", name: "Notes" }],
-    expiries: sampleExpiries,
   };
   const org: TokenNamespace = {
     id: "ns-rowanfield",
     name: world.org.name,
-    expiries: sampleExpiries.slice(0, 3),
+    kind: "org",
+    readOnly: state === "org-viewer",
+    readOnlyReason:
+      state === "org-viewer"
+        ? "You can only read here, so your token can only read."
+        : undefined,
     spaces: [
       { id: "ops", name: "Ops" },
       { id: "crew-launch", name: "Crew launch" },
       {
         id: "research",
         name: "Research",
+        readOnly: true,
         readOnlyReason:
           "You're a Viewer in Research, so a token there can only read.",
       },
     ],
   };
-  const pinecrest: TokenNamespace = {
-    id: "pinecrest",
-    name: "Pinecrest",
-    spaces: [{ id: "studio", name: "Studio" }],
-    expiries: sampleExpiries,
-    readOnlyReason:
-      state === "org-viewer"
-        ? "You're a Viewer in Pinecrest, so a token there can only read."
-        : undefined,
-  };
-  const namespaces = [
-    personal,
-    ...(["org-rule-refuses", "org-rule-changed"].includes(state) ? [] : [org]),
-    pinecrest,
-  ];
-  if (
-    ["admin-ok", "max-expiry", "waiting", "approved", "declined"].includes(
-      state,
-    )
-  )
-    namespaces.push({
-      id: "northwind",
-      name: "Northwind",
-      spaces: [{ id: "distribution", name: "Distribution" }],
-      expiries: sampleExpiries.slice(0, 2),
-      requiresApproval: true,
-    });
-  if (state === "worst-case")
-    namespaces.push(
-      ...longNamespaceNames.map((name, index) => ({
-        id: `namespace-${String(index)}`,
-        name,
-        spaces: [
-          { id: "research-and-operations", name: "Research and Operations" },
-        ],
-        expiries: sampleExpiries.slice(0, 3),
-      })),
-    );
-  return namespaces;
+  return [org, personal];
 }
 
 export function tokenDraftFor(state: string): TokenDraft {
   return {
     name: "weekly-report",
-    namespace:
-      state === "org-viewer"
-        ? "pinecrest"
-        : state === "admin-ok"
-          ? "northwind"
-          : state === "org-rule-changed" || state === "org-rule-refuses"
-            ? "personal"
-            : "ns-rowanfield",
-    space: state === "space-viewer" ? "research" : "",
-    scope: "read",
-    expiry: "30",
+    namespaceId: "ns-rowanfield",
+    spaceId: state === "space-viewer" ? "research" : "",
+    can: "read",
+    expires: "30d",
   };
 }
 
 export const tokenRefusal =
   "Your token couldn’t be created. Your choices are still here. Try again.";
-export const tokenPolicyChanged =
-  "Rowanfield turned personal tokens off. Choose another organization.";
+export const tokenProofError = "Your password wasn’t accepted. Try again.";

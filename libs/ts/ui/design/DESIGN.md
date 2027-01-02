@@ -1903,12 +1903,13 @@ here.
   Show CopyButton feedback in place for two seconds after a successful copy.
   In personal setup, the action label stands on its own. When copying
   fails, select the value for manual copying.
-- **SecretOnceField.** Show a new token in a dialog with the token name in
-  the interface typeface and the secret in monospace. Pair quiet Done with
-  filled Copy, the main action. On a phone, stack both at full width and
-  48px or taller. Before a successful copy, Done asks whether to close
-  anyway or copy and close. After dismissal, the token list shows the
-  masked value.
+- **SecretOnceField.** Show a new token in a 460px dialog (phone bottom sheet
+  with handle, no close button) titled "Copy your token now" with "You see it
+  only this once." below it. Display the secret in large monospace inside a
+  sunken rounded box, followed by a summary line naming the token in bold. Pair
+  outlined Done on the left with filled Copy token on the right; on a phone,
+  stack Copy token above Done at full width. Before a successful copy, Done
+  asks whether to close anyway or copy and close.
   Lay out ten backup codes in two columns when both fit and in one column
   when text size or available width calls for it. Keep each code whole.
   Put Copy and Download on the last row of the plate, side by side until the
@@ -1918,10 +1919,13 @@ here.
   For replacement codes, enable acknowledgement after Copy or Download
   succeeds. A setup receipt includes step progress, then leads to Done in
   settings or to the destination after recovery.
-- **AccessRecordRow.** Use the same selectable row for a personal token,
-  a command-line sign-in, or an agent's space or tool sign-in row. Keep the
-  name and one fact beside its mark, with the status/summary and chevron on
-  the trailing edge; extra details sit inside the opened row.
+- **AccessRecordRow.** Use one flat row without an icon tile or chevron for a
+  personal token or a command-line sign-in. On desktop, align name, access or
+  namespace, last use, expiry or state, and trailing action (overflow menu for
+  tokens, Sign out button for terminals). Show expiring dates within a week in
+  warning color. Wrap waiting, held, or stopped reasons in full on a quiet line
+  below. On a phone, pair name and summary on the left with expiry or state and
+  the action on the right.
 - **Filters and search.** Filters apply at once (no Apply button); search
   filters immediately and shows Clear when non-empty. On a phone, filters open
   in a bottom sheet and apply immediately. Breakdown counts sit inside the

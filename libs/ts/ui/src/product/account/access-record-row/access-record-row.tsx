@@ -1,52 +1,53 @@
 "use client";
 
-import { ChevronRight, KeyRound, Terminal } from "lucide-react";
-import type { MouseEventHandler } from "react";
-import { Icon } from "../../../icon";
+import type { ReactNode } from "react";
 import type { StateChipTone } from "../../../primitives/state-chip";
 import styles from "./access-record-row.module.css";
 
 export type AccessRecordRowProps = {
   kind: "token" | "terminal";
   name: string;
-  description: string;
-  status: string;
+  meta: string;
+  lastUsed: string;
+  phoneSummary: string;
+  status?: string;
   tone?: StateChipTone;
-  expanded?: boolean;
-  onClick: MouseEventHandler<HTMLButtonElement>;
+  reason?: string;
+  action?: ReactNode;
 };
 
 export function AccessRecordRow({
   kind,
   name,
-  description,
+  meta,
+  lastUsed,
+  phoneSummary,
   status,
-  tone = "on",
-  expanded,
-  onClick,
+  tone = "neutral",
+  reason,
+  action,
 }: AccessRecordRowProps) {
   return (
-    <li className={styles.item}>
-      <button
-        type="button"
-        className={styles.row}
-        aria-expanded={expanded ?? false}
-        onClick={onClick}
-      >
-        <span className={styles.icon}>
-          <Icon icon={kind === "token" ? KeyRound : Terminal} />
+    <li className={styles.item} data-kind={kind}>
+      <div className={styles.row}>
+        <div className={styles.primary}>
+          <strong className={styles.name}>
+            <bdi>{name}</bdi>
+          </strong>
+          <span className={styles.phoneSummary}>{phoneSummary}</span>
+        </div>
+        <span className={styles.meta}>{meta}</span>
+        <span className={styles.lastUsed}>{lastUsed}</span>
+        <span className={styles.status} data-tone={tone}>
+          {status}
         </span>
-        <span className={styles.words}>
-          <strong>{name}</strong>
-          <span>{description}</span>
-        </span>
-        <span className={styles.end}>
-          <span className={styles.status} data-tone={tone}>
-            {status}
-          </span>
-          <Icon icon={ChevronRight} />
-        </span>
-      </button>
+        <div className={styles.action}>{action}</div>
+        {reason && (
+          <p className={styles.reason}>
+            <bdi>{reason}</bdi>
+          </p>
+        )}
+      </div>
     </li>
   );
 }
