@@ -1242,7 +1242,7 @@ impl McpServer {
         let initial = initial_mcp_trace(caller, tool, &request, is_retry);
         let (outcome, trace) = scope_write_outcome(
             initial,
-            self.run_with_timeout(tool, caller, request, call_context),
+            Box::pin(self.run_with_timeout(tool, caller, request, call_context)),
         )
         .await;
         match outcome {
