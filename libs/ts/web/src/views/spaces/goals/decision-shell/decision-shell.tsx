@@ -21,6 +21,7 @@ import css from "./decision-shell.module.css";
 export interface DecisionShellProps {
   title: ReactNode;
   context?: ReactNode;
+  headerActions?: ReactNode;
   phone: boolean;
   /** A 460px question, and on a phone a sheet sized to its content. */
   answer?: boolean;
@@ -39,6 +40,7 @@ export interface DecisionShellProps {
 export function DecisionShell({
   title,
   context,
+  headerActions,
   phone,
   answer,
   onClose,
@@ -103,18 +105,27 @@ export function DecisionShell({
         }}
       >
         <header className={css.header}>
-          <DialogTitle className={css.title}>{title}</DialogTitle>
-          {byline}
-          <IconButton
-            className={css.close}
-            icon={X}
-            label={t("web.goals.decisionShell.close")}
-            onClick={onClose}
-          />
+          <div className={css.headerText}>
+            <DialogTitle className={css.title}>{title}</DialogTitle>
+            {byline}
+          </div>
+          <div className={css.headerTools}>
+            {headerActions}
+            <IconButton
+              className={css.close}
+              icon={X}
+              label={t("web.goals.decisionShell.close")}
+              onClick={onClose}
+            />
+          </div>
         </header>
         <ScrollBody className={css.body}>{children}</ScrollBody>
         <footer className={css.footer}>
-          <DialogFooter className={css.actions} data-phone={phone || undefined}>
+          <DialogFooter
+            className={css.actions}
+            data-phone={phone || undefined}
+            data-sheet={phone || undefined}
+          >
             {actions}
           </DialogFooter>
           {actionHint && (

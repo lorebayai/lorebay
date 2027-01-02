@@ -4,11 +4,14 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
+import { IconButton } from "@lorebay/ui/icon-button";
 import { Input } from "@lorebay/ui/input";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useFormats } from "@lorebay/ui/format";
+import { Ellipsis } from "lucide-react";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -350,10 +353,75 @@ function ScopedChangeCard({
         }}
       />
     );
+  const approveButton = (permissions?.approve || (editing && !proofHref)) && (
+    <Button
+      size={buttonSize}
+      variant="primary"
+      disabled={
+        !permissions?.approve ||
+        !decisionReview ||
+        (editing && (!draft.wording || !draft.due))
+      }
+      onClick={() => {
+        if (
+          !permissions?.approve ||
+          !decisionReview ||
+          !capture.claim(commandKey, editedCommandKey)
+        )
+          return;
+        onApprove(
+          decisionReview.change.version,
+          editing && altered ? draft : undefined,
+        );
+      }}
+    >
+      {editing
+        ? t("web.goals.changeCard.approveEdits")
+        : t("web.goals.changeCard.approveVersion")}
+    </Button>
+  );
+  const proofButton = proofHref && (
+    <Button
+      size={buttonSize}
+      variant="primary"
+      render={<a href={proofHref} />}
+      onClick={(event) => {
+        followRouteLink(event, proofHref, navigation.onNavigate);
+      }}
+    >
+      {t("web.goals.changeCard.continueToApproval")}
+    </Button>
+  );
+  const headerActions =
+    mayEdit && !editing && !submitted ? (
+      <Menu presentation={phone ? "sheet" : "popover"}>
+        <MenuTrigger
+          render={
+            <IconButton
+              icon={Ellipsis}
+              size={phone ? "touch" : "md"}
+              label={t("web.goals.changeCard.moreActions")}
+            />
+          }
+        />
+        <MenuContent align="end">
+          <MenuItem
+            value="edit"
+            onSelect={() => {
+              resetPreview();
+              setMode("edit");
+            }}
+          >
+            {t("web.goals.changeCard.editThenApprove")}
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+    ) : undefined;
   return (
     <DecisionShell
       title={t("web.goals.changeCard.title")}
       context={context}
+      headerActions={headerActions}
       phone={phone}
       answer={phone}
       onClose={onClose}
@@ -365,66 +433,27 @@ function ScopedChangeCard({
           <Button size={buttonSize} onClick={onClose}>
             {t("web.goals.changeCard.close")}
           </Button>
+        ) : editing ? (
+          <>
+            <Cancel
+              phone={phone}
+              onClick={() => {
+                resetPreview();
+                setMode("read");
+                setDue(change.due);
+                setWording(change.wording);
+              }}
+            />
+            {approveButton}
+            {proofButton}
+          </>
         ) : (
           <>
-            {(permissions?.approve || (editing && !proofHref)) && (
-              <Button
-                size={buttonSize}
-                variant="primary"
-                disabled={
-                  !permissions?.approve ||
-                  !decisionReview ||
-                  (editing && (!draft.wording || !draft.due))
-                }
-                onClick={() => {
-                  if (
-                    !permissions?.approve ||
-                    !decisionReview ||
-                    !capture.claim(commandKey, editedCommandKey)
-                  )
-                    return;
-                  onApprove(
-                    decisionReview.change.version,
-                    editing && altered ? draft : undefined,
-                  );
-                }}
-              >
-                {editing
-                  ? t("web.goals.changeCard.approveEdits")
-                  : t("web.goals.changeCard.approveVersion", {
-                      version: format.number(change.version, {
-                        useGrouping: false,
-                      }),
-                    })}
-              </Button>
-            )}
-            {proofHref && (
-              <Button
-                size={buttonSize}
-                variant="primary"
-                render={<a href={proofHref} />}
-                onClick={(event) => {
-                  followRouteLink(event, proofHref, navigation.onNavigate);
-                }}
-              >
-                {t("web.goals.changeCard.continueToApproval")}
-              </Button>
-            )}
-            {mayEdit && !editing && (
-              <Button
-                size={buttonSize}
-                onClick={() => {
-                  resetPreview();
-                  setMode("edit");
-                }}
-              >
-                {t("web.goals.changeCard.editThenApprove")}
-              </Button>
-            )}
-            {!editing && basePermissions?.decline && (
+            {basePermissions?.decline && (
               <Button
                 ref={decline}
                 size={buttonSize}
+                variant="secondary"
                 onClick={() => {
                   setReturning(false);
                   setMode("decline");
@@ -433,19 +462,8 @@ function ScopedChangeCard({
                 {t("web.goals.changeCard.declineAction")}
               </Button>
             )}
-            <Cancel
-              phone={phone}
-              onClick={
-                editing
-                  ? () => {
-                      resetPreview();
-                      setMode("read");
-                      setDue(change.due);
-                      setWording(change.wording);
-                    }
-                  : onClose
-              }
-            />
+            {approveButton}
+            {proofButton}
           </>
         )
       }
