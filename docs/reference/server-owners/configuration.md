@@ -21,6 +21,9 @@ turn all email off, and invalid
 unsubscribes).
 Startup logs the numbers explicitly set.
 
+[Change settings](../../server/set-up/settings.md) searches the settings below by
+key or word and lists them by group.
+
 ```json
 {
   "database_url": "sqlite:/data/lorebay.sqlite3",

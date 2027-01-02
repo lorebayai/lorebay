@@ -60,12 +60,14 @@ docs/
     manage/            rename-or-remove, plugin
   server/                             Run your own server
     set-up/            install, https, accounts, storage, settings, security
-    keep-running/      update, back-up-and-restore, health-and-errors
+    keep-running/      update, back-up-and-restore, health-and-errors,
+                       server-errors
     internals/         account-commands, data
   reference/                          For developers
     scripts/           cli, web-api
     agent-builders/    mcp, rules, search
-    server-owners/     configuration
+    server-owners/     configuration and one page for each setting group,
+                       generated from settings.json
 ```
 
 Each part also has its opening page, `index.md`.

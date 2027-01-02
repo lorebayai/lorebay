@@ -324,34 +324,30 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    use serde_json::Value;
+
     use super::MAILGUN_API_URL;
 
     #[test]
-    fn configuration_page_mailgun_api_url_matches_code_default() {
-        let page = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../docs/reference/server-owners/configuration.md");
-        let text =
-            fs::read_to_string(&page).expect("read docs/reference/server-owners/configuration.md");
-        let default = table_default(&text, "notifier.mailgun_api_url");
-        assert_eq!(default, MAILGUN_API_URL);
+    fn settings_data_mailgun_api_url_matches_code_default() {
+        let default = data_default("notifier.mailgun_api_url");
+        assert_eq!(default, format!("`{MAILGUN_API_URL}`"));
     }
 
-    fn table_default(markdown: &str, key: &str) -> String {
-        let row = markdown
-            .lines()
-            .find_map(|line| {
-                let mut cells = line.trim().strip_prefix('|')?.split('|').map(str::trim);
-                let first = cells.next()?;
-                let second = cells.next()?;
-                (first.strip_prefix('`')?.strip_suffix('`')? == key).then_some(second)
+    fn data_default(key: &str) -> String {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../docs/reference/server-owners/settings.json");
+        let json =
+            fs::read_to_string(&data).expect("read docs/reference/server-owners/settings.json");
+        let data: Value = serde_json::from_str(&json).expect("parse settings.json");
+        data["settings"]
+            .as_array()
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row["key"] == key && row["section"] != "preview-renderer")
             })
-            .unwrap_or_else(|| {
-                panic!("missing row for {key} in docs/reference/server-owners/configuration.md")
-            });
-        row.strip_prefix('`')
-            .and_then(|s| s.strip_suffix('`'))
-            .filter(|s| !s.contains('`'))
-            .unwrap_or_else(|| panic!("expected backticked default for {key}, found {row}"))
+            .and_then(|row| row["default"].as_str())
+            .unwrap_or_else(|| panic!("no default for {key} in settings.json"))
             .to_owned()
     }
 }

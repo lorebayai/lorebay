@@ -113,48 +113,43 @@ mod tests {
     use std::path::Path;
 
     use lorebay_config::{Checks, DurationText};
+    use serde_json::Value;
 
     use super::Config;
 
     #[test]
-    fn configuration_page_export_every_matches_code_default() {
-        let page = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../docs/reference/server-owners/configuration.md");
-        let text =
-            fs::read_to_string(&page).expect("read docs/reference/server-owners/configuration.md");
-        let default = table_default(&text, "telemetry.export_every");
+    fn settings_data_export_every_matches_code_default() {
+        let default = data_default("telemetry.export_every");
 
         let mut default_checks = Checks::new(Vec::new());
         let from_default = Config::default().export_every(&mut default_checks.root());
         default_checks.finish().expect("default checks");
 
-        let mut page_checks = Checks::new(Vec::new());
+        let mut data_checks = Checks::new(Vec::new());
         let configured = Config {
-            export_every: Some(DurationText::from(default.as_str())),
+            export_every: Some(DurationText::from(default.trim_matches('`'))),
             ..Config::default()
         };
-        let from_page = configured.export_every(&mut page_checks.root());
-        page_checks.finish().expect("page checks");
+        let from_data = configured.export_every(&mut data_checks.root());
+        data_checks.finish().expect("data checks");
 
-        assert_eq!(from_page, from_default);
+        assert_eq!(from_data, from_default);
     }
 
-    fn table_default(markdown: &str, key: &str) -> String {
-        let row = markdown
-            .lines()
-            .find_map(|line| {
-                let mut cells = line.trim().strip_prefix('|')?.split('|').map(str::trim);
-                let first = cells.next()?;
-                let second = cells.next()?;
-                (first.strip_prefix('`')?.strip_suffix('`')? == key).then_some(second)
+    fn data_default(key: &str) -> String {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../docs/reference/server-owners/settings.json");
+        let json =
+            fs::read_to_string(&data).expect("read docs/reference/server-owners/settings.json");
+        let data: Value = serde_json::from_str(&json).expect("parse settings.json");
+        data["settings"]
+            .as_array()
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row["key"] == key && row["section"] != "preview-renderer")
             })
-            .unwrap_or_else(|| {
-                panic!("missing row for {key} in docs/reference/server-owners/configuration.md")
-            });
-        row.strip_prefix('`')
-            .and_then(|s| s.strip_suffix('`'))
-            .filter(|s| !s.contains('`'))
-            .unwrap_or_else(|| panic!("expected backticked default for {key}, found {row}"))
+            .and_then(|row| row["default"].as_str())
+            .unwrap_or_else(|| panic!("no default for {key} in settings.json"))
             .to_owned()
     }
 }

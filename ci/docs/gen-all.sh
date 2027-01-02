@@ -43,6 +43,7 @@ START=$(date +%s)
 "$DUMP_BIN" > "$TMP_JSON"
 if [ "$MODE" = "--check" ]; then
   FAILED=0
+  bash ci/docs/gen-settings.sh --check || FAILED=1
   LOREBAY_BIN="$LOREBAY_BIN" LOREBAYD_BIN="$LOREBAYD_BIN" DUMP_REFERENCE_JSON="$TMP_JSON" bash ci/docs/gen-cli.sh --check || FAILED=1
   DUMP_REFERENCE_JSON="$TMP_JSON" bash ci/docs/gen-mcp.sh --check || FAILED=1
   DUMP_REFERENCE_JSON="$TMP_JSON" bash ci/docs/gen-web-api.sh --check || FAILED=1
@@ -52,6 +53,7 @@ if [ "$MODE" = "--check" ]; then
   END=$(date +%s)
   printf 'Reference docs up to date (%ss)\n' "$((END - START))"
 else
+  bash ci/docs/gen-settings.sh
   LOREBAY_BIN="$LOREBAY_BIN" LOREBAYD_BIN="$LOREBAYD_BIN" DUMP_REFERENCE_JSON="$TMP_JSON" bash ci/docs/gen-cli.sh
   DUMP_REFERENCE_JSON="$TMP_JSON" bash ci/docs/gen-mcp.sh
   DUMP_REFERENCE_JSON="$TMP_JSON" bash ci/docs/gen-web-api.sh
