@@ -3136,15 +3136,7 @@ function KnowledgeRecordStory({
       section={addressBlocked ? undefined : "knowledge"}
       spaceId={addressBlocked ? undefined : spaceId}
       viewer={routedFrame?.viewer ?? frameViewer ?? frame.viewer}
-      breadcrumb={
-        addressBlocked
-          ? undefined
-          : {
-              ancestors: [{ label: spaceName, href: spaceHref }],
-              current: mode === "review" ? "Knowledge review" : "Knowledge",
-            }
-      }
-
+      hideDesktopHeader
       spacePageLayout
       scrollPhoneWorkspace
       phonePage="full"

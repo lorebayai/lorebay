@@ -107,7 +107,13 @@ function buildEntryLinkExtension(
           getAttrs: (node) => {
             if (!(node instanceof HTMLElement)) return false;
             const entryHref = node.getAttribute("data-entry-href");
-            if (!entryHref?.startsWith("entry:")) return false;
+            if (
+              !entryHref?.startsWith("entry:") ||
+              entryHref.length <= "entry:".length ||
+              entryBadChars.test(entryHref)
+            ) {
+              return false;
+            }
             return { href: entryHref };
           },
         },
@@ -338,6 +344,17 @@ export const RichMarkdownEditor = forwardRef<
       const cleaned = cleanedResult.value.replace(/\r\n?/g, "\n");
       const instance = editorRef.current;
       if (!instance) return false;
+
+      if (instance.isActive("codeBlock")) {
+        if (cleanedResult.removed > 0) {
+          event.preventDefault();
+          if (cleaned)
+            instance.commands.insertContent({ type: "text", text: cleaned });
+          else instance.commands.deleteSelection();
+          return true;
+        }
+        return false;
+      }
 
       if (!canEditFormatted(cleaned)) {
         event.preventDefault();

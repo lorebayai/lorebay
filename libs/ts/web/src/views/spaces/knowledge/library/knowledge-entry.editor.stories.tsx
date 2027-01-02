@@ -12,7 +12,6 @@ import {
   knowledgeDate,
   spaceKnowledgeRoot,
 } from "../../../../sample/knowledge";
-import { routePath } from "../../../../routes";
 import { germanUploadMessages } from "../../../../sample/task-uploads";
 import type { InlineUploadState } from "../../tasks/task-page/add-file";
 import {
@@ -632,10 +631,6 @@ function InlineEditorVariantStory({
   };
   const [draft, setDraft] = useState<Draft>(base);
   const navigation = sampleNavigation(arrangeFrame, undefined, true);
-  const spaceHref = routePath("space", {
-    namespace: world.org.slug,
-    space: keptSpace.id,
-  });
   const entryEditor = (
     <EntryEditorPage
       namespace={world.org.slug}
@@ -707,10 +702,7 @@ function InlineEditorVariantStory({
         area="spaces"
         section="knowledge"
         spaceId={keptSpace.id}
-        breadcrumb={{
-          ancestors: [{ label: keptSpace.name, href: spaceHref }],
-          current: "Knowledge",
-        }}
+        hideDesktopHeader
         spacePageLayout
         scrollPhoneWorkspace
         phonePage="full"
@@ -820,10 +812,6 @@ function EditorAttachmentUploadStory({
     InlineUploadState | undefined
   >(upload);
   const navigation = sampleNavigation(arrangeFrame, undefined, true);
-  const spaceHref = routePath("space", {
-    namespace: world.org.slug,
-    space: keptSpace.id,
-  });
   const banner = movedPartial ? (
     <Notice tone="warning" role="status">
       Lorebay moved the entry, then couldn’t save your other changes.
@@ -885,10 +873,7 @@ function EditorAttachmentUploadStory({
         area="spaces"
         section="knowledge"
         spaceId={keptSpace.id}
-        breadcrumb={{
-          ancestors: [{ label: keptSpace.name, href: spaceHref }],
-          current: "Knowledge",
-        }}
+        hideDesktopHeader
         spacePageLayout
         scrollPhoneWorkspace
         phonePage="full"

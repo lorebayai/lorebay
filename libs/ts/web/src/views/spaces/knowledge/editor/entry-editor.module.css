@@ -343,17 +343,33 @@
   gap: var(--space-xs);
 }
 
+.optionsPanel:not([data-presentation="sheet"]) {
+  --popover-width: 220px;
+}
+
+.optionsPanel button {
+  --button-ghost-text-color: var(--color-on-surface);
+}
+
+.optionsPanel .editorChoiceTrigger {
+  inline-size: 100%;
+  justify-content: space-between;
+}
+
 .optionsPanel > button {
+  inline-size: 100%;
   justify-content: start;
   padding-inline: 0;
   text-align: start;
 }
 
 .optionsPanel .editorExtras {
-  align-items: start;
+  align-items: stretch;
   flex-direction: column;
 }
 
 .optionsPanel .editorExtras > button {
+  inline-size: 100%;
+  justify-content: start;
   text-align: start;
 }

@@ -93,9 +93,11 @@ export function MarkdownEditor({
   const [hasMoreTools, setHasMoreTools] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const [active, setActive] = useState<RichFormattingState>(emptyActive);
+  const [editorFocused, setEditorFocused] = useState(false);
   const unsupported = !canEditFormatted(value);
   const mode: MarkdownEditorMode = controlledMode ?? localMode;
   const isMarkdown = mode === "markdown";
+  const showActive = !isMarkdown && editorFocused;
   const showNotice = isMarkdown && unsupported;
   const BodyField = variant === "inline" ? Textarea : "textarea";
   const showModes = controlledMode === undefined;
@@ -167,7 +169,18 @@ export function MarkdownEditor({
       <p id={hintId} className={styles.hint}>
         {t("ui.markdownEditor.markdownEditor.hint")}
       </p>
-      <div className={styles.editor} data-no-bar={!showBar || undefined}>
+      <div
+        className={styles.editor}
+        data-no-bar={!showBar || undefined}
+        onFocus={() => {
+          setEditorFocused(true);
+        }}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setEditorFocused(false);
+          }
+        }}
+      >
         {showBar && (
           <div
             className={styles.bar}
@@ -214,8 +227,8 @@ export function MarkdownEditor({
                   variant="ghost"
                   leadingIcon={Heading}
                   title={t("ui.markdownEditor.markdownEditor.heading")}
-                  aria-pressed={!isMarkdown ? active.heading : undefined}
-                  data-active={(!isMarkdown && active.heading) || undefined}
+                  aria-pressed={showActive ? active.heading : undefined}
+                  data-active={(showActive && active.heading) || undefined}
                   disabled={readOnly}
                   focusableWhenDisabled
                   onClick={() => {
@@ -235,8 +248,8 @@ export function MarkdownEditor({
                   variant="ghost"
                   leadingIcon={Bold}
                   title={t("ui.markdownEditor.markdownEditor.boldTitle")}
-                  aria-pressed={!isMarkdown ? active.bold : undefined}
-                  data-active={(!isMarkdown && active.bold) || undefined}
+                  aria-pressed={showActive ? active.bold : undefined}
+                  data-active={(showActive && active.bold) || undefined}
                   disabled={readOnly}
                   focusableWhenDisabled
                   onClick={() => {
@@ -259,8 +272,8 @@ export function MarkdownEditor({
                   variant="ghost"
                   leadingIcon={List}
                   title={t("ui.markdownEditor.markdownEditor.list")}
-                  aria-pressed={!isMarkdown ? active.list : undefined}
-                  data-active={(!isMarkdown && active.list) || undefined}
+                  aria-pressed={showActive ? active.list : undefined}
+                  data-active={(showActive && active.list) || undefined}
                   disabled={readOnly}
                   focusableWhenDisabled
                   onClick={() => {
@@ -288,7 +301,7 @@ export function MarkdownEditor({
                       variant="ghost"
                       leadingIcon={Link}
                       title={t("ui.markdownEditor.markdownEditor.linkEntry")}
-                      data-active={(!isMarkdown && active.link) || undefined}
+                      data-active={(showActive && active.link) || undefined}
                       disabled={readOnly}
                       focusableWhenDisabled
                     >

@@ -39,6 +39,25 @@ function hasSetextUnderline(prose: string): boolean {
   return false;
 }
 
+function hasUnsupportedBlockquote(prose: string): boolean {
+  const lines = prose.split("\n");
+  let block: string[] = [];
+  const flush = () => {
+    if (block.length === 0) return false;
+    const inner = block.join("\n");
+    block = [];
+    return !canEditFormatted(inner);
+  };
+  for (const line of lines) {
+    if (/^\s*>\s?/.test(line)) {
+      block.push(line.replace(/^\s*>\s?/, ""));
+    } else if (flush()) {
+      return true;
+    }
+  }
+  return flush();
+}
+
 function hasTable(prose: string): boolean {
   const lines = prose.split("\n");
   for (let index = 0; index < lines.length - 1; index += 1) {
@@ -85,6 +104,7 @@ export function canEditFormatted(markdown: string): boolean {
   const prose = normalized.replace(fencedBlock, "").replace(inlineCode, "");
 
   if (
+    hasUnsupportedBlockquote(prose) ||
     hasTable(prose) ||
     deepHeading.test(prose) ||
     hasSetextUnderline(prose) ||

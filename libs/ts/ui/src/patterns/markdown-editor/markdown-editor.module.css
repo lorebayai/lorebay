@@ -573,7 +573,9 @@
 }
 
 .root[data-variant="inline"] .tools {
-  margin-inline-start: 0;
+  margin-inline-start: calc(
+    (var(--markdown-editor-tool-icon-size) - var(--space-control-md)) / 2
+  );
 }
 
 .root[data-variant="inline"] .bar[data-formatting-only] .tools {
@@ -595,6 +597,12 @@
 }
 
 @media (pointer: coarse) {
+  .root[data-variant="inline"] .tools {
+    margin-inline-start: calc(
+      (var(--markdown-editor-tool-icon-size) - var(--space-target-touch)) / 2
+    );
+  }
+
   .root[data-variant="inline"] .tools .tool {
     min-inline-size: var(--space-target-touch);
     min-block-size: var(--space-target-touch);
