@@ -96,10 +96,11 @@ pub(super) use words::{
 };
 pub use write::set_goal;
 
-pub(in crate::domain) use check_state::state_words;
+pub(in crate::domain) use check_state::{finding_reading, state_words};
 pub(in crate::domain) use plan::compute_diff;
 pub(in crate::domain) use read::{check_counts, current_checks, summaries_with_updates};
 pub(in crate::domain) use revise::revise as revise_goal_request;
+pub(in crate::domain) use words::target as check_target;
 
 mod ack;
 mod bearings;
