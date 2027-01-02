@@ -238,7 +238,10 @@ export async function walkGoalsPage<
 const fieldKey: Readonly<
   Record<
     string,
-    Exclude<keyof GoalSetupServerErrors, "targets" | "check" | "checksGroup">
+    Exclude<
+      keyof GoalSetupServerErrors,
+      "targets" | "check" | "checkErrors" | "checksGroup"
+    >
   >
 > = {
   title: "name",
@@ -267,11 +270,18 @@ export function mapGoalSetupRefusal(result: {
   const serverErrors: GoalSetupServerErrors = {};
   const unmapped: string[] = [];
   const checkMessages: string[] = [];
+  const checkErrors: Partial<Record<number, string>> = {};
   for (const error of result.fieldErrors ?? []) {
     const key = Object.hasOwn(fieldKey, error.field)
       ? fieldKey[error.field]
       : undefined;
-    if (error.field === "checks" || error.field.startsWith("checks."))
+    const indexedCheck = /^checks\.(\d+)(?:\.|$)/u.exec(error.field);
+    if (indexedCheck) {
+      const idx = Number(indexedCheck[1]);
+      checkErrors[idx] = checkErrors[idx]
+        ? `${checkErrors[idx]} ${error.detail}`
+        : error.detail;
+    } else if (error.field === "checks" || error.field.startsWith("checks."))
       checkMessages.push(error.detail);
     else if (key) serverErrors[key] = error.detail;
     else unmapped.push(error.detail);
@@ -284,6 +294,7 @@ export function mapGoalSetupRefusal(result: {
     checkMessages.push(result.detail);
   else if (result.code === "goal.offer_not_allowed" && result.detail)
     serverErrors.offer = result.detail;
+  if (Object.keys(checkErrors).length) serverErrors.checkErrors = checkErrors;
   if (checkMessages.length) serverErrors.checksGroup = checkMessages.join(" ");
   const hasFieldError = Object.values(serverErrors).some(Boolean);
   return {

@@ -112,6 +112,17 @@
   font: var(--type-body-sm);
 }
 
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.checkRow > :first-child {
+  flex: 1;
+  min-inline-size: 0;
+}
+
 .optional {
   color: var(--color-on-surface-muted);
 }
